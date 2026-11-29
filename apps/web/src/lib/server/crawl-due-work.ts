@@ -10,6 +10,7 @@ import {
   PROBE_BEFORE,
 } from "./due-work-definition-fingerprint";
 import { advanceProjectionFenceStatement, CRAWL_DUE_AUDIT_FENCE_KEY } from "./projection-fences";
+import { dueWorkIso } from "./due-work-time";
 
 export const CRAWL_DUE_WORK_FRONTIER = "crawl_due_work:frontier";
 export const CRAWL_DUE_LIVE_GENERATION = "live";
@@ -194,14 +195,6 @@ function assertLimit(limit: number): void {
       `crawl due-work limit must be an integer from 1 through ${MAX_CRAWL_DUE_CHUNK_SIZE}`,
     );
   }
-}
-
-function iso(value: Date | string, name: string): string {
-  const date = typeof value === "string" ? new Date(value) : value;
-  if (!Number.isFinite(date.getTime())) {
-    throw new Error(`${name} must be a valid timestamp`);
-  }
-  return date.toISOString();
 }
 
 function nowIso(now: (() => Date) | undefined): string {
@@ -478,7 +471,7 @@ export function markCrawlProjectionRepairStatement(
   if (!Number.isSafeInteger(sourceEpoch) || sourceEpoch < 0) {
     throw new Error("crawl repair source epoch must be a non-negative integer");
   }
-  const updatedAt = iso(options.now ?? new Date(), "crawl repair update time");
+  const updatedAt = dueWorkIso(options.now ?? new Date(), "crawl repair update time");
   const condition = options.onlyIfPreviousStatementChanged === true ? "where changes() > 0" : "";
 
   return {
@@ -504,7 +497,7 @@ export function markCrawlProjectionRepairsFromSelectStatement(
 ): CrawlDueStatement {
   assertNonEmpty(selection.sql, "crawl repair source selection");
   assertNonEmpty(options.sourceVersion, "crawl repair source version");
-  const updatedAt = iso(options.now ?? new Date(), "crawl repair update time");
+  const updatedAt = dueWorkIso(options.now ?? new Date(), "crawl repair update time");
   const condition = options.onlyIfPreviousStatementChanged === true ? "and changes() > 0" : "";
   return {
     args: [...(selection.args ?? []), sourceType, options.sourceVersion, updatedAt, updatedAt],
@@ -536,7 +529,7 @@ export function markCrawlNodeRepairStatement(
 ): CrawlDueStatement {
   assertNonEmpty(nodeId, "crawl node id");
   assertNonEmpty(sourceVersion, "crawl repair source version");
-  const updatedAt = iso(options.now ?? new Date(), "crawl repair update time");
+  const updatedAt = dueWorkIso(options.now ?? new Date(), "crawl repair update time");
   const condition = options.onlyIfPreviousStatementChanged === true ? "and changes() > 0" : "";
   const markerCondition =
     options.projectionMarker === undefined
@@ -600,7 +593,7 @@ export function markCrawlNodeRepairsByUpdatedAtStatement(
   for (const nodeId of uniqueIds) {
     assertNonEmpty(nodeId, "crawl node id");
   }
-  const now = iso(updatedAt, "crawl repair update time");
+  const now = dueWorkIso(updatedAt, "crawl repair update time");
   const placeholders = uniqueIds.map(() => "?").join(", ");
   return {
     args: [sourceVersion, now, ...uniqueIds, now],

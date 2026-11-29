@@ -1,6 +1,7 @@
 import { type DueWorkSubjectType } from "./due-work-types";
 import { type Client, type InStatement, type InValue, type ResultSet } from "@libsql/client";
 
+import { dueWorkIso } from "./due-work-time";
 import { DUE_WORK_COLUMNS } from "./due-work-columns";
 import {
   type PublicProjectionDynamicImpactOverride,
@@ -226,14 +227,6 @@ function assertLimit(limit: number): void {
   }
 }
 
-function iso(value: Date | string, name: string): string {
-  const date = typeof value === "string" ? new Date(value) : value;
-  if (!Number.isFinite(date.getTime())) {
-    throw new Error(`${name} must be a valid timestamp`);
-  }
-  return date.toISOString();
-}
-
 function nowIso(now: (() => Date) | undefined): string {
   return (now ?? (() => new Date()))().toISOString();
 }
@@ -317,7 +310,7 @@ function projectionValues<WorkKind extends string>(
   assertNonEmpty(projection.workKind, "work kind");
   assertNonEmpty(projection.subjectId, "subject id");
   assertNonEmpty(projection.sourceVersion, "source version");
-  const nextDueAt = iso(projection.nextDueAt, "next due time");
+  const nextDueAt = dueWorkIso(projection.nextDueAt, "next due time");
 
   return [
     projection.workKind,
@@ -336,7 +329,7 @@ export function upsertDueWorkStatement<WorkKind extends string>(
   projection: DueWorkProjection<WorkKind>,
   options: { now?: Date | string } = {},
 ): InStatement {
-  const updatedAt = iso(options.now ?? new Date(), "updated time");
+  const updatedAt = dueWorkIso(options.now ?? new Date(), "updated time");
 
   return {
     args: projectionValues(projection, updatedAt),
@@ -370,7 +363,7 @@ export function markDueWorkRepairStatement<WorkKind extends string>(
   identity: DueWorkIdentity<WorkKind> & { sourceVersion: string },
   options: { generation?: string; now?: Date | string } = {},
 ): DueWorkStatement {
-  const updatedAt = iso(options.now ?? new Date(), "updated time");
+  const updatedAt = dueWorkIso(options.now ?? new Date(), "updated time");
   assertNonEmpty(identity.sourceVersion, "source version");
 
   return {
@@ -457,7 +450,7 @@ export function markDueWorkSourceRepairsStatement(
   },
 ): DueWorkStatement {
   const unique = uniqueSourceSubjects(subjects);
-  const updatedAt = iso(options.now ?? new Date(), "updated time");
+  const updatedAt = dueWorkIso(options.now ?? new Date(), "updated time");
   assertNonEmpty(options.producer, "due-work producer");
   const markerVersion = options.markerVersion ?? `${options.producer}:${randomToken()}`;
   assertNonEmpty(markerVersion, "source repair marker version");
@@ -518,7 +511,7 @@ export function markDueWorkSourceRepairsFromSelectStatement(
 ): DueWorkStatement {
   assertNonEmpty(selection.sql, "source repair selection");
   assertNonEmpty(options.producer, "due-work producer");
-  const updatedAt = iso(options.now ?? new Date(), "updated time");
+  const updatedAt = dueWorkIso(options.now ?? new Date(), "updated time");
   const markerVersion = options.markerVersion ?? `${options.producer}:${randomToken()}`;
   assertNonEmpty(markerVersion, "source repair marker version");
 
@@ -564,7 +557,7 @@ export function markDueWorkSourceMaintenanceStatements(
     publicProjectionImpact?: PublicProjectionDynamicImpactOverride;
   },
 ): DueWorkStatement[] {
-  const updatedAt = iso(options.now ?? new Date(), "updated time");
+  const updatedAt = dueWorkIso(options.now ?? new Date(), "updated time");
   assertNonEmpty(options.producer, "due-work producer");
   const markerVersion = options.markerVersion ?? `${options.producer}:${randomToken()}`;
   assertNonEmpty(markerVersion, "source repair marker version");
@@ -601,7 +594,7 @@ export function markDueWorkSourceMaintenanceFromSelectStatements(
     publicProjectionImpact?: PublicProjectionDynamicImpactOverride;
   },
 ): DueWorkStatement[] {
-  const updatedAt = iso(options.now ?? new Date(), "updated time");
+  const updatedAt = dueWorkIso(options.now ?? new Date(), "updated time");
   assertNonEmpty(options.producer, "due-work producer");
   const markerVersion = options.markerVersion ?? `${options.producer}:${randomToken()}`;
   assertNonEmpty(markerVersion, "source repair marker version");
@@ -1053,8 +1046,8 @@ export async function rescheduleDueWorkClaim<WorkKind extends string>(
   identity: DueWorkIdentity<WorkKind> & { claimToken: string },
   options: { nextDueAt: Date | string; now?: Date | string; sortKey?: string },
 ): Promise<boolean> {
-  const nextDueAt = iso(options.nextDueAt, "next due time");
-  const updatedAt = iso(options.now ?? new Date(), "updated time");
+  const nextDueAt = dueWorkIso(options.nextDueAt, "next due time");
+  const updatedAt = dueWorkIso(options.now ?? new Date(), "updated time");
   const state: DueWorkProjectionState = nextDueAt <= updatedAt ? "ready" : "scheduled";
   const result = await client.execute({
     args: [
@@ -1682,7 +1675,7 @@ function projectionMismatchFields<WorkKind extends string>(
   if (actual.sortKey !== expected.sortKey) {
     fields.push("sortKey");
   }
-  if (actual.nextDueAt !== iso(expected.nextDueAt, "next due time")) {
+  if (actual.nextDueAt !== dueWorkIso(expected.nextDueAt, "next due time")) {
     fields.push("nextDueAt");
   }
   if (actual.sourceVersion !== expected.sourceVersion) {

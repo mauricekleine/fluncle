@@ -10,7 +10,7 @@ import {
 import { getDb, typedRows } from "./db";
 import { markDueWorkSourceMaintenanceFromSelectStatements } from "./due-work";
 import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
-import { encodeDueWorkOrder } from "./due-work-order";
+import { textDueWorkContinuation } from "./due-work-order";
 import { readOptionalEnv } from "./env";
 import { logEvent } from "./log";
 import { MB_USER_AGENT, mbFetch } from "./musicbrainz";
@@ -237,19 +237,6 @@ type LabelWorkRow = {
   slug: string;
 };
 
-function labelImageContinuation(
-  cursor: string | undefined,
-): { sortKey: string; subjectId: string } | undefined {
-  if (cursor === undefined) {
-    return undefined;
-  }
-
-  return {
-    sortKey: encodeDueWorkOrder([{ direction: "asc", kind: "text", value: cursor }]),
-    subjectId: cursor,
-  };
-}
-
 function restoreLabelImageOrder(
   rows: LabelWorkRow[],
   subjectIds: readonly string[],
@@ -272,7 +259,7 @@ async function listProjectedLabels(
 
   const db = await getDb();
   const page = await readPromotedDueWorkPage(db, "label.image", {
-    ...(cursor === undefined ? {} : { continuation: labelImageContinuation(cursor) }),
+    ...(cursor === undefined ? {} : { continuation: textDueWorkContinuation(cursor) }),
     limit,
     ...(slugs === undefined ? {} : { subjectIds: slugs }),
   });

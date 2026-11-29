@@ -4,7 +4,7 @@ import {
   markDueWorkSourceMaintenanceFromSelectStatements,
 } from "./due-work";
 import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
-import { encodeDueWorkOrder } from "./due-work-order";
+import { textDueWorkContinuation } from "./due-work-order";
 import { FILL_ISRC_SQL } from "./isrc";
 import { logEvent } from "./log";
 import { mbFetch } from "./musicbrainz";
@@ -457,12 +457,7 @@ export async function resolveRecordingMbids(
   let lookupProjectionEmpty = false;
   if (dueWorkCutoverEnabled) {
     const lookupPage = await readPromotedDueWorkPage(db, "mbid-isrc-lookup", {
-      continuation: cursor
-        ? {
-            sortKey: encodeDueWorkOrder([{ direction: "asc", kind: "text", value: cursor }]),
-            subjectId: cursor,
-          }
-        : undefined,
+      continuation: cursor ? textDueWorkContinuation(cursor) : undefined,
       limit: batchLimit,
     });
     lookupProjectionEmpty = lookupPage.subjectIds.length === 0;
