@@ -23,6 +23,7 @@ import { CAPTURE_TIER_LABELS } from "@/lib/capture-tier";
 import { readError } from "@/lib/read-error";
 import { ensureAdmin } from "@/lib/admin-guard";
 import { AdminShell } from "@/components/admin/admin-shell";
+import { LensPill } from "@/components/admin/lens-pill";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -502,32 +503,6 @@ function EmptyCatalogue({ lens, summary }: { lens: CatalogueLens; summary: Catal
         </EmptyContent>
       ) : null}
     </Empty>
-  );
-}
-
-function LensPill({
-  active,
-  count,
-  label,
-  onClick,
-}: {
-  active: boolean;
-  count: number;
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      aria-pressed={active}
-      onClick={onClick}
-      size="sm"
-      variant={active ? "secondary" : "ghost"}
-    >
-      {label}
-      <Badge className="ml-1 tabular-nums" variant={active ? "outline" : "secondary"}>
-        {count}
-      </Badge>
-    </Button>
   );
 }
 

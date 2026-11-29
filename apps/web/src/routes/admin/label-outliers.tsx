@@ -14,7 +14,6 @@ import { createServerFn } from "@tanstack/react-start";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { type LabelOutlierItem, type LabelOutlierRun } from "@fluncle/contracts";
-import { Badge } from "@fluncle/ui/components/badge";
 import { Button } from "@fluncle/ui/components/button";
 import { Checkbox } from "@fluncle/ui/components/checkbox";
 import {
@@ -24,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "@fluncle/ui/components/dropdown-menu";
 import { AdminShell } from "@/components/admin/admin-shell";
+import { LensPill } from "@/components/admin/lens-pill";
 import { ObjectGlyph, ObjectLead, ObjectList, ObjectRow } from "@/components/admin/object-row";
 import { ensureAdmin } from "@/lib/admin-guard";
 import { formatDate } from "@/lib/format";
@@ -248,32 +248,6 @@ function AdminLabelOutliersPage() {
         )}
       </div>
     </AdminShell>
-  );
-}
-
-function LensPill({
-  active,
-  count,
-  label,
-  onClick,
-}: {
-  active: boolean;
-  count: number;
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      aria-pressed={active}
-      onClick={onClick}
-      size="sm"
-      variant={active ? "secondary" : "ghost"}
-    >
-      {label}
-      <Badge className="ml-1 tabular-nums" variant={active ? "outline" : "secondary"}>
-        {count}
-      </Badge>
-    </Button>
   );
 }
 

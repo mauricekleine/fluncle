@@ -322,3 +322,10 @@ export function encodeDueWorkOrder(components: readonly DueWorkOrderComponent[])
   }
   return bytesToLowerHex(bytes);
 }
+
+export function textDueWorkContinuation(subjectId: string): { sortKey: string; subjectId: string } {
+  return {
+    sortKey: encodeDueWorkOrder([{ direction: "asc", kind: "text", value: subjectId }]),
+    subjectId,
+  };
+}

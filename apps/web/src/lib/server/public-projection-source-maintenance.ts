@@ -1,3 +1,4 @@
+import { dueWorkIso } from "./due-work-time";
 import { type InStatement, type InValue } from "@libsql/client";
 
 export const PUBLIC_PROJECTION_LIVE_GENERATION = "live";
@@ -71,14 +72,6 @@ function assertNonEmpty(value: string, name: string): void {
   if (!value.trim()) {
     throw new Error(`${name} must not be empty`);
   }
-}
-
-function iso(value: Date | string, name: string): string {
-  const date = typeof value === "string" ? new Date(value) : value;
-  if (!Number.isFinite(date.getTime())) {
-    throw new Error(`${name} must be a valid timestamp`);
-  }
-  return date.toISOString();
 }
 
 function uniqueProjectionSubjects(
@@ -282,7 +275,7 @@ export function markPublicProjectionSourceChangedStatements(
   ) {
     return [];
   }
-  const now = iso(options.now ?? new Date(), "public projection marker time");
+  const now = dueWorkIso(options.now ?? new Date(), "public projection marker time");
   const conditional = options.onlyIfPreviousStatementChanged === true;
   const statements: PublicProjectionStatement[] = [];
   if (aggregateTargeted) {
@@ -322,7 +315,7 @@ export function markPublicProjectionSourceChangedFromSelectStatements(
   assertSelectionTargetCompatibility(subjectType, resolvedTargets);
   assertNonEmpty(sourceVersion, "public projection source version");
   assertNonEmpty(selection.sql, "public projection source selection");
-  const now = iso(options.now ?? new Date(), "public projection marker time");
+  const now = dueWorkIso(options.now ?? new Date(), "public projection marker time");
   const statements: PublicProjectionStatement[] = [];
   const aggregateTargeted = resolvedTargets.includes("public_aggregates");
   if (aggregateTargeted) {

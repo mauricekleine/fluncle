@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   encodeDueWorkOrder,
+  textDueWorkContinuation,
   type DueWorkDirection,
   type DueWorkNullPlacement,
   type DueWorkOrderComponent,
@@ -309,5 +310,14 @@ describe("encodeDueWorkOrder", () => {
     expect(() => encodeDueWorkOrder([timestamp("2024-01-01", "asc", "first")])).toThrow(
       /ISO timestamp/,
     );
+  });
+});
+
+describe("textDueWorkContinuation", () => {
+  it("resumes after a text subject id under its single ascending text sort key", () => {
+    expect(textDueWorkContinuation("artist-b")).toEqual({
+      sortKey: encodeDueWorkOrder([{ direction: "asc", kind: "text", value: "artist-b" }]),
+      subjectId: "artist-b",
+    });
   });
 });

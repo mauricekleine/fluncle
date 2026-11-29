@@ -2,7 +2,7 @@ import { fetchArtistImages } from "./artist-images";
 import { getDb, typedRow, typedRows } from "./db";
 import { batchDueWorkSourceMutation } from "./due-work";
 import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
-import { encodeDueWorkOrder } from "./due-work-order";
+import { textDueWorkContinuation } from "./due-work-order";
 
 const MAX_BATCH = 20;
 const MAX_FAILURES = 5;
@@ -20,19 +20,6 @@ type BackfillRow = {
   name: string;
   spotify_artist_id: string;
 };
-
-function artistImageContinuation(
-  cursor: string | undefined,
-): { sortKey: string; subjectId: string } | undefined {
-  if (cursor === undefined) {
-    return undefined;
-  }
-
-  return {
-    sortKey: encodeDueWorkOrder([{ direction: "asc", kind: "text", value: cursor }]),
-    subjectId: cursor,
-  };
-}
 
 function restoreArtistImageOrder(
   rows: BackfillRow[],
@@ -74,7 +61,7 @@ export async function backfillArtistImages(
 
   if (dueCutoverEnabled) {
     const page = await readPromotedDueWorkPage(db, "artist.image", {
-      continuation: artistImageContinuation(cursor),
+      continuation: cursor === undefined ? undefined : textDueWorkContinuation(cursor),
       limit: batchLimit,
     });
 

@@ -2,7 +2,7 @@ import { appleArtworkUrl } from "./apple-music";
 import { getDb, typedRows } from "./db";
 import { markDueWorkSourceMaintenanceFromSelectStatements } from "./due-work";
 import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
-import { encodeDueWorkOrder } from "./due-work-order";
+import { textDueWorkContinuation } from "./due-work-order";
 import { logEvent } from "./log";
 import { albumCoverAtSize } from "../media";
 
@@ -317,19 +317,6 @@ async function loadCoverMasterRows(
   return restoreCoverMasterOrder(typedRows<ArtistWorkRow>(result.rows), slugs);
 }
 
-function coverMasterContinuation(
-  cursor: string | undefined,
-): { sortKey: string; subjectId: string } | undefined {
-  if (cursor === undefined) {
-    return undefined;
-  }
-
-  return {
-    sortKey: encodeDueWorkOrder([{ direction: "asc", kind: "text", value: cursor }]),
-    subjectId: cursor,
-  };
-}
-
 function restoreCoverMasterOrder<Row extends { slug: string }>(
   rows: Row[],
   subjectIds: readonly string[],
@@ -347,7 +334,7 @@ async function listProjectedAlbums(
 ): Promise<AlbumWorkRow[]> {
   const db = await getDb();
   const page = await readPromotedDueWorkPage(db, "album.cover-master", {
-    continuation: coverMasterContinuation(cursor),
+    continuation: cursor === undefined ? undefined : textDueWorkContinuation(cursor),
     limit,
   });
 
@@ -364,7 +351,7 @@ async function listProjectedArtists(
 ): Promise<ArtistWorkRow[]> {
   const db = await getDb();
   const page = await readPromotedDueWorkPage(db, "artist.cover-master", {
-    continuation: coverMasterContinuation(cursor),
+    continuation: cursor === undefined ? undefined : textDueWorkContinuation(cursor),
     limit,
   });
 

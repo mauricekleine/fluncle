@@ -17,7 +17,7 @@ import {
   markDueWorkSourceMaintenanceFromSelectStatements,
 } from "./due-work";
 import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
-import { encodeDueWorkOrder } from "./due-work-order";
+import { textDueWorkContinuation } from "./due-work-order";
 import { CLEAR_EMBEDDING_SQL, clearEmbeddingSatellite } from "./embedding";
 import { repairRankableArtistsForTrackStatement } from "./hub-counts";
 import { labelSlug } from "./labels";
@@ -784,10 +784,7 @@ async function readProjectedCatalogueRankBatch(
     if (lastId === undefined || page.subjectIds.length < pageLimit) {
       break;
     }
-    continuation = {
-      sortKey: encodeDueWorkOrder([{ direction: "asc", kind: "text", value: lastId }]),
-      subjectId: lastId,
-    };
+    continuation = textDueWorkContinuation(lastId);
   }
 
   if (selectedIds.length === 0) {

@@ -6,7 +6,7 @@ import {
   markDueWorkSourceMaintenanceStatements,
 } from "./due-work";
 import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
-import { encodeDueWorkOrder } from "./due-work-order";
+import { textDueWorkContinuation } from "./due-work-order";
 import { parseArtistsJson } from "./artists";
 import { restaleCatalogueRankStatements } from "./catalogue-rank-restale";
 import { hubCountArtistEdgeStatements } from "./hub-counts";
@@ -376,12 +376,7 @@ export async function resolveArtistEdges(
 
   if (dueWorkCutoverEnabled) {
     const page = await readPromotedDueWorkPage(db, "artist-edges", {
-      continuation: cursor
-        ? {
-            sortKey: encodeDueWorkOrder([{ direction: "asc", kind: "text", value: cursor }]),
-            subjectId: cursor,
-          }
-        : undefined,
+      continuation: cursor ? textDueWorkContinuation(cursor) : undefined,
       limit: batchLimit,
     });
     rows = await hydrateProjectedWork(db, page.subjectIds);
