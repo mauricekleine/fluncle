@@ -39,8 +39,11 @@ Fluncle's archive is a graph: every finding links to the artists who made it, th
 - Albums: https://www.fluncle.com/album/<slug>
 - Tracks: https://www.fluncle.com/track/<trackId> (one recording: its artists, the record it is from, the label, the release date, tempo and key, a short preview, the services the archive holds a link to, and what sits closest to it in sound). A recording Fluncle has certified is a finding, so its track URL redirects to its /log coordinate page
 
-Each artist, label, and album page leads with the findings Fluncle has logged there. An artist, label, or record Fluncle has come across while charting the wider archive but has not yet certified a finding from still gets a page: an honest record of what they put out, findings first, the rest of the tracks below. A page with too little on it stays reachable but out of the index. The `/artists`, `/labels`, and `/albums` indexes list every artist, label, and album in the archive, most tracks first by default, A to Z on request, the ones Fluncle has certified a finding from marked in gold.
+Each artist, label, and album page leads with the findings Fluncle has logged there. An artist, label, or record Fluncle has come across while charting the wider archive but has not yet certified a finding from still gets a page: an honest record of what they put out, findings first, the rest of the tracks below. A page with too little on it stays reachable but out of the index.
 
+- [The artists](https://www.fluncle.com/artists): every artist in the archive, most tracks first by default, A to Z on request, the ones Fluncle has certified a finding from marked in gold
+- [The labels](https://www.fluncle.com/labels): every label in the archive, most tracks first by default, A to Z on request, the ones Fluncle has certified a finding on marked in gold
+- [The albums](https://www.fluncle.com/albums): every record in the archive, most tracks first by default, A to Z on request, the ones Fluncle has certified a finding from marked in gold
 - [Artists API](https://www.fluncle.com/api/v1/artists): every artist in the archive, alphabetical and paginated, as JSON
 - [Artist by slug](https://www.fluncle.com/api/v1/artists/{slug}): one artist's identity, finding count, and track count, as JSON
 - [Labels API](https://www.fluncle.com/api/v1/labels): every label in the archive, alphabetical and paginated, as JSON
@@ -89,6 +92,7 @@ Each artist, label, and album page leads with the findings Fluncle has logged th
 - [Fluncle for iOS](https://apps.apple.com/app/id6790080540): the native app carrying the feed, the archive, the radio, and each finding's /log screen, with push when a new banger lands
 - [Fluncle Lens](https://chromewebstore.google.com/detail/efkkceaofendabikblfjhoepgejfpakk): a Chrome extension that finds fluncle:// coordinates on any web page and links each to its /log finding
 - The rave terminal: ssh rave.fluncle.com, the deep end of the Galaxy
+- [The Galaxy game](https://galaxy.fluncle.com): a browser game where each finding is a star you can fly to. It draws on a canvas, so the page carries no text to read; the findings themselves live at https://www.fluncle.com/findings
 - Findings over DNS: dig random.dig.fluncle.com TXT +short returns a finding as a TXT record (try latest, or any coordinate like 004.7.2I)
 
 ## If the question is drum & bass
