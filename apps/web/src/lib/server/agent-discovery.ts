@@ -1,5 +1,11 @@
 import llmsTxt from "../../../public/llms.txt?raw";
-import { radioUrl, siteUrl, spotifyPlaylistCanonicalUrl, telegramUrl } from "../fluncle-links";
+import {
+  galaxyUrl,
+  radioUrl,
+  siteUrl,
+  spotifyPlaylistCanonicalUrl,
+  telegramUrl,
+} from "../fluncle-links";
 import { findingsCount } from "../format";
 import { fluncleDescription } from "../identity";
 import { type FeedItem, mixtapeDisplayTitle } from "../mixtapes";
@@ -348,6 +354,7 @@ ${tracks.join("\n")}
 - [Fluncle Lens](https://chromewebstore.google.com/detail/efkkceaofendabikblfjhoepgejfpakk): a Chrome extension that finds fluncle:// coordinates on any web page and links each to its /log finding
 - [Fluncle for iOS](https://apps.apple.com/app/id6790080540): the native app carrying the feed, the archive, the radio, and each finding's /log screen, with push when a new banger lands
 - The rave terminal: ssh rave.fluncle.com, the deep end of the Galaxy
+- [The Galaxy game](${galaxyUrl}): a browser game where each finding is a star you can fly to. It draws on a canvas, so the page carries no text to read; the findings themselves live at ${siteUrl}/findings
 - Findings over DNS: dig random.dig.fluncle.com TXT +short returns a finding as a TXT record (try latest, or any coordinate like 004.7.2I)
 `;
 
