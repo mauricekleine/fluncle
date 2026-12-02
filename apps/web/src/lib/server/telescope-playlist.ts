@@ -2,6 +2,7 @@ import { listCatalogueTracks } from "./catalogue";
 import { logEvent } from "./log";
 import { getSetting, setSetting } from "./settings";
 import { getSpotifyAccessToken, spotifyFetch } from "./spotify";
+import { replaceSpotifyPlaylistItems } from "./spotify-playlists";
 
 export const TELESCOPE_PLAYLIST_SETTING = "telescope.spotify_playlist_id";
 
@@ -84,14 +85,7 @@ export async function syncTelescopePlaylist(): Promise<TelescopeSyncResult> {
       const accessToken = await getSpotifyAccessToken();
       const playlistId = await ensureTelescopePlaylist(accessToken);
 
-      await step(
-        "replace",
-        spotifyFetch(`/playlists/${playlistId}/items`, accessToken, {
-          body: JSON.stringify({ uris: desired }),
-          headers: { "Content-Type": "application/json" },
-          method: "PUT",
-        }),
-      );
+      await step("replace", replaceSpotifyPlaylistItems(accessToken, playlistId, desired));
 
       await setSetting(TELESCOPE_MIRROR_SETTING, mirror);
     }
