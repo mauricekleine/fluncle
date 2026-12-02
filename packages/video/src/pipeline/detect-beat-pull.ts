@@ -154,8 +154,41 @@ function buildFlowRegions(width: number, height: number): FlowRegion[] {
 
 const MIN_REGION_STD = 0.15;
 const MIN_FLOW_R2 = 0.25;
+const MIN_OPPOSING_DILATION_FRAC = 0.15;
 
-function estimateRegionFlow(
+type RegionFlowStats = {
+  sxx: number;
+  syy: number;
+  sxy: number;
+  sxt: number;
+  syt: number;
+  stt: number;
+  sg2: number;
+  sgt: number;
+  sgAbsT: number;
+  sxg: number;
+  syg: number;
+  is1d: boolean;
+  valid: boolean;
+};
+
+const EMPTY_FLOW_STATS: RegionFlowStats = {
+  is1d: false,
+  sg2: 0,
+  sgAbsT: 0,
+  sgt: 0,
+  stt: 0,
+  sxg: 0,
+  sxt: 0,
+  sxx: 0,
+  sxy: 0,
+  syg: 0,
+  syt: 0,
+  syy: 0,
+  valid: false,
+};
+
+function computeRegionFlowStats(
   a: Float32Array,
   b: Float32Array,
   width: number,
@@ -164,16 +197,16 @@ function estimateRegionFlow(
   y0: number,
   x1: number,
   y1: number,
-): [number, number] {
+): RegionFlowStats {
   const xs = Math.max(1, x0);
   const xe = Math.min(width - 1, x1);
   if (xs >= xe) {
-    return [0, 0];
+    return EMPTY_FLOW_STATS;
   }
   const ys = height <= 1 ? 0 : Math.max(1, y0);
   const ye = height <= 1 ? 1 : Math.min(height - 1, y1);
   if (ys >= ye) {
-    return [0, 0];
+    return EMPTY_FLOW_STATS;
   }
 
   let sumA = 0;
@@ -188,7 +221,7 @@ function estimateRegionFlow(
     }
   }
   if (count === 0) {
-    return [0, 0];
+    return EMPTY_FLOW_STATS;
   }
   const meanA = sumA / count;
   const meanB = sumB / count;
@@ -206,7 +239,7 @@ function estimateRegionFlow(
   const stdA = Math.sqrt(varA / count);
   const stdB = Math.sqrt(varB / count);
   if (stdA < MIN_REGION_STD || stdB < MIN_REGION_STD) {
-    return [0, 0];
+    return EMPTY_FLOW_STATS;
   }
   const invA = 1 / stdA;
   const invB = 1 / stdB;
@@ -215,6 +248,10 @@ function estimateRegionFlow(
     let sxx = 0;
     let sxt = 0;
     let stt = 0;
+    let sg2 = 0;
+    let sgt = 0;
+    let sgAbsT = 0;
+    let sxg = 0;
     for (let x = xs; x < xe; x++) {
       const aL = (a[x - 1] - meanA) * invA;
       const aC = (a[x] - meanA) * invA;
@@ -224,18 +261,30 @@ function estimateRegionFlow(
       const bR = (b[x + 1] - meanB) * invB;
       const ix = 0.25 * (aR - aL + (bR - bL));
       const it = bC - aC;
+      const g = Math.abs(ix);
       sxx += ix * ix;
       sxt += ix * it;
       stt += it * it;
+      sg2 += g * g;
+      sgt += g * it;
+      sgAbsT += g * Math.abs(it);
+      sxg += ix * g;
     }
-    const reg = 1e-3 * Math.max(sxx, 1);
-    const vx = -sxt / (sxx + reg);
-    if (!Number.isFinite(vx) || stt <= 1e-9) {
-      return [0, 0];
-    }
-    const res = stt + 2 * vx * sxt + vx * vx * sxx;
-    const r2 = 1 - res / stt;
-    return r2 >= MIN_FLOW_R2 ? [vx, 0] : [0, 0];
+    return {
+      is1d: true,
+      sg2,
+      sgAbsT,
+      sgt,
+      stt,
+      sxg,
+      sxt,
+      sxx,
+      sxy: 0,
+      syg: 0,
+      syt: 0,
+      syy: 0,
+      valid: stt > 1e-9,
+    };
   }
 
   let sxx = 0;
@@ -244,6 +293,11 @@ function estimateRegionFlow(
   let sxt = 0;
   let syt = 0;
   let stt = 0;
+  let sg2 = 0;
+  let sgt = 0;
+  let sgAbsT = 0;
+  let sxg = 0;
+  let syg = 0;
   for (let y = ys; y < ye; y++) {
     const row = y * width;
     for (let x = xs; x < xe; x++) {
@@ -253,30 +307,172 @@ function estimateRegionFlow(
         0.25 *
         ((a[idx + width] - a[idx - width]) * invA + (b[idx + width] - b[idx - width]) * invB);
       const it = (b[idx] - meanB) * invB - (a[idx] - meanA) * invA;
+      const g = Math.hypot(ix, iy);
       sxx += ix * ix;
       syy += iy * iy;
       sxy += ix * iy;
       sxt += ix * it;
       syt += iy * it;
       stt += it * it;
+      sg2 += g * g;
+      sgt += g * it;
+      sgAbsT += g * Math.abs(it);
+      sxg += ix * g;
+      syg += iy * g;
     }
   }
-  const trace = sxx + syy;
-  const reg = 1e-3 * Math.max(trace, 1);
-  const a00 = sxx + reg;
-  const a11 = syy + reg;
-  const det = a00 * a11 - sxy * sxy;
-  if (Math.abs(det) <= 1e-12 || stt <= 1e-9) {
+  return {
+    is1d: false,
+    sg2,
+    sgAbsT,
+    sgt,
+    stt,
+    sxg,
+    sxt,
+    sxx,
+    sxy,
+    syg,
+    syt,
+    syy,
+    valid: stt > 1e-9,
+  };
+}
+
+function solveRegionFlow(stats: RegionFlowStats, dilation = 0): [number, number] {
+  if (!stats.valid || stats.stt <= 1e-9) {
     return [0, 0];
   }
-  const vx = -(a11 * sxt - sxy * syt) / det;
-  const vy = -(a00 * syt - sxy * sxt) / det;
+  let sxt = stats.sxt;
+  let syt = stats.syt;
+  let sttRes = stats.stt;
+  if (dilation !== 0) {
+    const candStt = Math.max(
+      0,
+      stats.stt - 2 * dilation * stats.sgt + dilation * dilation * stats.sg2,
+    );
+    if (candStt < stats.stt) {
+      sxt = stats.sxt - dilation * stats.sxg;
+      syt = stats.syt - dilation * stats.syg;
+      sttRes = candStt;
+    }
+  }
+  if (sttRes <= 1e-9) {
+    return [0, 0];
+  }
+  if (stats.is1d) {
+    const reg = 1e-3 * Math.max(stats.sxx, 1);
+    const vx = -sxt / (stats.sxx + reg);
+    if (!Number.isFinite(vx)) {
+      return [0, 0];
+    }
+    const res = sttRes + 2 * vx * sxt + vx * vx * stats.sxx;
+    const explained = (sttRes - res) / stats.stt;
+    return explained >= MIN_FLOW_R2 ? [vx, 0] : [0, 0];
+  }
+  const trace = stats.sxx + stats.syy;
+  const reg = 1e-3 * Math.max(trace, 1);
+  const a00 = stats.sxx + reg;
+  const a11 = stats.syy + reg;
+  const det = a00 * a11 - stats.sxy * stats.sxy;
+  if (Math.abs(det) <= 1e-12) {
+    return [0, 0];
+  }
+  const vx = -(a11 * sxt - stats.sxy * syt) / det;
+  const vy = -(a00 * syt - stats.sxy * sxt) / det;
   if (!Number.isFinite(vx) || !Number.isFinite(vy)) {
     return [0, 0];
   }
-  const res = stt + 2 * (vx * sxt + vy * syt) + vx * vx * sxx + 2 * vx * vy * sxy + vy * vy * syy;
-  const r2 = 1 - res / stt;
-  return r2 >= MIN_FLOW_R2 ? [vx, vy] : [0, 0];
+  const res =
+    sttRes +
+    2 * (vx * sxt + vy * syt) +
+    vx * vx * stats.sxx +
+    2 * vx * vy * stats.sxy +
+    vy * vy * stats.syy;
+  const explained = (sttRes - res) / stats.stt;
+  return explained >= MIN_FLOW_R2 ? [vx, vy] : [0, 0];
+}
+
+function estimateFrameDilation(
+  regionStats: RegionFlowStats[],
+  rawFlows: Array<[number, number]>,
+): number {
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  let sxt = 0;
+  let syt = 0;
+  let sxg = 0;
+  let syg = 0;
+  let sg2 = 0;
+  let sgt = 0;
+  let is1d = false;
+
+  for (let r = 0; r < regionStats.length; r++) {
+    const [vx, vy] = rawFlows[r];
+    if (vx === 0 && vy === 0) {
+      continue;
+    }
+    const st = regionStats[r];
+    if (!st.valid || st.sgAbsT <= 1e-9) {
+      continue;
+    }
+    is1d = st.is1d;
+    const bias = Math.abs(st.sgt) / st.sgAbsT;
+    const w = bias * bias;
+    sxx += w * st.sxx;
+    syy += w * st.syy;
+    sxy += w * st.sxy;
+    sxt += w * st.sxt;
+    syt += w * st.syt;
+    sxg += w * st.sxg;
+    syg += w * st.syg;
+    sg2 += w * st.sg2;
+    sgt += w * st.sgt;
+  }
+
+  if (sg2 <= 1e-9) {
+    return 0;
+  }
+
+  let sg2Perp = 0;
+  let sgtPerp = 0;
+  if (is1d) {
+    const px = sxx > 1e-12 ? sxg / sxx : 0;
+    sg2Perp = sg2 - px * sxg;
+    sgtPerp = sgt - px * sxt;
+  } else {
+    const trace = sxx + syy;
+    const reg = 1e-6 * Math.max(trace, 1);
+    const a00 = sxx + reg;
+    const a11 = syy + reg;
+    const det = a00 * a11 - sxy * sxy;
+    if (Math.abs(det) <= 1e-12) {
+      return 0;
+    }
+    const px = (a11 * sxg - sxy * syg) / det;
+    const py = (a00 * syg - sxy * sxg) / det;
+    sg2Perp = sg2 - px * sxg - py * syg;
+    sgtPerp = sgt - px * sxt - py * syt;
+  }
+
+  if (sg2Perp < MIN_OPPOSING_DILATION_FRAC * sg2) {
+    return 0;
+  }
+  const d = sgtPerp / sg2Perp;
+  return Number.isFinite(d) ? d : 0;
+}
+
+function estimateRegionFlow(
+  a: Float32Array,
+  b: Float32Array,
+  width: number,
+  height: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): [number, number] {
+  return solveRegionFlow(computeRegionFlowStats(a, b, width, height, x0, y0, x1, y1));
 }
 
 function reversalStatsAtLag(
@@ -386,33 +582,42 @@ export function scoreBeatPull(
   const regions = buildFlowRegions(width, height);
   const regionSeries =
     regions.length > 1
-      ? regions.map((reg) => {
-          const rvx: number[] = [];
-          const rvy: number[] = [];
-          const rspeeds: number[] = [];
-          for (let i = 0; i < n - 1; i++) {
-            const [dx, dy] = estimateRegionFlow(
-              frames[i],
-              frames[i + 1],
-              width,
-              height,
-              reg.x0,
-              reg.y0,
-              reg.x1,
-              reg.y1,
-            );
-            rvx.push(dx);
-            rvy.push(dy);
-            rspeeds.push(Math.hypot(dx, dy));
-          }
-          return {
-            areaFrac: reg.areaFrac,
-            meanSpeed: meanArray(rspeeds),
-            vx: rvx,
-            vy: rvy,
-          };
-        })
+      ? regions.map((reg) => ({
+          areaFrac: reg.areaFrac,
+          meanSpeed: 0,
+          speeds: [] as number[],
+          vx: [] as number[],
+          vy: [] as number[],
+        }))
       : [];
+
+  if (regions.length > 1) {
+    for (let i = 0; i < n - 1; i++) {
+      const statsList = regions.map((reg) =>
+        computeRegionFlowStats(
+          frames[i],
+          frames[i + 1],
+          width,
+          height,
+          reg.x0,
+          reg.y0,
+          reg.x1,
+          reg.y1,
+        ),
+      );
+      const rawFlows = statsList.map((st) => solveRegionFlow(st));
+      const dilation = estimateFrameDilation(statsList, rawFlows);
+      for (let r = 0; r < regions.length; r++) {
+        const [dx, dy] = dilation !== 0 ? solveRegionFlow(statsList[r], dilation) : rawFlows[r];
+        regionSeries[r].vx.push(dx);
+        regionSeries[r].vy.push(dy);
+        regionSeries[r].speeds.push(Math.hypot(dx, dy));
+      }
+    }
+    for (const reg of regionSeries) {
+      reg.meanSpeed = meanArray(reg.speeds);
+    }
+  }
 
   let regionMeanSpeed = 0;
   for (const reg of regionSeries) {

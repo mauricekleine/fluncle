@@ -191,15 +191,19 @@ function sampleBandAtFrames(
   frameCount: number,
   fps: number,
 ): number[] {
+  const frameMs = 1000 / Math.max(1, fps);
   switch (band) {
     case "hit":
       return Array.from({ length: frameCount }, (_, f) =>
-        computeHitAtMs(audio.beatGrid, audio.onsets, (f / fps) * 1000),
+        computeHitAtMs(audio.beatGrid, audio.onsets, f * frameMs, {
+          bpm: audio.bpm,
+          frameMs,
+        }),
       );
     case "onset":
       if (audio.onsets.length > 0) {
         return Array.from({ length: frameCount }, (_, f) =>
-          computeOnsetPulse(audio.onsets, (f / fps) * 1000, DEFAULT_HIT_ONSET_WINDOW_MS),
+          computeOnsetPulse(audio.onsets, f * frameMs, DEFAULT_HIT_ONSET_WINDOW_MS, frameMs),
         );
       }
       return resampleToFrames(audio.fluxCurve ?? audio.energyCurve, frameCount, fps);
@@ -207,7 +211,12 @@ function sampleBandAtFrames(
       if (audio.beatGrid.length > 0) {
         return Array.from(
           { length: frameCount },
-          (_, f) => computeBeatState(audio.beatGrid, (f / fps) * 1000, DEFAULT_BEAT_DECAY).pulse,
+          (_, f) =>
+            computeBeatState(audio.beatGrid, f * frameMs, {
+              bpm: audio.bpm,
+              decay: DEFAULT_BEAT_DECAY,
+              frameMs,
+            }).pulse,
         );
       }
       return resampleToFrames(audio.energyCurve, frameCount, fps);
@@ -219,7 +228,12 @@ function sampleBandAtFrames(
       if (db.length > 0) {
         return Array.from(
           { length: frameCount },
-          (_, f) => computeBeatState(db, (f / fps) * 1000, DEFAULT_DOWNBEAT_DECAY).pulse,
+          (_, f) =>
+            computeBeatState(db, f * frameMs, {
+              bpm: audio.bpm,
+              decay: DEFAULT_DOWNBEAT_DECAY,
+              frameMs,
+            }).pulse,
         );
       }
       return resampleToFrames(audio.energyCurve, frameCount, fps);
@@ -454,26 +468,47 @@ function extremaWithDeadband(series: number[], deadband: number): Extremum[] {
   const out: Extremum[] = [{ frame: 0, value: series[0] }];
   let lastExt = series[0];
   let dir = 0;
+  let minVal = series[0];
+  let minFrame = 0;
+  let maxVal = series[0];
+  let maxFrame = 0;
+
   for (let i = 1; i < n; i++) {
     const x = series[i];
-    const diff = x - lastExt;
-    if (dir >= 0 && diff > deadband) {
-      if (dir === 0) {
+    if (dir === 0) {
+      if (x - minVal > deadband) {
+        out[0] = { frame: minFrame, value: minVal };
+        out.push({ frame: i, value: x });
+        lastExt = x;
         dir = 1;
+      } else if (maxVal - x > deadband) {
+        out[0] = { frame: maxFrame, value: maxVal };
+        out.push({ frame: i, value: x });
+        lastExt = x;
+        dir = -1;
+      } else {
+        if (x <= minVal) {
+          minVal = x;
+          minFrame = i;
+        }
+        if (x >= maxVal) {
+          maxVal = x;
+          maxFrame = i;
+        }
       }
-      lastExt = x;
-      out[out.length - 1] = { frame: i, value: x };
-    } else if (dir <= 0 && -diff > deadband) {
-      if (dir === 0) {
+    } else if (dir > 0) {
+      if (x > lastExt) {
+        lastExt = x;
+        out[out.length - 1] = { frame: i, value: x };
+      } else if (lastExt - x > deadband) {
+        out.push({ frame: i, value: x });
+        lastExt = x;
         dir = -1;
       }
+    } else if (x < lastExt) {
       lastExt = x;
       out[out.length - 1] = { frame: i, value: x };
-    } else if (dir > 0 && -diff > deadband) {
-      out.push({ frame: i, value: x });
-      lastExt = x;
-      dir = -1;
-    } else if (dir < 0 && diff > deadband) {
+    } else if (x - lastExt > deadband) {
       out.push({ frame: i, value: x });
       lastExt = x;
       dir = 1;
@@ -1750,10 +1785,13 @@ const ARC_WINDOW_DIV = 3;
 const ARC_WINDOW_STRIDE_DIV = 2;
 const ARC_MIN_FRAMES = 10;
 const ARC_ANCHOR_HALF_WIN = 3;
-const ARC_RECUR_SEC = 3.0;
+const ARC_RECUR_SEC = 6.0;
+const ARC_SUSTAINED_SEC = 2.0;
+const ARC_SUSTAINED_FRAC = 0.45;
 const ARC_SIG_G = 6;
 const ARC_SIG_DIM = ARC_SIG_G * ARC_SIG_G * 3;
-const ARC_RECUR_TOP_K = 3;
+const ARC_DEPARTURE_GRID_FLOOR = 0.03 * ARC_SIG_DIM * 255;
+const ARC_DEPARTURE_REF_FRAC = 0.35;
 
 const ARC_HUE_BINS = 8;
 const ARC_SAT_BINS = 4;
@@ -2190,7 +2228,28 @@ export function scoreArc(input: ArcInput): ArcResult {
   const anchorFeats = anchorBounds.map((b) => getFeatures(b.lo, b.hi));
   const gridPrefix = buildArcGridPrefix(frames, preCardEnd + 1, width, height);
   const anchorGrids = anchorBounds.map((b) => gridForRange(gridPrefix, b.lo, b.hi));
-  const recurSpan = Math.max(1, Math.min(Math.round(fps * ARC_RECUR_SEC), Math.floor(n * 0.25)));
+  const recurSpan = Math.max(1, Math.min(Math.round(fps * ARC_RECUR_SEC), Math.floor(n * 0.35)));
+
+  const evalRange = (
+    lo: number,
+    hi: number,
+    targetFeat: ArcFrameFeatures,
+  ): { change: ArcSegmentChange; window: number } => {
+    const candFeat = getFeatures(lo, hi);
+    return {
+      change: pairSegmentChange(candFeat, targetFeat),
+      window: bestSubWindowChange(
+        candFeat.luma,
+        targetFeat.luma,
+        candFeat.edges,
+        targetFeat.edges,
+        candFeat.avg,
+        targetFeat.avg,
+        width,
+        height,
+      ),
+    };
+  };
 
   const minDistanceFromNeighborhood = (
     targetFeat: ArcFrameFeatures,
@@ -2201,59 +2260,105 @@ export function scoreArc(input: ArcInput): ArcResult {
     nHi: number,
     fallbackIdx: number,
   ): { change: ArcSegmentChange; window: number } => {
+    const fbLo = Math.max(0, fallbackIdx - halfWin);
+    const fbHi = Math.min(preCardEnd, fallbackIdx + halfWin);
+    const fallbackRes = evalRange(fbLo, fbHi, targetFeat);
+
     const fLo = Math.max(nLo, targetLeftWin);
     const fHi = Math.min(nHi, preCardEnd - targetRightWin);
+    if (fLo > fHi) {
+      return fallbackRes;
+    }
+
+    const len = fHi - fLo + 1;
+    const dByFrame = new Float64Array(len);
     const scored: Array<{ f: number; d: number }> = [];
     for (let f = fLo; f <= fHi; f++) {
-      scored.push({
-        d: gridL1ToRange(gridPrefix, f - targetLeftWin, f + targetRightWin, targetGrid),
-        f,
-      });
+      const d = gridL1ToRange(gridPrefix, f - targetLeftWin, f + targetRightWin, targetGrid);
+      dByFrame[f - fLo] = d;
+      scored.push({ d, f });
     }
     scored.sort((a, b) => a.d - b.d);
 
-    const candRanges: Array<{ lo: number; hi: number }> = [];
-    const seen = new Set<string>();
-    const pushRange = (lo: number, hi: number): void => {
-      const key = `${lo}:${hi}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        candRanges.push({ hi, lo });
-      }
-    };
-    for (let i = 0; i < Math.min(ARC_RECUR_TOP_K, scored.length); i++) {
-      const f = scored[i].f;
-      pushRange(f - targetLeftWin, f + targetRightWin);
-    }
-    const fbLo = Math.max(0, fallbackIdx - halfWin);
-    const fbHi = Math.min(preCardEnd, fallbackIdx + halfWin);
-    pushRange(fbLo, fbHi);
+    const winLen = targetLeftWin + targetRightWin + 1;
+    const sustainedFrames = Math.min(
+      len,
+      Math.max(
+        1,
+        Math.min(
+          Math.max(winLen * 2, Math.round(fps * ARC_SUSTAINED_SEC)),
+          Math.ceil(len * ARC_SUSTAINED_FRAC),
+        ),
+      ),
+    );
+    const dFallback = gridL1ToRange(gridPrefix, fbLo, fbHi, targetGrid);
+    const departureDelta = Math.max(ARC_DEPARTURE_GRID_FLOOR, ARC_DEPARTURE_REF_FRAC * dFallback);
 
-    let bestChange: ArcSegmentChange | null = null;
-    let bestWin = Infinity;
-    for (const range of candRanges) {
-      const candFeat = getFeatures(range.lo, range.hi);
-      const ch = pairSegmentChange(candFeat, targetFeat);
-      if (bestChange === null || ch.combined < bestChange.combined) {
-        bestChange = ch;
+    const maxBetween = (a: number, b: number): number => {
+      let mx = -1;
+      for (let m = a + 1; m < b; m++) {
+        const v = dByFrame[m - fLo];
+        if (v > mx) {
+          mx = v;
+        }
       }
-      const w = bestSubWindowChange(
-        candFeat.luma,
-        targetFeat.luma,
-        candFeat.edges,
-        targetFeat.edges,
-        candFeat.avg,
-        targetFeat.avg,
-        width,
-        height,
-      );
-      if (w < bestWin) {
-        bestWin = w;
+      return mx;
+    };
+
+    let recurringPair: [number, number] | null = null;
+    let minActive = scored[0].f;
+    let maxActive = scored[0].f;
+    for (let k = 1; k < sustainedFrames; k++) {
+      const { f, d } = scored[k];
+      if (f - minActive >= winLen && maxBetween(minActive, f) >= d + departureDelta) {
+        recurringPair = [minActive, f];
+        break;
+      }
+      if (maxActive - f >= winLen && maxBetween(f, maxActive) >= d + departureDelta) {
+        recurringPair = [f, maxActive];
+        break;
+      }
+      if (f < minActive) {
+        minActive = f;
+      }
+      if (f > maxActive) {
+        maxActive = f;
       }
     }
+
+    let bestChange = fallbackRes.change;
+    let bestWin = fallbackRes.window;
+
+    if (recurringPair) {
+      const [fa, fb] = recurringPair;
+      const resA = evalRange(fa - targetLeftWin, fa + targetRightWin, targetFeat);
+      const resB = evalRange(fb - targetLeftWin, fb + targetRightWin, targetFeat);
+      const pairChange = maxChange(resA.change, resB.change);
+      const pairWin = Math.max(resA.window, resB.window);
+      if (pairChange.combined < bestChange.combined) {
+        bestChange = pairChange;
+      }
+      if (pairWin < bestWin) {
+        bestWin = pairWin;
+      }
+    }
+
+    const sustainedFrame = scored[sustainedFrames - 1].f;
+    const sustainedRes = evalRange(
+      sustainedFrame - targetLeftWin,
+      sustainedFrame + targetRightWin,
+      targetFeat,
+    );
+    if (sustainedRes.change.combined < bestChange.combined) {
+      bestChange = sustainedRes.change;
+    }
+    if (sustainedRes.window < bestWin) {
+      bestWin = sustainedRes.window;
+    }
+
     return {
-      change: bestChange ?? { colorDist: 0, combined: 0, edgeMad: 0, grayMad: 0 },
-      window: Number.isFinite(bestWin) ? bestWin : 0,
+      change: bestChange,
+      window: bestWin,
     };
   };
 

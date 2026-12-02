@@ -1046,10 +1046,15 @@ const hitAudio: CosmosAudio = {
   startMs: 0,
   trebleCurve: flatCurve,
 };
+const hitFrameMs = 1000 / FPS;
 const hitDrivenDelta = Array.from({ length: DELTA_LEN }, (_, f) => {
-  const nowMs = (f / FPS) * 1000;
-  const { pulse: beat } = computeBeatState(hitBeatGrid, nowMs, DEFAULT_BEAT_DECAY);
-  const onset = computeOnsetPulse(hitOnsets, nowMs, DEFAULT_HIT_ONSET_WINDOW_MS);
+  const nowMs = f * hitFrameMs;
+  const { pulse: beat } = computeBeatState(hitBeatGrid, nowMs, {
+    bpm: hitAudio.bpm,
+    decay: DEFAULT_BEAT_DECAY,
+    frameMs: hitFrameMs,
+  });
+  const onset = computeOnsetPulse(hitOnsets, nowMs, DEFAULT_HIT_ONSET_WINDOW_MS, hitFrameMs);
   return 0.02 + 0.2 * computeHit(beat, onset);
 });
 const hitIntent: RenderIntent = {
@@ -1239,6 +1244,81 @@ try {
   assert.ok(
     repeating2sReport.gate.blockingFailures.includes("arc.dead"),
     "repeating 2s cycle must block on arc.dead",
+  );
+
+  const fourPulseBurstMp4 = path.join(tmpDir, "four-pulse-burst-800ms.mp4");
+  encodeH264Fixture(fourPulseBurstMp4, FW, FH, 150, (t, buf) => {
+    const inBurst = t >= 30 && t < 54;
+    const on = inBurst && (t - 30) % 6 < 3;
+    buf.fill(on ? 240 : 20);
+  });
+  const fourPulseReport = analyzeMotion(fourPulseBurstMp4);
+  assert.equal(
+    fourPulseReport.flashSafety.maxGeneralFlashesPerSec,
+    4,
+    `four full-frame pulses within 800 ms must count 4 flashes/s (got ${fourPulseReport.flashSafety.maxGeneralFlashesPerSec})`,
+  );
+  assert.equal(fourPulseReport.flashSafety.unsafe, true, "four-pulse 800 ms burst must be unsafe");
+  assert.equal(fourPulseReport.gate.hardPass, false, "four-pulse 800 ms burst must fail hardPass");
+  assert.ok(
+    fourPulseReport.gate.blockingFailures.includes("flashSafety"),
+    "four-pulse 800 ms burst must block on flashSafety",
+  );
+
+  const threePulseBurstMp4 = path.join(tmpDir, "three-pulse-burst-800ms.mp4");
+  encodeH264Fixture(threePulseBurstMp4, FW, FH, 150, (t, buf) => {
+    const inBurst = t >= 30 && t < 48;
+    const on = inBurst && (t - 30) % 6 < 3;
+    const bg = Math.round(20 + (t / 150) * 110);
+    buf.fill(on ? 245 : bg);
+  });
+  const threePulseReport = analyzeMotion(threePulseBurstMp4);
+  assert.equal(
+    threePulseReport.flashSafety.maxGeneralFlashesPerSec,
+    3,
+    `three full-frame pulses within 800 ms must count 3 flashes/s without double-counting (got ${threePulseReport.flashSafety.maxGeneralFlashesPerSec})`,
+  );
+  assert.equal(threePulseReport.flashSafety.unsafe, false, "three-pulse burst must remain safe");
+
+  const revealWithRepriseMp4 = path.join(tmpDir, "reveal-with-reprise-20s.mp4");
+  encodeH264Fixture(revealWithRepriseMp4, FW, FH, 600, (t, buf) => {
+    const inPreview = t >= 45 && t < 63;
+    const inReprise = t >= 435 && t < 453;
+    const bright = (t >= 300 && !inReprise) || inPreview;
+    buf.fill(bright ? 225 : 25);
+  });
+  const revealWithRepriseReport = analyzeMotion(revealWithRepriseMp4);
+  assert.equal(
+    revealWithRepriseReport.arc.verdict,
+    "evolving",
+    `20s H.264 reveal with brief preview and reprise must read evolving (got ${revealWithRepriseReport.arc.verdict}, change=${revealWithRepriseReport.arc.wholeClipChange.toFixed(3)}, win=${revealWithRepriseReport.arc.bestWindowChange.toFixed(3)})`,
+  );
+  assert.equal(
+    revealWithRepriseReport.arc.dead,
+    false,
+    "reveal with brief reprise must not fail arc.dead",
+  );
+  assert.equal(
+    revealWithRepriseReport.gate.hardPass,
+    true,
+    "reveal with brief reprise must pass hardPass",
+  );
+
+  const aliasedCycleMp4 = path.join(tmpDir, "repeating-aliased-2670ms-20s.mp4");
+  encodeH264Fixture(aliasedCycleMp4, FW, FH, 600, (t, buf) => {
+    const phase = Math.sin((2 * Math.PI * t) / 80);
+    buf.fill(Math.round(125 + 100 * phase));
+  });
+  const aliasedCycleReport = analyzeMotion(aliasedCycleMp4);
+  assert.equal(
+    aliasedCycleReport.arc.verdict,
+    "dead",
+    `phase-aliased 2.67s repeating cycle must still fail arc (got ${aliasedCycleReport.arc.verdict}, change=${aliasedCycleReport.arc.wholeClipChange.toFixed(3)})`,
+  );
+  assert.equal(aliasedCycleReport.gate.hardPass, false, "aliased cycle must fail hardPass");
+  assert.ok(
+    aliasedCycleReport.gate.blockingFailures.includes("arc.dead"),
+    "aliased cycle must block on arc.dead",
   );
 } finally {
   rmSync(tmpDir, { force: true, recursive: true });

@@ -24,8 +24,7 @@ export const computeBeatState = (
   nowMs: number,
   decayOrOptions: number | ComputeBeatOptions = DEFAULT_BEAT_DECAY,
 ): BeatState => {
-  const options =
-    typeof decayOrOptions === "number" ? { decay: decayOrOptions } : decayOrOptions;
+  const options = typeof decayOrOptions === "number" ? { decay: decayOrOptions } : decayOrOptions;
   const decay = options.decay ?? DEFAULT_BEAT_DECAY;
   const frameMs = Math.max(0, options.frameMs ?? 0);
   const evalMs = nowMs + 0.5 * frameMs;

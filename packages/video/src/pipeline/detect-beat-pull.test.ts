@@ -184,6 +184,89 @@ assert.equal(
   `localized in-place brightness pulse next to a static shape must pass (score=${localizedPulseR.score.toFixed(3)})`,
 );
 
+const widthPulseFilament = Array.from({ length: FRAMES }, (_, t) => {
+  const f = new Float32Array(W2 * H2);
+  const halfW = 4.5 + 2.5 * Math.sin((2 * Math.PI * t) / 10.34);
+  const cx = W2 / 2;
+  for (let y = 0; y < H2; y++) {
+    for (let x = 0; x < W2; x++) {
+      const dist = Math.abs(x - cx);
+      const edge = Math.max(0, Math.min(1, (halfW - dist + 1) / 2));
+      f[y * W2 + x] = 20 + 200 * edge;
+    }
+  }
+  return f;
+});
+const widthPulseFilamentR = scoreBeatPull(widthPulseFilament, { height: H2, width: W2 });
+assert.equal(
+  widthPulseFilamentR.beatLocked,
+  false,
+  `fixed-center filament pulsing width at 174 BPM must pass (score=${widthPulseFilamentR.score.toFixed(3)})`,
+);
+
+const widthPulseWithStatic = Array.from({ length: FRAMES }, (_, t) => {
+  const f = new Float32Array(W2 * H2);
+  const halfW = 4.5 + 2.5 * Math.sin((2 * Math.PI * t) / 10.34);
+  const cx = W2 / 2;
+  for (let y = 0; y < H2; y++) {
+    for (let x = 0; x < W2; x++) {
+      const dist = Math.abs(x - cx);
+      const filament = Math.max(0, Math.min(1, (halfW - dist + 1) / 2)) * 190;
+      const staticBlock = x >= 2 && x < 10 && y >= 50 && y < 78 ? 170 : 0;
+      f[y * W2 + x] = 20 + Math.max(filament, staticBlock);
+    }
+  }
+  return f;
+});
+const widthPulseWithStaticR = scoreBeatPull(widthPulseWithStatic, { height: H2, width: W2 });
+assert.equal(
+  widthPulseWithStaticR.beatLocked,
+  false,
+  `width-pulsing filament beside a static shape must pass (score=${widthPulseWithStaticR.score.toFixed(3)})`,
+);
+
+const radialPulseOrb = Array.from({ length: FRAMES }, (_, t) => {
+  const f = new Float32Array(W2 * H2);
+  const radius = 10 + 4 * Math.sin((2 * Math.PI * t) / 10.34);
+  const cx = W2 / 2;
+  const cy = H2 / 2;
+  for (let y = 0; y < H2; y++) {
+    for (let x = 0; x < W2; x++) {
+      const dist = Math.hypot(x - cx, y - cy);
+      const edge = Math.max(0, Math.min(1, (radius - dist + 1) / 2));
+      f[y * W2 + x] = 20 + 200 * edge;
+    }
+  }
+  return f;
+});
+const radialPulseOrbR = scoreBeatPull(radialPulseOrb, { height: H2, width: W2 });
+assert.equal(
+  radialPulseOrbR.beatLocked,
+  false,
+  `fixed-center radial orb pulsing radius at 174 BPM must pass (score=${radialPulseOrbR.score.toFixed(3)})`,
+);
+
+const counterTranslatingFilaments = Array.from({ length: FRAMES }, (_, t) => {
+  const f = new Float32Array(W2 * H2);
+  const offset = 3.0 * Math.sin((2 * Math.PI * t) / 10.34);
+  const leftCx = 12 - offset;
+  const rightCx = 36 + offset;
+  for (let y = 0; y < H2; y++) {
+    for (let x = 0; x < W2; x++) {
+      const leftBar = Math.max(0, Math.min(1, (3 - Math.abs(x - leftCx) + 1) / 2));
+      const rightBar = Math.max(0, Math.min(1, (3 - Math.abs(x - rightCx) + 1) / 2));
+      f[y * W2 + x] = 20 + 200 * Math.max(leftBar, rightBar);
+    }
+  }
+  return f;
+});
+const counterFilamentsR = scoreBeatPull(counterTranslatingFilaments, { height: H2, width: W2 });
+assert.equal(
+  counterFilamentsR.beatLocked,
+  true,
+  `two independently counter-translating filaments at 174 BPM must fail beatPull (score=${counterFilamentsR.score.toFixed(3)})`,
+);
+
 const tmpDir = mkdtempSync(path.join(os.tmpdir(), "fluncle-beat-pull-"));
 try {
   const mp4Path = path.join(tmpDir, "mirrored-174bpm-lossless.mp4");
@@ -261,6 +344,80 @@ try {
   assert.ok(
     motionReport.gate.blockingFailures.includes("beatPull"),
     "blockingFailures includes beatPull",
+  );
+
+  const filamentMp4Path = path.join(tmpDir, "width-pulse-filament-174bpm-20s.mp4");
+  const filFrames = 600;
+  const filRaw = Buffer.alloc(frameBytes * filFrames);
+  for (let t = 0; t < filFrames; t++) {
+    const halfW = 9 + 5 * Math.sin((2 * Math.PI * t) / 10.34);
+    const base = t * frameBytes;
+    const bgLift = Math.round((t / filFrames) * 85);
+    const cx = vidW / 2;
+    for (let y = 0; y < vidH; y++) {
+      for (let x = 0; x < vidW; x++) {
+        const dist = Math.abs(x - cx);
+        const edge = Math.max(0, Math.min(1, (halfW - dist + 1.5) / 3));
+        const v = Math.max(0, Math.min(255, Math.round(25 + bgLift + (235 - bgLift) * edge)));
+        const p = base + (y * vidW + x) * 3;
+        filRaw[p] = v;
+        filRaw[p + 1] = v;
+        filRaw[p + 2] = v;
+      }
+    }
+  }
+  const filEnc = spawnSync(
+    "ffmpeg",
+    [
+      "-y",
+      "-v",
+      "error",
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgb24",
+      "-s",
+      `${vidW}x${vidH}`,
+      "-r",
+      "30",
+      "-i",
+      "pipe:0",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-crf",
+      "12",
+      "-pix_fmt",
+      "yuv420p",
+      filamentMp4Path,
+    ],
+    { input: filRaw, maxBuffer: 128 * 1024 * 1024 },
+  );
+  assert.equal(filEnc.status, 0, `ffmpeg failed: ${filEnc.stderr?.toString() ?? ""}`);
+
+  const filExtracted = extractFrames(filamentMp4Path);
+  const filBeatPullR = scoreBeatPull(filExtracted.frames, {
+    fps: filExtracted.fps,
+    height: filExtracted.height,
+    width: filExtracted.width,
+  });
+  assert.equal(
+    filBeatPullR.beatLocked,
+    false,
+    `20s H.264 fixed-center filament pulsing threshold width at 174 BPM must pass beatPull (score=${filBeatPullR.score.toFixed(3)})`,
+  );
+
+  const filMotionReport = analyzeMotion(filamentMp4Path);
+  assert.equal(
+    filMotionReport.beatPull.beatLocked,
+    false,
+    `analyzeMotion must not flag beatPull on fixed-center width pulse (score=${filMotionReport.beatPull.score.toFixed(3)})`,
+  );
+  assert.equal(
+    filMotionReport.gate.hardPass,
+    true,
+    `analyzeMotion must pass hardPass on evolving fixed-center width pulse (failures=${filMotionReport.gate.blockingFailures.join(",")})`,
   );
 } finally {
   rmSync(tmpDir, { force: true, recursive: true });
