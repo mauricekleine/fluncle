@@ -45,6 +45,18 @@
         ]
       },
       {
+        "name": "web-runtime-env",
+        "patterns": ["apps/web/src/lib/server/env.ts"]
+      },
+      {
+        "name": "web-admin-auth-and-storage",
+        "patterns": [
+          "apps/web/src/lib/server/admin-auth.ts",
+          "apps/web/src/lib/server/db.ts",
+          "apps/web/src/lib/server/settings.ts"
+        ]
+      },
+      {
         "name": "web-and-hermes-runtime",
         "patterns": ["apps/web/src/**", "docs/agents/hermes/scripts/**"]
       }
@@ -59,7 +71,9 @@
           "public-auth",
           "admin-tracks-orpc",
           "track-editorial",
-          "track-editorial-internals"
+          "track-editorial-internals",
+          "web-admin-auth-and-storage",
+          "web-runtime-env"
         ]
       },
       {
@@ -69,6 +83,10 @@
       {
         "from": "admin-tracks-orpc",
         "allow": ["track-editorial", "web-and-hermes-runtime", "web-and-hermes-tests"]
+      },
+      {
+        "from": "web-runtime-env",
+        "allow": []
       }
     ]
   }

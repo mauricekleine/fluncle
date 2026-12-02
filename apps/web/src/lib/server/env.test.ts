@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { adminRole, constantTimeEqual, readEnv, readEnvs, readOptionalEnv } from "./env";
+import { adminRole } from "./admin-auth";
+import { constantTimeEqual } from "./auth-signing";
+import { readEnv, readEnvs, readOptionalEnv } from "./env";
 
 describe("constantTimeEqual — length-mismatch safety", () => {
   const expected = "the-real-operator-token";

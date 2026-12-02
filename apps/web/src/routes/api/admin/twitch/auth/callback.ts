@@ -1,11 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { type ApiHandlers, aliasHandlers } from "../../../-alias";
-import { jsonError, verifyState } from "../../../../../lib/server/env";
-import { logEvent } from "../../../../../lib/server/log";
+import { jsonError } from "../../../../../lib/server/http-errors";
 import {
   clearedStateCookie,
   stateIsBoundToThisBrowser,
+  verifyState,
 } from "../../../../../lib/server/oauth-state";
+import { logEvent } from "../../../../../lib/server/log";
 import { exchangeCodeForTwitchToken, twitchRedirectUri } from "../../../../../lib/server/twitch";
 
 export const serverHandlers: ApiHandlers = {

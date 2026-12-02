@@ -1,5 +1,5 @@
+import { jsonError } from "./http-errors";
 import { consumeRateLimit, enforceRateLimit, hashRequestPart } from "./rate-limit";
-import { jsonError } from "./env";
 
 const HOUR_MS = 60 * 60 * 1000;
 

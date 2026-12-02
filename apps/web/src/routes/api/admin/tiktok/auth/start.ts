@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { type ApiHandlers, aliasHandlers } from "../../../-alias";
-import { requireOperator } from "../../../../../lib/server/env";
+import { requireOperator } from "../../../../../lib/server/admin-auth";
 import { startOauthConnect } from "../../../../../lib/server/oauth-handoff";
 
 export const serverHandlers: ApiHandlers = {
