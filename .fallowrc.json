@@ -16,6 +16,14 @@
         "patterns": ["apps/web/scripts/**"]
       },
       {
+        "name": "anchor-commit-phase",
+        "patterns": [
+          "docs/agents/hermes/scripts/anchor-commit-phase.ts",
+          "docs/agents/hermes/scripts/anchor-checkpoint-store.ts"
+        ],
+        "publicFiles": ["docs/agents/hermes/scripts/anchor-commit-phase.ts"]
+      },
+      {
         "name": "cli-admin-contract-commands",
         "patterns": [
           "apps/cli/src/commands/admin-artist-resolution-command.ts",
@@ -144,7 +152,8 @@
           "public-sonar-track-callers",
           "raw-sonar",
           "note-and-logbook",
-          "observation-generation"
+          "observation-generation",
+          "anchor-commit-phase"
         ]
       },
       {
@@ -309,6 +318,10 @@
       {
         "allow": ["cli-runtime"],
         "from": "cli-admin-contract-commands"
+      },
+      {
+        "from": "anchor-commit-phase",
+        "allow": ["anchor-commit-phase", "web-and-hermes-runtime", "web-and-hermes-tests"]
       }
     ]
   }
