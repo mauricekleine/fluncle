@@ -1,23 +1,27 @@
 #!/usr/bin/env bun
 
-import { createHash, randomUUID } from "node:crypto";
-import {
-  chmodSync,
-  closeSync,
-  existsSync,
-  fsyncSync,
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import {
+  ANCHOR_PROGRESS_DIR,
+  type AnchorCandidatePayload,
+  type AnchorPaidCheckpoint,
+  type AnchorPhaseRequest,
+  checkpointAnchorCommit,
+  clearAnchorCheckpoint,
+  createAnchorCommitPhase,
+  definitiveAnchorCommitRejection,
+  disarmAnchorCommit,
+  hasAnchorCheckpoint,
+  listAnchorCheckpoints,
+  readAnchorCheckpoint,
+  saveAnchorActorCheckpoint,
+} from "./anchor-commit-phase";
+
+export type { AnchorCandidatePayload } from "./anchor-commit-phase";
 
 import {
   databaseAdmissionYieldSummary,
@@ -59,10 +63,6 @@ const ANCHOR_QUOTA_EXCEPTION_START_HOUR_UTC = 9;
 
 const DAY_FREE_RUNGS = process.env.FLUNCLE_ANCHOR_DAY_FREE_RUNGS === "1";
 
-const ANCHOR_PROGRESS_DIR =
-  process.env.FLUNCLE_ANCHOR_PROGRESS_DIR ??
-  join(process.env.HOME ?? tmpdir(), ".fluncle-anchor-progress");
-const ANCHOR_PAID_RECEIPT_TTL_MS = 2 * 60 * 60 * 1000;
 const ANCHOR_PAID_RESULT_TTL_MS = 24 * 60 * 60 * 1000;
 const APIFY_START_GRACE_MS = 2 * 60 * 1000;
 const APIFY_START_CLOCK_SKEW_MS = 20 * 60 * 1000;
@@ -87,12 +87,6 @@ export class AnchorAdmissionYieldError extends Error {
     super("anchor database admission yielded");
   }
 }
-
-type AnchorPhaseRequest = {
-  body?: unknown;
-  method: "GET" | "POST";
-  path: string;
-};
 
 function directAnchorRequest(input: AnchorPhaseRequest): Promise<Response> {
   return fetch(`${API_BASE_URL}${input.path}`, {
@@ -131,6 +125,15 @@ async function runAnchorAdmissionRequest(input: AnchorPhaseRequest): Promise<Res
     rmSync(directory, { force: true, recursive: true });
   }
 }
+
+const {
+  applyCommitVerdict,
+  readAnchorPendingPaidToken,
+  readAnchorReceiptStatus,
+  reconcileCommit,
+  resolvePaidReport,
+  settleRejectedCommit,
+} = createAnchorCommitPhase(runAnchorAdmissionRequest);
 
 async function runAnchorAdmissionChild(statePath: string): Promise<void> {
   const input = JSON.parse(readFileSync(statePath, "utf8")) as AnchorPhaseRequest;
@@ -181,145 +184,8 @@ export type ApifyResultItem = {
   }[];
 };
 
-export type AnchorCandidatePayload = {
-  albumImageUrl?: null | string;
-  artists: { id?: null | string; name: string }[];
-  durationMs?: null | number;
-  isrc?: null | string;
-  spotifyTrackId: string;
-  title: string;
-};
-
-type AnchorPaidCheckpoint = {
-  admittedAt?: number;
-  allowPaid?: boolean;
-  anchorQuery: string;
-  actorQueries?: string[];
-  actorStartedAt?: number;
-  candidates?: AnchorCandidatePayload[];
-  createdAt: number;
-  evidence: string;
-  paidResultToken?: string;
-  receiptAt?: string;
-  apifyRunId?: string;
-  prepared: string;
-  stage: "actor_started" | "admitted" | "commit" | "results";
-  trackId: string;
-};
-
-function anchorCheckpointPath(trackId: string): string {
-  const id = createHash("sha256").update(trackId).digest("hex");
-  return join(ANCHOR_PROGRESS_DIR, `${id}.json`);
-}
-
-function durableAnchorCheckpoint(checkpoint: AnchorPaidCheckpoint): void {
-  mkdirSync(ANCHOR_PROGRESS_DIR, { mode: 0o700, recursive: true });
-  chmodSync(ANCHOR_PROGRESS_DIR, 0o700);
-  const path = anchorCheckpointPath(checkpoint.trackId);
-  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  const file = openSync(temporary, "w", 0o600);
-  try {
-    writeFileSync(file, JSON.stringify(checkpoint));
-    fsyncSync(file);
-  } finally {
-    closeSync(file);
-  }
-  renameSync(temporary, path);
-  const directory = openSync(ANCHOR_PROGRESS_DIR, "r");
-  try {
-    fsyncSync(directory);
-  } finally {
-    closeSync(directory);
-  }
-}
-
-function createAnchorCheckpoint(checkpoint: AnchorPaidCheckpoint): void {
-  mkdirSync(ANCHOR_PROGRESS_DIR, { mode: 0o700, recursive: true });
-  chmodSync(ANCHOR_PROGRESS_DIR, 0o700);
-  const path = anchorCheckpointPath(checkpoint.trackId);
-  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    const file = openSync(temporary, "wx", 0o600);
-    try {
-      writeFileSync(file, JSON.stringify(checkpoint));
-      fsyncSync(file);
-    } finally {
-      closeSync(file);
-    }
-    linkSync(temporary, path);
-    const directory = openSync(ANCHOR_PROGRESS_DIR, "r");
-    try {
-      fsyncSync(directory);
-    } finally {
-      closeSync(directory);
-    }
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
-
-function clearAnchorCheckpoint(trackId: string): void {
-  const path = anchorCheckpointPath(trackId);
-  rmSync(path, { force: true });
-  const directory = openSync(ANCHOR_PROGRESS_DIR, "r");
-  try {
-    fsyncSync(directory);
-  } finally {
-    closeSync(directory);
-  }
-}
-
-function definitiveAnchorCommitRejection(status: number): boolean {
-  return status >= 400 && status < 500 && status !== 408 && status !== 425 && status !== 429;
-}
-
 function definiteApifyStartRejection(status: number): boolean {
   return status === 429 || definitiveAnchorCommitRejection(status);
-}
-
-function readAnchorCheckpoint(trackId: string): AnchorPaidCheckpoint {
-  const checkpoint = JSON.parse(
-    readFileSync(anchorCheckpointPath(trackId), "utf8"),
-  ) as AnchorPaidCheckpoint;
-  if (
-    checkpoint.trackId !== trackId ||
-    !checkpoint.anchorQuery ||
-    !checkpoint.prepared ||
-    !checkpoint.evidence ||
-    !["commit", "admitted", "actor_started", "results"].includes(checkpoint.stage) ||
-    !Number.isSafeInteger(checkpoint.createdAt) ||
-    (checkpoint.actorStartedAt !== undefined && !Number.isSafeInteger(checkpoint.actorStartedAt)) ||
-    (checkpoint.actorQueries !== undefined &&
-      (!Array.isArray(checkpoint.actorQueries) ||
-        checkpoint.actorQueries.length === 0 ||
-        !checkpoint.actorQueries.every((query) => typeof query === "string" && query.length > 0) ||
-        !checkpoint.actorQueries.includes(checkpoint.anchorQuery)))
-  ) {
-    throw new Error(`invalid anchor paid checkpoint for ${trackId}`);
-  }
-  return checkpoint;
-}
-
-function listAnchorCheckpoints(): {
-  checkpoints: AnchorPaidCheckpoint[];
-  errors: { file: string; message: string }[];
-} {
-  mkdirSync(ANCHOR_PROGRESS_DIR, { mode: 0o700, recursive: true });
-  const checkpoints: AnchorPaidCheckpoint[] = [];
-  const errors: { file: string; message: string }[] = [];
-  for (const name of readdirSync(ANCHOR_PROGRESS_DIR).filter((file) => file.endsWith(".json"))) {
-    try {
-      const path = join(ANCHOR_PROGRESS_DIR, name);
-      const checkpoint = JSON.parse(readFileSync(path, "utf8")) as AnchorPaidCheckpoint;
-      if (path !== anchorCheckpointPath(checkpoint.trackId)) {
-        throw new Error(`invalid anchor paid checkpoint filename ${name}`);
-      }
-      checkpoints.push(readAnchorCheckpoint(checkpoint.trackId));
-    } catch (error) {
-      errors.push({ file: name, message: error instanceof Error ? error.message : String(error) });
-    }
-  }
-  return { checkpoints, errors };
 }
 
 export type AnchorVerdict = {
@@ -2194,7 +2060,7 @@ async function recordInvalidFailure(
     throw new Error(`anchor failure receipt failed (${res.status})`);
   }
   const outcome = (await res.json()) as { terminal: boolean };
-  if (outcome.terminal && existsSync(anchorCheckpointPath(trackId))) {
+  if (outcome.terminal && hasAnchorCheckpoint(trackId)) {
     let checkpoint = readAnchorCheckpoint(trackId);
     if (checkpoint.stage !== "results" || !checkpoint.paidResultToken) {
       throw new Error(`anchor ${trackId} terminal invalid result has no saved paid evidence`);
@@ -2205,7 +2071,7 @@ async function recordInvalidFailure(
         throw new Error(`anchor ${trackId} terminal invalid receipt is not pending`);
       }
       checkpoint = { ...checkpoint, paidResultToken: await readAnchorPendingPaidToken(checkpoint) };
-      durableAnchorCheckpoint(checkpoint);
+      saveAnchorActorCheckpoint(checkpoint);
     }
     const cancel = await runAnchorAdmissionRequest({
       body: { paidResultToken: checkpoint.paidResultToken, trackId },
@@ -2239,7 +2105,7 @@ function savePaidActorResults(
     ) {
       throw new Error(`anchor ${row.trackId} lost its paid admission checkpoint`);
     }
-    durableAnchorCheckpoint({
+    saveAnchorActorCheckpoint({
       ...checkpoint,
       candidates: candidates.get(row.trackId) ?? [],
       stage: "results",
@@ -2260,7 +2126,7 @@ function markPaidActorStarted(
     if (checkpoint.stage !== "admitted" || checkpoint.paidResultToken !== row.paidResultToken) {
       throw new Error(`anchor ${row.trackId} lost its paid admission checkpoint`);
     }
-    durableAnchorCheckpoint({
+    saveAnchorActorCheckpoint({
       ...checkpoint,
       actorQueries,
       actorStartedAt,
@@ -2281,7 +2147,7 @@ function saveApifyRunId(
     ) {
       throw new Error(`anchor ${row.trackId} lost its actor start checkpoint`);
     }
-    durableAnchorCheckpoint({ ...checkpoint, apifyRunId: runId });
+    saveAnchorActorCheckpoint({ ...checkpoint, apifyRunId: runId });
   }
 }
 
@@ -2304,7 +2170,7 @@ async function cancelPaidActorStart(
         throw new Error(`anchor ${row.trackId} unpaid actor receipt is not pending`);
       }
       checkpoint = { ...checkpoint, paidResultToken: await readAnchorPendingPaidToken(checkpoint) };
-      durableAnchorCheckpoint(checkpoint);
+      saveAnchorActorCheckpoint(checkpoint);
     }
     const response = await runAnchorAdmissionRequest({
       body: { paidResultToken: checkpoint.paidResultToken, refundCap: true, trackId: row.trackId },
@@ -2336,7 +2202,7 @@ async function cancelPaidActorRun(
         throw new Error(`anchor ${row.trackId} terminal actor receipt is not pending`);
       }
       checkpoint = { ...checkpoint, paidResultToken: await readAnchorPendingPaidToken(checkpoint) };
-      durableAnchorCheckpoint(checkpoint);
+      saveAnchorActorCheckpoint(checkpoint);
     }
     if (!checkpoint.paidResultToken) {
       throw new Error(`anchor ${row.trackId} terminal actor has no paid result token`);
@@ -2357,58 +2223,6 @@ async function cancelPaidActorRun(
   }
 }
 
-async function resolvePaidReport(trackId: string): Promise<void> {
-  const checkpoint = readAnchorCheckpoint(trackId);
-  if (checkpoint.stage !== "results" || !checkpoint.receiptAt) {
-    throw new Error(`anchor ${trackId} cannot resolve a report without its exact paid receipt`);
-  }
-  await resolveExactPaidReceipt(checkpoint);
-}
-
-async function resolveExactPaidReceipt(checkpoint: AnchorPaidCheckpoint): Promise<void> {
-  const { trackId } = checkpoint;
-  if (!checkpoint.receiptAt) {
-    throw new Error(`anchor ${trackId} cannot resolve a result without its exact paid receipt`);
-  }
-  const response = await runAnchorAdmissionRequest({
-    body: { receiptAt: checkpoint.receiptAt, trackId },
-    method: "POST",
-    path: "/api/v1/admin/catalogue/anchor/paid-result/resolve",
-  });
-  if (!response.ok) {
-    throw new Error(`anchor ${trackId} paid report resolve failed (${response.status})`);
-  }
-  const body = (await response.json()) as { reason?: unknown };
-  if (body.reason !== "unavailable" && body.reason !== "missing" && body.reason !== "settled") {
-    throw new Error(`anchor ${trackId} paid report resolve returned no terminal reason`);
-  }
-  clearAnchorCheckpoint(trackId);
-}
-
-async function settleCommitCheckpoint(
-  checkpoint: AnchorPaidCheckpoint,
-  paidReceiptPending?: boolean,
-): Promise<void> {
-  if (paidReceiptPending === true) {
-    await resolveExactPaidReceipt(checkpoint);
-    return;
-  }
-  if (paidReceiptPending === false) {
-    clearAnchorCheckpoint(checkpoint.trackId);
-    return;
-  }
-  const receipt = await readAnchorReceiptStatus(checkpoint);
-  if (receipt?.admitted === true && receipt.paidState === "pending") {
-    await resolveExactPaidReceipt(checkpoint);
-    return;
-  }
-  if (receipt?.admitted === false || receipt?.paidState === "settled") {
-    clearAnchorCheckpoint(checkpoint.trackId);
-    return;
-  }
-  throw new Error(`anchor ${checkpoint.trackId} commit receipt cannot be safely released`);
-}
-
 export async function resolveAnchorPhased(
   trackId: string,
   deezerCandidates?: DeezerCandidatePayload[],
@@ -2418,7 +2232,7 @@ export async function resolveAnchorPhased(
   if (!anchorQuery) {
     throw new Error(`anchor ${trackId} is missing its paid replay query`);
   }
-  if (existsSync(anchorCheckpointPath(trackId))) {
+  if (hasAnchorCheckpoint(trackId)) {
     throw new Error(`anchor ${trackId} already has a paid checkpoint`);
   }
   const preparedResponse = await runAnchorAdmissionRequest({
@@ -2461,17 +2275,15 @@ export async function resolveAnchorPhased(
   if (typeof probed.evidence !== "string" || probed.evidence.length === 0) {
     throw new Error("probe_anchor returned no evidence envelope");
   }
-  const checkpoint: AnchorPaidCheckpoint = {
+  const checkpoint = checkpointAnchorCommit({
     allowPaid: options?.allowPaid !== false,
     anchorQuery,
     createdAt: preparedAt,
     evidence: probed.evidence,
     prepared,
     receiptAt: typeof preparedBody.receiptAt === "string" ? preparedBody.receiptAt : undefined,
-    stage: "commit",
     trackId,
-  };
-  createAnchorCheckpoint(checkpoint);
+  });
   const commitResponse = await runAnchorAdmissionRequest({
     body: {
       evidence: probed.evidence,
@@ -2482,27 +2294,16 @@ export async function resolveAnchorPhased(
     path: "/api/v1/admin/catalogue/anchor/commit",
   });
   if (!commitResponse.ok) {
-    if (definitiveAnchorCommitRejection(commitResponse.status)) {
-      await settleCommitCheckpoint(checkpoint);
+    const settlement = settleRejectedCommit(commitResponse.status, checkpoint);
+    if (settlement) {
+      await settlement;
     }
     throw new Error(
       `commit_anchor ${trackId} failed (${commitResponse.status}): ${(await commitResponse.text()).slice(0, 200)}`,
     );
   }
   const verdict = (await commitResponse.json()) as AnchorVerdict;
-  if (verdict.apifyEligible && verdict.apifyEnabled !== false && !verdict.anchored) {
-    if (!verdict.paidResultToken) {
-      throw new Error(`anchor ${trackId} paid admission has no result token`);
-    }
-    durableAnchorCheckpoint({
-      ...checkpoint,
-      admittedAt: Date.now(),
-      paidResultToken: verdict.paidResultToken,
-      stage: "admitted",
-    });
-  } else {
-    await settleCommitCheckpoint(checkpoint, verdict.paidReceiptPending);
-  }
+  await applyCommitVerdict(checkpoint, verdict);
   return verdict;
 }
 
@@ -2528,7 +2329,7 @@ async function resolveAnchorPhasedBatch(
   if (rows.length > 15) {
     throw new Error("anchor admission batch exceeds 15 rows");
   }
-  const blocked = rows.map((row) => existsSync(anchorCheckpointPath(row.trackId)));
+  const blocked = rows.map((row) => hasAnchorCheckpoint(row.trackId));
   if (blocked.some(Boolean)) {
     rows.forEach((row, index) => {
       if (blocked[index]) {
@@ -2640,23 +2441,21 @@ async function resolveAnchorPhasedBatch(
       outcomes[i] = { error: "probe_anchor returned no evidence", status: "error" };
       continue;
     }
-    const checkpoint: AnchorPaidCheckpoint = {
-      allowPaid: row.allowPaid,
-      anchorQuery: row.anchorQuery,
-      createdAt: probeAt,
-      evidence: probed.evidence,
-      prepared: prepared.prepared,
-      receiptAt: prepared.receiptAt,
-      stage: "commit",
-      trackId: row.trackId,
-    };
     try {
-      createAnchorCheckpoint(checkpoint);
+      checkpointAnchorCommit({
+        allowPaid: row.allowPaid,
+        anchorQuery: row.anchorQuery,
+        createdAt: probeAt,
+        evidence: probed.evidence,
+        prepared: prepared.prepared,
+        receiptAt: prepared.receiptAt,
+        trackId: row.trackId,
+      });
       onCheckpointCreated?.(row.trackId);
     } catch (error) {
-      blockedCheckpoint ||= existsSync(anchorCheckpointPath(row.trackId));
+      blockedCheckpoint ||= hasAnchorCheckpoint(row.trackId);
       outcomes[i] = {
-        error: existsSync(anchorCheckpointPath(row.trackId))
+        error: hasAnchorCheckpoint(row.trackId)
           ? `anchor ${row.trackId} already has a paid checkpoint`
           : error instanceof Error
             ? error.message
@@ -2678,8 +2477,7 @@ async function resolveAnchorPhasedBatch(
   if (blockedCheckpoint) {
     for (const commitment of commitments) {
       commitment.allowPaid = false;
-      const checkpoint = readAnchorCheckpoint(commitment.trackId);
-      durableAnchorCheckpoint({ ...checkpoint, allowPaid: false });
+      disarmAnchorCommit(commitment.trackId);
     }
   }
   const committedResponse = await runAnchorAdmissionRequest({
@@ -2714,13 +2512,12 @@ async function resolveAnchorPhasedBatch(
       throw new Error(`commit_anchors returned unknown row ${item.trackId}`);
     }
     if (committed.status !== "done") {
-      if (
-        committed.status === "error" &&
-        typeof committed.httpStatus === "number" &&
-        definitiveAnchorCommitRejection(committed.httpStatus)
-      ) {
+      if (committed.status === "error" && typeof committed.httpStatus === "number") {
         try {
-          await settleCommitCheckpoint(readAnchorCheckpoint(item.trackId));
+          const settlement = settleRejectedCommit(committed.httpStatus, item.trackId);
+          if (settlement) {
+            await settlement;
+          }
         } catch (error) {
           outcomes[index] = {
             error: error instanceof Error ? error.message : String(error),
@@ -2736,30 +2533,10 @@ async function resolveAnchorPhasedBatch(
       continue;
     }
     const checkpoint = readAnchorCheckpoint(item.trackId);
-    if (committed.apifyEligible && committed.apifyEnabled !== false && !committed.anchored) {
-      if (!item.allowPaid || !committed.paidResultToken) {
-        outcomes[index] = {
-          error: "paid admission violated the local spend gate",
-          status: "error",
-        };
-        continue;
-      }
-      durableAnchorCheckpoint({
-        ...checkpoint,
-        admittedAt: Date.now(),
-        paidResultToken: committed.paidResultToken,
-        stage: "admitted",
-      });
-    } else {
-      try {
-        await settleCommitCheckpoint(checkpoint, committed.paidReceiptPending);
-      } catch (error) {
-        outcomes[index] = {
-          error: error instanceof Error ? error.message : String(error),
-          status: "error",
-        };
-        continue;
-      }
+    const error = await applyCommitVerdict(checkpoint, committed, item);
+    if (error !== undefined) {
+      outcomes[index] = { error, status: "error" };
+      continue;
     }
     outcomes[index] = { status: "done", verdict: committed };
   }
@@ -3265,44 +3042,6 @@ export function parseLimitArg(argv: string[], fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : fallback;
 }
 
-async function readAnchorReceiptStatus(
-  checkpoint: AnchorPaidCheckpoint,
-): Promise<{ admitted?: boolean; paidState?: null | string } | null> {
-  if (!checkpoint.receiptAt) {
-    return null;
-  }
-  const response = await runAnchorAdmissionRequest({
-    body: { receiptAt: checkpoint.receiptAt, trackId: checkpoint.trackId },
-    method: "POST",
-    path: "/api/v1/admin/catalogue/anchor/receipt",
-  });
-  if (!response.ok) {
-    throw new Error(`anchor ${checkpoint.trackId} receipt read failed (${response.status})`);
-  }
-  return (await response.json()) as { admitted?: boolean; paidState?: null | string };
-}
-
-async function readAnchorPendingPaidToken(checkpoint: AnchorPaidCheckpoint): Promise<string> {
-  if (!checkpoint.receiptAt) {
-    throw new Error(
-      `anchor ${checkpoint.trackId} has no receipt timestamp for paid token recovery`,
-    );
-  }
-  const response = await runAnchorAdmissionRequest({
-    body: { receiptAt: checkpoint.receiptAt, trackId: checkpoint.trackId },
-    method: "POST",
-    path: "/api/v1/admin/catalogue/anchor/paid-result/token",
-  });
-  if (!response.ok) {
-    throw new Error(`anchor ${checkpoint.trackId} paid token refresh failed (${response.status})`);
-  }
-  const body = (await response.json()) as { paidResultToken?: unknown };
-  if (typeof body.paidResultToken !== "string" || !body.paidResultToken) {
-    throw new Error(`anchor ${checkpoint.trackId} paid token refresh returned no token`);
-  }
-  return body.paidResultToken;
-}
-
 type ApifyStartResolution = { runId: string } | "pending" | "unpaid";
 
 async function resolveAmbiguousApifyStart(
@@ -3416,93 +3155,12 @@ async function replayAnchorPaidCheckpoint(
   runResults: Map<string, Promise<ApifyResultItem[] | null>>,
   startResults: Map<string, Promise<ApifyStartResolution>>,
 ): Promise<void> {
-  let checkpoint = stored;
-  if (checkpoint.stage === "commit") {
-    if (Date.now() - checkpoint.createdAt >= ANCHOR_PAID_RECEIPT_TTL_MS) {
-      const receipt = await readAnchorReceiptStatus(checkpoint);
-      if (receipt?.admitted === false) {
-        clearAnchorCheckpoint(checkpoint.trackId);
-        summary.deferred += 1;
-        return;
-      }
-      if (receipt?.paidState === "settled") {
-        clearAnchorCheckpoint(checkpoint.trackId);
-        return;
-      }
-      if (receipt?.admitted !== true || receipt.paidState !== "pending") {
-        throw new Error(
-          `anchor ${checkpoint.trackId} commit evidence expired before reconciliation`,
-        );
-      }
-      checkpoint = {
-        ...checkpoint,
-        admittedAt: Date.now(),
-        paidResultToken: await readAnchorPendingPaidToken(checkpoint),
-        stage: "admitted",
-      };
-      durableAnchorCheckpoint(checkpoint);
-    } else {
-      const response = await runAnchorAdmissionRequest({
-        body: {
-          evidence: checkpoint.evidence,
-          prepared: checkpoint.prepared,
-          ...(checkpoint.allowPaid === false || !allowPaid ? { allowPaid: false } : {}),
-        },
-        method: "POST",
-        path: "/api/v1/admin/catalogue/anchor/commit",
-      });
-      if (!response.ok) {
-        if (definitiveAnchorCommitRejection(response.status)) {
-          const receipt = await readAnchorReceiptStatus(checkpoint);
-          if (receipt?.admitted === false || receipt?.paidState === "settled") {
-            clearAnchorCheckpoint(checkpoint.trackId);
-            summary.deferred += 1;
-            return;
-          }
-        }
-        throw new Error(`anchor ${checkpoint.trackId} commit replay failed (${response.status})`);
-      }
-      const verdict = (await response.json()) as AnchorVerdict;
-      if (verdict.anchored) {
-        await settleCommitCheckpoint(checkpoint, verdict.paidReceiptPending);
-        summary.produced += 1;
-        return;
-      }
-      let paidResultToken = verdict.paidResultToken;
-      if (!paidResultToken && verdict.paidReceiptPending === true) {
-        paidResultToken = await readAnchorPendingPaidToken(checkpoint);
-      } else if (
-        !paidResultToken &&
-        checkpoint.receiptAt &&
-        verdict.paidReceiptPending === undefined
-      ) {
-        const receipt = await readAnchorReceiptStatus(checkpoint);
-        if (receipt?.admitted === true && receipt.paidState === "pending") {
-          paidResultToken = await readAnchorPendingPaidToken(checkpoint);
-        } else if (receipt?.paidState === "settled") {
-          clearAnchorCheckpoint(checkpoint.trackId);
-          return;
-        } else if (receipt?.admitted === true) {
-          throw new Error(`anchor ${checkpoint.trackId} paid receipt differs from its checkpoint`);
-        }
-      }
-      if (!paidResultToken) {
-        if (verdict.apifyIneligibleReason === "awaiting_paid_result") {
-          throw new Error(`anchor ${checkpoint.trackId} paid receipt differs from its checkpoint`);
-        }
-        await settleCommitCheckpoint(checkpoint, verdict.paidReceiptPending);
-        summary.deferred += 1;
-        return;
-      }
-      checkpoint = {
-        ...checkpoint,
-        admittedAt: Date.now(),
-        paidResultToken,
-        stage: "admitted",
-      };
-      durableAnchorCheckpoint(checkpoint);
-    }
+  const recovered =
+    stored.stage === "commit" ? await reconcileCommit(stored, allowPaid, summary) : stored;
+  if (!recovered) {
+    return;
   }
+  let checkpoint = recovered;
   if (checkpoint.stage === "actor_started" && !checkpoint.apifyRunId) {
     const receipt = await readAnchorReceiptStatus(checkpoint);
     if (receipt?.paidState === "settled") {
@@ -3528,7 +3186,7 @@ async function replayAnchorPaidCheckpoint(
       return;
     }
     checkpoint = { ...checkpoint, apifyRunId: outcome.runId };
-    durableAnchorCheckpoint(checkpoint);
+    saveAnchorActorCheckpoint(checkpoint);
   }
   if (!checkpoint.paidResultToken) {
     throw new Error(`anchor ${checkpoint.trackId} has no paid result token`);
@@ -3545,7 +3203,7 @@ async function replayAnchorPaidCheckpoint(
       );
     }
     checkpoint = { ...checkpoint, paidResultToken: await readAnchorPendingPaidToken(checkpoint) };
-    durableAnchorCheckpoint(checkpoint);
+    saveAnchorActorCheckpoint(checkpoint);
   }
   if (checkpoint.stage === "actor_started" && checkpoint.apifyRunId) {
     let items: ApifyResultItem[];
@@ -3573,7 +3231,7 @@ async function replayAnchorPaidCheckpoint(
     summary.apifyResults += items.length;
     summary.apifyRowsSent += 1;
     checkpoint = { ...checkpoint, candidates, stage: "results" };
-    durableAnchorCheckpoint(checkpoint);
+    saveAnchorActorCheckpoint(checkpoint);
   }
   if (checkpoint.stage === "admitted") {
     if (!apifyEnabled) {
@@ -3585,12 +3243,12 @@ async function replayAnchorPaidCheckpoint(
       actorStartedAt: Date.now(),
       stage: "actor_started",
     };
-    durableAnchorCheckpoint(checkpoint);
+    saveAnchorActorCheckpoint(checkpoint);
     let items: ApifyResultItem[];
     try {
       items = await runApifyActor([checkpoint.anchorQuery], (runId) => {
         checkpoint = { ...checkpoint, apifyRunId: runId };
-        durableAnchorCheckpoint(checkpoint);
+        saveAnchorActorCheckpoint(checkpoint);
       });
     } catch (error) {
       if (error instanceof ApifyStartError) {
@@ -3611,7 +3269,7 @@ async function replayAnchorPaidCheckpoint(
     summary.apifyResults += items.length;
     summary.apifyRowsSent += 1;
     checkpoint = { ...checkpoint, candidates, stage: "results" };
-    durableAnchorCheckpoint(checkpoint);
+    saveAnchorActorCheckpoint(checkpoint);
   }
   if (checkpoint.stage === "results") {
     if (!Array.isArray(checkpoint.candidates)) {
@@ -3694,7 +3352,7 @@ async function recoverAnchorPaidWork(
         runResults,
         startResults,
       );
-      blockedPaid ||= existsSync(anchorCheckpointPath(checkpoint.trackId));
+      blockedPaid ||= hasAnchorCheckpoint(checkpoint.trackId);
     } catch (error) {
       if (error instanceof AnchorAdmissionYieldError) {
         pauseAnchorAdmission(summary, error);
@@ -3876,7 +3534,7 @@ async function main(): Promise<void> {
           allowPaid: recoveredAll && options?.allowPaid !== false,
         });
       } finally {
-        if (existsSync(anchorCheckpointPath(trackId))) {
+        if (hasAnchorCheckpoint(trackId)) {
           blockedTrackIds.add(trackId);
         }
       }
@@ -3890,7 +3548,7 @@ async function main(): Promise<void> {
         );
       } finally {
         for (const row of rows) {
-          if (existsSync(anchorCheckpointPath(row.trackId))) {
+          if (hasAnchorCheckpoint(row.trackId)) {
             blockedTrackIds.add(row.trackId);
           }
         }

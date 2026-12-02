@@ -16,6 +16,14 @@
         "patterns": ["apps/web/scripts/**"]
       },
       {
+        "name": "anchor-commit-phase",
+        "patterns": [
+          "docs/agents/hermes/scripts/anchor-commit-phase.ts",
+          "docs/agents/hermes/scripts/anchor-checkpoint-store.ts"
+        ],
+        "publicFiles": ["docs/agents/hermes/scripts/anchor-commit-phase.ts"]
+      },
+      {
         "name": "track-work",
         "patterns": ["apps/web/src/lib/server/track-work.ts"]
       },
@@ -93,8 +101,13 @@
           "due-work",
           "catalogue",
           "anchor-resolver",
+          "anchor-commit-phase",
           "track-work"
         ]
+      },
+      {
+        "from": "anchor-commit-phase",
+        "allow": ["anchor-commit-phase", "web-and-hermes-runtime", "web-and-hermes-tests"]
       },
       {
         "from": "newsletter-and-rate-limit",
