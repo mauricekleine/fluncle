@@ -1,11 +1,37 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"],
   "boundaries": {
-    "rules": [{ "allow": [], "from": "cli-entry" }],
     "zones": [
-      { "name": "cli-entry", "patterns": ["apps/cli/src/cli.ts"] },
-      { "name": "cli-catalogue-requests", "patterns": ["apps/cli/src/commands/admin-catalogue.ts"] }
+      {
+        "name": "cli-entry",
+        "patterns": ["apps/cli/src/cli.ts"]
+      },
+      {
+        "name": "cli-catalogue-requests",
+        "patterns": ["apps/cli/src/commands/admin-catalogue.ts"]
+      },
+      {
+        "name": "newsletter-and-rate-limit",
+        "patterns": [
+          "apps/web/src/lib/server/newsletter.ts",
+          "apps/web/src/lib/server/rate-limit.ts"
+        ]
+      },
+      {
+        "name": "public-auth",
+        "patterns": ["apps/web/src/lib/server/public-auth.ts"]
+      }
+    ],
+    "rules": [
+      {
+        "allow": [],
+        "from": "cli-entry"
+      },
+      {
+        "from": "newsletter-and-rate-limit",
+        "allow": []
+      }
     ]
-  },
-  "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"]
+  }
 }

@@ -10,6 +10,7 @@ import { type PublicUser } from "./public-auth";
 import { listRecommendations } from "./recommendations";
 import { getSetting, setSetting } from "./settings";
 import { getSpotifyAccessToken, spotifyFetch } from "./spotify";
+import { createSpotifyPlaylist, replaceSpotifyPlaylistItems } from "./spotify-playlists";
 import { isSpotifyCallBudgetAvailable, readSpotifyQuotaHoldUntil } from "./spotify-budget";
 
 export const FRONTIER_MINTING_KEY = "frontier.minting";
@@ -342,22 +343,15 @@ async function syncFrontier(user: PublicUser, nowMs: number): Promise<FrontierSy
     const created = (await (
       await step(
         "create",
-        spotifyFetch("/me/playlists", accessToken, {
-          body: JSON.stringify({ description, name: FRONTIER_PLAYLIST_NAME, public: true }),
-          headers: { "Content-Type": "application/json" },
-          method: "POST",
+        createSpotifyPlaylist(accessToken, {
+          description,
+          name: FRONTIER_PLAYLIST_NAME,
+          public: true,
         }),
       )
     ).json()) as { id: string };
 
-    await step(
-      "replace",
-      spotifyFetch(`/playlists/${created.id}/items`, accessToken, {
-        body: JSON.stringify({ uris: compute.uris }),
-        headers: { "Content-Type": "application/json" },
-        method: "PUT",
-      }),
-    );
+    await step("replace", replaceSpotifyPlaylistItems(accessToken, created.id, compute.uris));
 
     const nowIso = new Date(nowMs).toISOString();
 
@@ -401,18 +395,7 @@ async function syncFrontier(user: PublicUser, nowMs: number): Promise<FrontierSy
 
   await step(
     "replace",
-    spotifyFetch(
-      `/playlists/${playlistId}/items`,
-      accessToken,
-      {
-        body: JSON.stringify({ uris: compute.uris }),
-        headers: { "Content-Type": "application/json" },
-        method: "PUT",
-      },
-      true,
-      true,
-      "frontier",
-    ),
+    replaceSpotifyPlaylistItems(accessToken, playlistId, compute.uris, "frontier"),
   );
 
   const nowIso = new Date(nowMs).toISOString();
