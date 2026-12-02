@@ -1,4 +1,11 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "boundaries": {
+    "rules": [{ "allow": [], "from": "cli-entry" }],
+    "zones": [
+      { "name": "cli-entry", "patterns": ["apps/cli/src/cli.ts"] },
+      { "name": "cli-catalogue-requests", "patterns": ["apps/cli/src/commands/admin-catalogue.ts"] }
+    ]
+  },
   "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"]
 }
