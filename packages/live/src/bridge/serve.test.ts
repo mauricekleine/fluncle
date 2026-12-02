@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { type PlanEntry } from "../contract";
 import { type AdminAuth } from "./plan";
+import { REMOTE_HTML } from "./remote";
 import {
   extractOperatorToken,
   ingestAuthorizedCommand,
@@ -188,7 +189,19 @@ describe("operator authorization boundary (LAN peer blackout/intensity protectio
     const snap = state.snapshot(200);
     expect(snap.blackout).toBe(true);
     expect(snap.intensity).toBe(1);
-    expect(snap.operatorControl).toEqual({ authorized: true, rev: 1 });
+    expect(snap.operatorControl).toEqual({
+      authorized: true,
+      blackoutRev: 1,
+      intensityRev: 0,
+      rev: 1,
+    });
+  });
+
+  test("phone remote HTML explains how to connect with the startup token and after bridge restarts", () => {
+    expect(REMOTE_HTML).toContain("Token required");
+    expect(REMOTE_HTML).toContain("/remote?token=");
+    expect(REMOTE_HTML).toContain("FLUNCLE_BRIDGE_TOKEN");
+    expect(REMOTE_HTML).toContain("/health");
   });
 });
 

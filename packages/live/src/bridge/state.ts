@@ -37,7 +37,8 @@ export function createShowState(
   const operatorAuthorized = options.operatorAuthorized === true;
 
   let seq = 0;
-  let operatorRev = 0;
+  let blackoutRev = 0;
+  let intensityRev = 0;
   let lastMelMs = -1;
   let lastMatch: { logId: string; confidence: number } | undefined;
   let prearmed = false;
@@ -87,12 +88,12 @@ export function createShowState(
         break;
       case "blackout":
         blackout = cmd.on;
-        operatorRev++;
+        blackoutRev++;
         break;
       case "intensity":
         if (Number.isFinite(cmd.value)) {
           intensity = clamp(cmd.value, INTENSITY_MIN, INTENSITY_MAX);
-          operatorRev++;
+          intensityRev++;
         }
         break;
       case "heartbeat":
@@ -127,7 +128,12 @@ export function createShowState(
         : undefined,
       intensity,
       match: lastMatch,
-      operatorControl: { authorized: operatorAuthorized, rev: operatorRev },
+      operatorControl: {
+        authorized: operatorAuthorized,
+        blackoutRev,
+        intensityRev,
+        rev: blackoutRev + intensityRev,
+      },
       pending: pendingEntry
         ? { artists: pendingEntry.artists, logId: pendingEntry.logId, title: pendingEntry.title }
         : undefined,

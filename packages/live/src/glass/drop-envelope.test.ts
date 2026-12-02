@@ -227,6 +227,35 @@ describe("DropEnvelope — build and dropState phase lifecycle", () => {
     expect(e.dropState(1000 + REVEAL_SHAPE.riseMs, 0.5, 0.5)).toBeCloseTo(0.72 + 0.28 * 0.5, 6);
     expect(e.build(crestMs - 500, 0.8)).toBe(0);
   });
+
+  test("arming the scripted arc after texture load preserves a reveal fired after arrival reset", () => {
+    const e = new DropEnvelope();
+    const arriveMs = 1000;
+    const revealAt = 1200;
+    const peakAt = revealAt + REVEAL_SHAPE.riseMs;
+
+    e.reset();
+    e.fireReveal(revealAt);
+    expect(e.value(peakAt, 0)).toBeCloseTo(1, 6);
+    expect(e.dropState(peakAt, 0.6, 0.6)).toBeCloseTo(0.888, 6);
+
+    e.triggerArc(arriveMs);
+    expect(e.revealActive).toBe(true);
+    expect(e.value(peakAt, 0)).toBeCloseTo(1, 6);
+    expect(e.dropState(peakAt, 0.6, 0.6)).toBeCloseTo(0.888, 6);
+    expect(e.build(arriveMs + ARC_SPAN_MS * ARC_CREST_FRACTION - 500, 0.8)).toBe(0);
+
+    const eLateStart = new DropEnvelope();
+    eLateStart.reset();
+    eLateStart.fireReveal(revealAt);
+    eLateStart.triggerArc(peakAt + 100);
+    expect(eLateStart.value(peakAt + 100, 0)).toBeCloseTo(1, 6);
+    expect(eLateStart.dropState(peakAt + 100, 0.6, 0.6)).toBeCloseTo(0.888, 6);
+
+    e.triggerArc(peakAt + 20000);
+    expect(e.revealActive).toBe(false);
+    expect(e.dropState(peakAt + 20500, 0.6, 0.6)).toBe(0);
+  });
 });
 
 function runTrace(det: DropDetector, energyAt: (ms: number) => number, totalMs: number): number[] {

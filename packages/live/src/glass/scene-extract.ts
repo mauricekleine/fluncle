@@ -63,16 +63,34 @@ export type Scene = {
   dropShape?: SceneDropShape;
 };
 
+function explicitPhaseField(driver: string | null): "dropState" | "build" | "drop" | null {
+  if (!driver) {
+    return null;
+  }
+  const d = driver.toLowerCase();
+  if (/\.dropstate\b|\bu_audiodropstate\b/.test(d)) {
+    return "dropState";
+  }
+  if (/\.build\b|\bu_audiobuild\b/.test(d)) {
+    return "build";
+  }
+  if (/\.drop\b|\bu_audiodrop\b/.test(d)) {
+    return "drop";
+  }
+  return null;
+}
+
 function audioFieldOf(name: string, driver: string | null): string {
+  const explicitPhase = explicitPhaseField(driver);
+  if (explicitPhase) {
+    return explicitPhase;
+  }
   const s = (name + " " + (driver ?? "")).toLowerCase();
   if (/dropstate/.test(s)) {
     return "dropState";
   }
   if (/ignite|gold|\bdrop\b/.test(s)) {
     return "drop";
-  }
-  if (/\.build\b/.test((driver ?? "").toLowerCase())) {
-    return "build";
   }
   if (/bass|kick|sub|thick|low/.test(s)) {
     return "bass";
@@ -104,6 +122,10 @@ function classifyFloat(
   name: string,
   driver: string | null,
 ): { class: CustomUniformClass; params?: Record<string, unknown> } {
+  const explicitPhase = explicitPhaseField(driver);
+  if (explicitPhase) {
+    return { class: "audioAlias", params: { field: explicitPhase } };
+  }
   const n = name.toLowerCase();
   if (/settle|recede|close|outro/.test(n)) {
     return { class: "settleDim", params: { hold: /settle/.test(n) ? 1.0 : 0.0 } };

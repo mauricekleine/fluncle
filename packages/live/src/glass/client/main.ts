@@ -1,7 +1,7 @@
 import { type ShowState } from "../../contract.ts";
 import { type BloomConfig } from "../glsl-runtime.ts";
 import { DEFAULT_BLOOM } from "../glsl-runtime.ts";
-import { PreBlitFlashGuard, sameFrameRedProxy } from "../flash-limiter.ts";
+import { computeDriveLuminance, PreBlitFlashGuard, sameFrameRedProxy } from "../flash-limiter.ts";
 import {
   bindingsByGroup,
   GROUP_LABEL,
@@ -12,7 +12,14 @@ import {
 import { DropDetector, DropEnvelope } from "../drop-envelope.ts";
 import { type Scene } from "../scene-extract.ts";
 import { settleGain } from "../settle.ts";
-import { applyOperatorSnapshot, BridgeClient } from "./bridge.ts";
+import {
+  applyOperatorSnapshot,
+  BridgeClient,
+  createLocalDisplayControls,
+  markBridgeDisconnected,
+  setLocalBlackout,
+  setLocalIntensity,
+} from "./bridge.ts";
 import { Dsp, MIC_CONSTRAINTS } from "./dsp.ts";
 import { GlassPipeline } from "./pipeline.ts";
 
@@ -170,9 +177,8 @@ let seedTar = 0;
 let seedRawCur = 0;
 let seedRawTar = 0;
 let holdCur = 0;
-let intensity = 1.0;
+let displayControls = createLocalDisplayControls();
 let manualHold = false;
-let blackoutEngaged = false;
 let silenceHold = false;
 let blackoutTimer: ReturnType<typeof setTimeout> | null = null;
 let silentSince = 0;
@@ -187,7 +193,6 @@ let bloomEnabled = true;
 let currentBloom: BloomConfig | null = null;
 let worldStatus = "world: —";
 let smokeResult = "not run";
-let lastOperatorRev = 0;
 
 function foundStr(iso: string | null): string {
   if (!iso) {
@@ -322,14 +327,14 @@ const HANDLERS: Record<KeybindingId, (ev: KeyboardEvent) => void> = {
     autoMorph = !autoMorph;
   },
   blackout: () => {
-    if (blackoutEngaged) {
-      blackoutEngaged = false;
+    if (displayControls.blackout) {
+      displayControls = setLocalBlackout(displayControls, false);
       bridge.send({ cmd: "blackout", on: false });
       updateHud();
     } else if (!blackoutTimer) {
       $("plate").classList.add("blackarm");
       blackoutTimer = setTimeout(() => {
-        blackoutEngaged = true;
+        displayControls = setLocalBlackout(displayControls, true);
         blackoutTimer = null;
         $("plate").classList.remove("blackarm");
         bridge.send({ cmd: "blackout", on: true });
@@ -352,12 +357,12 @@ const HANDLERS: Record<KeybindingId, (ev: KeyboardEvent) => void> = {
     el.style.display = el.style.display === "none" ? "block" : "none";
   },
   intensity: (ev) => {
-    if (ev.key === "-" || ev.key === "_") {
-      intensity = Math.max(0.4, +(intensity - 0.1).toFixed(2));
-    } else {
-      intensity = Math.min(1.6, +(intensity + 0.1).toFixed(2));
-    }
-    bridge.send({ cmd: "intensity", value: intensity });
+    const nextValue =
+      ev.key === "-" || ev.key === "_"
+        ? +(displayControls.intensity - 0.1).toFixed(2)
+        : +(displayControls.intensity + 0.1).toFixed(2);
+    displayControls = setLocalIntensity(displayControls, nextValue);
+    bridge.send({ cmd: "intensity", value: displayControls.intensity });
     updateHud();
   },
   keys: () => {
@@ -551,14 +556,16 @@ function frame(): void {
 
   updateOutputMonitor(nowMs);
 
-  const driveLum = Math.min(1, (0.2 + a.energy * 0.55 + a.kick * 0.2) * intensity);
+  const currentIntensity = displayControls.intensity;
+  const currentBlackout = displayControls.blackout;
+  const driveLum = computeDriveLuminance(a.energy, a.kick, currentIntensity);
   const redProxy = sameFrameRedProxy(replayActive ? palCurR : palCur, driveLum);
   const guard = flashGuard.evaluate(nowMs, driveLum, redProxy);
-  const rg = intensity * guard.audioScalar;
+  const rg = currentIntensity * guard.audioScalar;
   const cl = (x: number): number => Math.min(1, Math.max(0, x * rg));
 
   const outputCooling = guard.backstopActive;
-  const holdTarget = blackoutEngaged || manualHold || silenceHold || outputCooling ? 1 : 0;
+  const holdTarget = currentBlackout || manualHold || silenceHold || outputCooling ? 1 : 0;
   holdCur += (holdTarget - holdCur) * (1 - Math.exp(-dtSec / 0.27));
 
   const wrap = (sceneTarget + 3 - (scene % 3)) % 3;
@@ -589,14 +596,14 @@ function frame(): void {
 
   const settle = settleGuardOn ? settleGain(nowMs - arriveMs) : 1;
   const rx = (x: number): number => Math.min(1, Math.max(0, cl(x) * settle));
-  const sw = Math.min(1, Math.max(0, a.swell * intensity * settle));
+  const sw = Math.min(1, Math.max(0, a.swell * currentIntensity * settle));
   const progress = Math.min((nowMs - arriveMs) / replayExpectedLenMs, 1);
 
   if (
     dropDetector.observe(nowMs, a.energy, {
       bass: a.bass,
       flux: a.flux,
-      muted: blackoutEngaged || silenceHold,
+      muted: currentBlackout || silenceHold,
     })
   ) {
     dropEnv.fireReveal(nowMs);
@@ -729,7 +736,7 @@ function updateHud(): void {
   }
   const nowMs = performance.now();
   const ls = flashGuard.status(nowMs);
-  const rest = blackoutEngaged
+  const rest = displayControls.blackout
     ? "BLACKOUT"
     : manualHold
       ? "holding"
@@ -743,7 +750,7 @@ function updateHud(): void {
   hi.textContent =
     planLine +
     "\n" +
-    `dev ${deviceName}  ·  ${fps}fps  ·  scene ${(scene % 3).toFixed(1)}${autoMorph ? " auto" : ""}  ·  intensity ${intensity.toFixed(1)}  ·  ${rest}  ·  dsp: ${dsp.lowLatency ? "low-latency" : "legacy"}${replayEnabled ? "" : "  ·  replay OFF"}${bloomEnabled ? "" : "  ·  bloom OFF"}` +
+    `dev ${deviceName}  ·  ${fps}fps  ·  scene ${(scene % 3).toFixed(1)}${autoMorph ? " auto" : ""}  ·  intensity ${displayControls.intensity.toFixed(1)}  ·  ${rest}  ·  dsp: ${dsp.lowLatency ? "low-latency" : "legacy"}${replayEnabled ? "" : "  ·  replay OFF"}${bloomEnabled ? "" : "  ·  bloom OFF"}` +
     "\n" +
     limiterLine +
     "\n" +
@@ -791,23 +798,23 @@ async function loadPlan(): Promise<void> {
 
 bridge.onState = (s: ShowState): void => {
   applyBridgePointer(s.plan.pointer);
-  const applied = applyOperatorSnapshot(
-    { blackout: blackoutEngaged, intensity, lastOperatorRev },
-    s,
-  );
-  lastOperatorRev = applied.next.lastOperatorRev;
+  const applied = applyOperatorSnapshot(displayControls, s);
+  displayControls = applied.next;
   if (applied.changed) {
-    blackoutEngaged = applied.next.blackout;
-    intensity = applied.next.intensity;
     updateHud();
   }
 };
 bridge.onStatus = (s): void => {
   if (s === "off") {
-    lastOperatorRev = 0;
+    displayControls = markBridgeDisconnected(displayControls);
   }
-  if (s === "live" && lastPlanSource === "local") {
-    void loadPlan();
+  if (s === "live") {
+    if (displayControls.localBlackoutLatch) {
+      bridge.send({ cmd: "blackout", on: true });
+    }
+    if (lastPlanSource === "local") {
+      void loadPlan();
+    }
   }
   updateHud();
 };

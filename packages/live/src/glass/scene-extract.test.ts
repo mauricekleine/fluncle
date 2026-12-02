@@ -300,6 +300,59 @@ export const C = () => (
     expect(byField.u_openLatch).toBe("dropState");
   });
 
+  test("explicit phase bindings override conflicting uniform name heuristics", () => {
+    const goldBuild = `
+const F = /* glsl */ \`
+uniform float u_goldBuild;
+void main() { gl_FragColor = vec4(vec3(u_goldBuild), 1.0); }\`;
+export const C = () => (
+  <ShaderLayer fragmentShader={F} uniforms={{ u_goldBuild: reactivity.build }} />
+);
+`;
+    const closeVeil = `
+const F = /* glsl */ \`
+uniform float u_closeVeil;
+void main() { gl_FragColor = vec4(vec3(u_closeVeil), 1.0); }\`;
+export const C = () => (
+  <ShaderLayer fragmentShader={F} uniforms={{ u_closeVeil: reactivity.dropState }} />
+);
+`;
+    const settleDrop = `
+const F = /* glsl */ \`
+uniform float u_settleDrop;
+uniform float u_outroFade;
+void main() { gl_FragColor = vec4(vec3(u_settleDrop * u_outroFade), 1.0); }\`;
+export const C = () => (
+  <ShaderLayer
+    fragmentShader={F}
+    uniforms={{
+      u_outroFade: interpolate(frame, [0, 100], [1, 0]),
+      u_settleDrop: reactivity.drop,
+    }}
+  />
+);
+`;
+
+    const sGold = extractScene(goldBuild);
+    expect(sGold.usesDrop).toBe(true);
+    expect(sGold.customUniforms).toEqual([
+      { class: "audioAlias", name: "u_goldBuild", params: { field: "build" }, type: "float" },
+    ]);
+
+    const sClose = extractScene(closeVeil);
+    expect(sClose.usesDrop).toBe(true);
+    expect(sClose.customUniforms).toEqual([
+      { class: "audioAlias", name: "u_closeVeil", params: { field: "dropState" }, type: "float" },
+    ]);
+
+    const sSettle = extractScene(settleDrop);
+    expect(sSettle.usesDrop).toBe(true);
+    expect(sSettle.customUniforms).toEqual([
+      { class: "audioAlias", name: "u_settleDrop", params: { field: "drop" }, type: "float" },
+      { class: "settleDim", name: "u_outroFade", params: { hold: 0 }, type: "float" },
+    ]);
+  });
+
   test("leaves usesDrop false for a shader that reads only swell/energy", () => {
     expect(extractScene(plate).usesDrop).toBe(false);
   });

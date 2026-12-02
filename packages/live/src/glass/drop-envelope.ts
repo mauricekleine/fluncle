@@ -52,6 +52,7 @@ export class DropEnvelope {
   private arcShape: DropShape = CANONICAL_ARC_SHAPE;
 
   private revealOn = false;
+  private revealStartMs: number | null = null;
   private revealPeakMs = 0;
   private revealEndMs = 0;
   private revealOpenStartMs: number | null = null;
@@ -59,15 +60,22 @@ export class DropEnvelope {
 
   triggerArc(nowMs: number, spanMs?: number, shape?: DropShape): void {
     const span = spanMs !== undefined && spanMs > 0 ? Math.min(spanMs, ARC_SPAN_MS) : ARC_SPAN_MS;
+    const preserveReveal =
+      !this.hasArc ||
+      (this.revealStartMs !== null && this.revealStartMs >= nowMs) ||
+      (this.revealOpenStartMs !== null && this.revealOpenStartMs >= nowMs);
     this.arcShape = shape ?? CANONICAL_ARC_SHAPE;
     this.arcStartMs = nowMs;
     this.arcPeakMs = nowMs + span * ARC_CREST_FRACTION;
     this.arcEndMs = this.arcPeakMs + this.arcShape.holdMs + this.arcShape.fallMs;
     this.arcOn = true;
     this.hasArc = true;
-    this.revealOn = false;
-    this.revealOpenStartMs = null;
-    this.revealOpenEndMs = null;
+    if (!preserveReveal) {
+      this.revealOn = false;
+      this.revealStartMs = null;
+      this.revealOpenStartMs = null;
+      this.revealOpenEndMs = null;
+    }
   }
 
   clearArc(): void {
@@ -79,11 +87,13 @@ export class DropEnvelope {
     this.arcOn = false;
     this.hasArc = false;
     this.revealOn = false;
+    this.revealStartMs = null;
     this.revealOpenStartMs = null;
     this.revealOpenEndMs = null;
   }
 
   fireReveal(nowMs: number): void {
+    this.revealStartMs = nowMs;
     this.revealPeakMs = nowMs + REVEAL_SHAPE.riseMs;
     this.revealEndMs = this.revealPeakMs + REVEAL_SHAPE.holdMs + REVEAL_SHAPE.fallMs;
     this.revealOn = true;

@@ -431,6 +431,16 @@ export type PreBlitGuardResult = {
 export const OUTPUT_TRIP_COOLDOWN_MS = 1500;
 export const OUTPUT_BACKSTOP_GAIN = 0.25;
 
+const GAIN_RECOVERY_WINDOW_MS = 350;
+const GAIN_RECOVERY_SAFETY = 0.85;
+const RENDERED_PEAK_DECAY_MS = 1000;
+const GAIN_HISTORY_LIMIT = 8;
+
+export function computeDriveLuminance(energy: number, kick: number, intensity: number): number {
+  const v = (0.2 + energy * 0.55 + kick * 0.2) * intensity;
+  return v <= 0 ? 0 : v >= 1 ? 1 : v;
+}
+
 export class PreBlitFlashGuard {
   private readonly limiter = new FlashLimiter();
   private readonly monitor = new FlashMonitor();
@@ -443,6 +453,14 @@ export class PreBlitFlashGuard {
   private backstopUntilMs = Number.NEGATIVE_INFINITY;
   private readonly cooldownMs: number;
   private readonly backstopGain: number;
+  private blitGain = 1;
+  private lastEvalMs: number | null = null;
+  private lastReadbackMs: number | null = null;
+  private renderedPreLum = 1;
+  private renderedPreRed = 0;
+  private renderedRedUntilMs = Number.NEGATIVE_INFINITY;
+  private hasReadback = false;
+  private gainHistory: Array<{ gain: number; tMs: number }> = [];
 
   constructor(opts: { cooldownMs?: number; backstopGain?: number } = {}) {
     this.cooldownMs = opts.cooldownMs ?? OUTPUT_TRIP_COOLDOWN_MS;
@@ -456,10 +474,26 @@ export class PreBlitFlashGuard {
       qm.reset();
     }
     this.backstopUntilMs = Number.NEGATIVE_INFINITY;
+    this.blitGain = 1;
+    this.lastEvalMs = null;
+    this.lastReadbackMs = null;
+    this.renderedPreLum = 1;
+    this.renderedPreRed = 0;
+    this.renderedRedUntilMs = Number.NEGATIVE_INFINITY;
+    this.hasReadback = false;
+    this.gainHistory = [];
   }
 
   isBackstopActive(nowMs: number): boolean {
     return nowMs < this.backstopUntilMs;
+  }
+
+  private estimateRenderedGain(): number {
+    if (this.gainHistory.length === 0) {
+      return this.blitGain;
+    }
+    const idx = Math.max(0, this.gainHistory.length - 3);
+    return this.gainHistory[idx].gain;
   }
 
   evaluate(
@@ -467,15 +501,45 @@ export class PreBlitFlashGuard {
     lum: number,
     red?: { value: number; saturated: boolean },
   ): PreBlitGuardResult {
+    const dt = this.lastEvalMs === null ? 16.7 : Math.max(0, nowMs - this.lastEvalMs);
+    this.lastEvalMs = nowMs;
     const clampedLum = lum <= 0 ? 0 : lum >= 1 ? 1 : lum;
     const fr = this.limiter.push(nowMs, clampedLum, red);
     const backstopActive = this.isBackstopActive(nowMs);
-    const blitGain = backstopActive ? Math.min(fr.scalar, this.backstopGain) : fr.scalar;
+    const rawTarget = backstopActive ? Math.min(fr.scalar, this.backstopGain) : fr.scalar;
+
+    const effLum = this.hasReadback
+      ? Math.min(1, Math.max(this.renderedPreLum, clampedLum, 0.25))
+      : 1;
+    let maxRisePerMs = (GENERAL_DELTA * GAIN_RECOVERY_SAFETY) / (GAIN_RECOVERY_WINDOW_MS * effLum);
+    const satRed = nowMs <= this.renderedRedUntilMs || red?.saturated === true;
+    if (satRed) {
+      const effRed = Math.min(
+        1,
+        Math.max(this.renderedPreRed, red?.saturated ? red.value : 0, 0.25),
+      );
+      maxRisePerMs = Math.min(
+        maxRisePerMs,
+        (RED_DELTA * GAIN_RECOVERY_SAFETY) / (GAIN_RECOVERY_WINDOW_MS * effRed),
+      );
+    }
+
+    if (rawTarget <= this.blitGain) {
+      this.blitGain = rawTarget;
+    } else {
+      this.blitGain = Math.min(rawTarget, this.blitGain + maxRisePerMs * dt);
+    }
+    this.blitGain = Math.min(1, Math.max(0, this.blitGain));
+    this.gainHistory.push({ gain: this.blitGain, tMs: nowMs });
+    if (this.gainHistory.length > GAIN_HISTORY_LIMIT) {
+      this.gainHistory.shift();
+    }
+
     return {
       audioScalar: fr.scalar,
       backstopActive,
-      blitGain,
-      eased: fr.eased || backstopActive,
+      blitGain: this.blitGain,
+      eased: fr.eased || backstopActive || this.blitGain < 0.9999,
       general: fr.general,
       red: fr.red,
     };
@@ -487,6 +551,10 @@ export class PreBlitFlashGuard {
     let maxGeneral = 0;
     let maxRed = 0;
 
+    let maxDispLum = relativeLuminance(mr, mg, mb);
+    let maxDispRed = isSaturatedRed(mr, mg, mb) ? redValue(mr, mg, mb) : 0;
+    let anySatRed = isSaturatedRed(mr, mg, mb);
+
     const globalMeasurement = this.monitor.push(nowMs, mr, mg, mb);
     maxGeneral = Math.max(maxGeneral, globalMeasurement.general);
     maxRed = Math.max(maxRed, globalMeasurement.red);
@@ -497,6 +565,17 @@ export class PreBlitFlashGuard {
     const count = Math.min(sample.quadrants.length, this.quadrantMonitors.length);
     for (let q = 0; q < count; q++) {
       const [qr, qg, qb] = sample.quadrants[q];
+      const qLum = relativeLuminance(qr, qg, qb);
+      if (qLum > maxDispLum) {
+        maxDispLum = qLum;
+      }
+      if (isSaturatedRed(qr, qg, qb)) {
+        anySatRed = true;
+        const qRed = redValue(qr, qg, qb);
+        if (qRed > maxDispRed) {
+          maxDispRed = qRed;
+        }
+      }
       const qm = this.quadrantMonitors[q].push(nowMs, qr, qg, qb);
       maxGeneral = Math.max(maxGeneral, qm.general);
       maxRed = Math.max(maxRed, qm.red);
@@ -504,6 +583,23 @@ export class PreBlitFlashGuard {
         tripped = true;
       }
     }
+
+    const invGain = Math.max(0.05, this.estimateRenderedGain());
+    const measuredPreLum = Math.min(1, maxDispLum / invGain);
+    const measuredPreRed = Math.min(1, maxDispRed / invGain);
+    const dtRb = this.lastReadbackMs === null ? 0 : Math.max(0, nowMs - this.lastReadbackMs);
+    this.lastReadbackMs = nowMs;
+    const decay = Math.exp(-dtRb / RENDERED_PEAK_DECAY_MS);
+    this.renderedPreLum = this.hasReadback
+      ? Math.max(measuredPreLum, this.renderedPreLum * decay)
+      : measuredPreLum;
+    this.renderedPreRed = this.hasReadback
+      ? Math.max(measuredPreRed, this.renderedPreRed * decay)
+      : measuredPreRed;
+    if (anySatRed) {
+      this.renderedRedUntilMs = Math.max(this.renderedRedUntilMs, nowMs + RENDERED_PEAK_DECAY_MS);
+    }
+    this.hasReadback = true;
 
     if (tripped) {
       this.backstopUntilMs = Math.max(this.backstopUntilMs, nowMs + this.cooldownMs);

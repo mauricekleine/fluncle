@@ -66,10 +66,7 @@ async function readSourceComposition(url: string): Promise<SourceComposition> {
   }
 }
 
-function selectReplayScene(
-  artifactScene: Scene | null,
-  source: SourceComposition,
-): Scene | null {
+function selectReplayScene(artifactScene: Scene | null, source: SourceComposition): Scene | null {
   if (source.status === "read" && source.multilayer) {
     return !source.scene.dropShape && artifactScene?.dropShape
       ? { ...source.scene, dropShape: artifactScene.dropShape }
