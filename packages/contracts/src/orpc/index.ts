@@ -222,6 +222,7 @@ export {
   describeArtist,
   listArtistsMissingBio,
   listArtistSocials,
+  listUnresolvedArtists,
   removeArtistSocial,
   resolveArtist,
   ResolvedSocialSchema,
