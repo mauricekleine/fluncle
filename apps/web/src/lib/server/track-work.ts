@@ -1,5 +1,10 @@
 import { type TrackWorkItem, type TrackWorkKind, type TrackWorkScope } from "@fluncle/contracts";
-import { anchorSearchQuery } from "./anchor";
+import {
+  ANCHOR_REASK_AFTER_DAYS,
+  ANCHOR_RULED_OUT_LABEL_CLAUSE,
+  anchorEligibilityClause,
+} from "./anchor-eligibility";
+import { anchorSearchQuery } from "./track-match";
 import { deezerSearchQuery } from "./deezer";
 import { type CatalogueCaptureState, isCatalogueCaptureOpen } from "./capture-budget";
 import { LONG_FORM_MS, MIN_TRACK_MS } from "./catalogue";
@@ -24,23 +29,6 @@ export const ISRC_RECOVERY_REASK_AFTER_DAYS = 21;
 export const YOUTUBE_PROVENANCE_REASK_AFTER_DAYS = 90;
 
 export const YOUTUBE_PROVENANCE_MAX_FAILURES = 5;
-
-export const ANCHOR_REASK_AFTER_DAYS = 14;
-
-export const ANCHOR_MAX_ATTEMPTS = 6;
-
-const UNANCHORABLE_ARTIST_CREDITS = [
-  "Unknown Artist",
-  "Various Artists",
-  "VA",
-  "Unknown",
-  "[unknown]",
-  "traditional",
-];
-
-const UNANCHORABLE_ARTISTS_JSON = UNANCHORABLE_ARTIST_CREDITS.map((name) =>
-  JSON.stringify([name]).toLowerCase(),
-);
 
 type WorkRow = {
   analyzed_from: null | string;
@@ -107,62 +95,6 @@ export function workHalfClause(kind: TrackWorkKind, half: Exclude<TrackWorkScope
 
   return `${scopeClause(half)} and t.is_catalogue = ${half === "catalogue" ? 1 : 0}${captureSeek}`;
 }
-
-export type AnchorRefusalReason =
-  | "attempt-cap-reached"
-  | "credit-not-an-identity"
-  | "dismissed"
-  | "duplicate"
-  | "no-duration";
-
-export function anchorEligibilityClause(): { args: string[]; sql: string } {
-  const unanchorable = UNANCHORABLE_ARTISTS_JSON.map(() => "?").join(", ");
-
-  return {
-    args: [...UNANCHORABLE_ARTISTS_JSON],
-
-    sql: `t.duration_ms > 0
-            and t.dismissed_at is null
-            and t.duplicate_of_track_id is null
-            and coalesce(t.spotify_anchor_attempts, 0) < ${ANCHOR_MAX_ATTEMPTS}
-            and lower(t.artists_json) not in (${unanchorable})`,
-  };
-}
-
-export type AnchorEligibilityRow = {
-  artistsJson: null | string;
-  dismissedAt: null | string;
-  durationMs: null | number;
-  duplicateOfTrackId: null | string;
-  spotifyAnchorAttempts: null | number;
-};
-
-export function anchorRefusalReason(row: AnchorEligibilityRow): AnchorRefusalReason | undefined {
-  if (row.dismissedAt !== null) {
-    return "dismissed";
-  }
-
-  if (row.duplicateOfTrackId !== null) {
-    return "duplicate";
-  }
-
-  if (!(Number(row.durationMs ?? 0) > 0)) {
-    return "no-duration";
-  }
-
-  if ((row.spotifyAnchorAttempts ?? 0) >= ANCHOR_MAX_ATTEMPTS) {
-    return "attempt-cap-reached";
-  }
-
-  if (UNANCHORABLE_ARTISTS_JSON.includes((row.artistsJson ?? "").toLowerCase())) {
-    return "credit-not-an-identity";
-  }
-
-  return undefined;
-}
-
-export const ANCHOR_RULED_OUT_LABEL_CLAUSE = `(t.label_id is null
-              or t.label_id not in (select id from labels where seed_state = 'disabled'))`;
 
 export function kindClause(kind: TrackWorkKind): { args: string[]; sql: string } {
   if (kind === "youtube-provenance") {

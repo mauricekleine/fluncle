@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { REC_ELIGIBLE_WHERE } from "../catalogue-eligibility";
 import { typedRow } from "./db";
 import { type PublicUser } from "./public-auth";
-import { ANCHOR_REASK_AFTER_DAYS, kindClause } from "./track-work";
+import { ANCHOR_REASK_AFTER_DAYS } from "./anchor-eligibility";
+import { kindClause } from "./track-work";
 import {
   createIntegrationDb,
   rowCount,
