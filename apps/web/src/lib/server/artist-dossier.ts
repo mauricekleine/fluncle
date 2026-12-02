@@ -1,5 +1,5 @@
 import { type InStatement } from "@libsql/client/web";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { getDb, typedRows } from "./db";
 import { readEmbeddingBlob, toVectorProbe } from "./embedding";
 import { bestArtistAvatarUrl } from "../media";

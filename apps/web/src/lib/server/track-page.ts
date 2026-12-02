@@ -8,7 +8,7 @@ import { hasPreviewSource } from "../track-preview";
 import { type ListenKind } from "../track-page";
 import { discogsReleaseUrl } from "./discogs";
 import { parseArtistsJson } from "./artists";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import {
   TRACK_PAGE_INDEXABLE_COVER_COUNT_INDEX,
   trackPageIdentityWhere,

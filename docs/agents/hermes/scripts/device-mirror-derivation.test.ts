@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import {
   deriveDeviceDatabase,
+  type DeviceDerivationResult,
   publishDeviceArtifactAtomically,
   validateDeviceArtifact,
 } from "../../../../apps/web/scripts/derive-device-db";
@@ -82,13 +83,31 @@ async function rejectionMessage(promise: Promise<unknown>): Promise<string> {
 }
 
 describe("deriveDeviceDatabase", () => {
-  test("builds a deterministic, closed artifact and carries recursive label ancestry", async () => {
+  test("the bundled deriver emits the same closed artifact as the source entry", async () => {
     const source = await sourceFixture();
     const directory = join(source, "..");
     const first = join(directory, "first.db");
     const second = join(directory, "second.db");
     const firstResult = await deriveDeviceDatabase({ cut: "anchored", out: first, source });
-    const secondResult = await deriveDeviceDatabase({ cut: "anchored", out: second, source });
+    const bundle = join(directory, "derive-device-db.ts");
+    const entry = join(import.meta.dir, "../../../../apps/web/scripts/derive-device-db.ts");
+    const build = Bun.spawnSync([
+      process.execPath,
+      "build",
+      "--target=bun",
+      entry,
+      `--outfile=${bundle}`,
+    ]);
+    expect(build.exitCode, build.stderr.toString()).toBe(0);
+
+    const run = Bun.spawnSync(
+      [process.execPath, bundle, "--source", source, "--out", second, "--cut", "anchored"],
+      { cwd: directory },
+    );
+    expect(run.exitCode, run.stderr.toString()).toBe(0);
+    const secondResult = JSON.parse(run.stdout.toString()) as DeviceDerivationResult;
+
+    expect(secondResult.validation).toBe("verified");
 
     expect(firstResult.validation).toBe("verified");
     expect(firstResult.contentFingerprint).toBe(secondResult.contentFingerprint);
@@ -104,7 +123,7 @@ describe("deriveDeviceDatabase", () => {
         .map((row) => row.id),
     ).toEqual(["label-child", "label-parent"]);
     artifact.close();
-  });
+  }, 30_000);
 
   test("keeps the previous bytes when copy/build or pre-publication cutover fails", async () => {
     const source = await sourceFixture();

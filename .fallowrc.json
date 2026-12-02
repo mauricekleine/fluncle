@@ -4,6 +4,18 @@
   "boundaries": {
     "zones": [
       {
+        "name": "web-and-hermes-tests",
+        "patterns": [
+          "apps/web/src/**/*.test.*",
+          "apps/web/src/lib/server/integration-db.ts",
+          "docs/agents/hermes/scripts/**/*.test.*"
+        ]
+      },
+      {
+        "name": "web-scripts",
+        "patterns": ["apps/web/scripts/**"]
+      },
+      {
         "name": "public-sonar-track-callers",
         "patterns": [
           "apps/web/src/lib/server/search.ts",
@@ -63,21 +75,38 @@
       {
         "name": "catalogue",
         "patterns": ["apps/web/src/lib/server/catalogue.ts"]
+      },
+      {
+        "name": "web-and-hermes-runtime",
+        "patterns": ["apps/web/src/**", "docs/agents/hermes/scripts/**"]
       }
     ],
     "rules": [
       {
-        "from": "public-sonar-track-callers",
-        "allowTypeOnly": ["raw-sonar"],
-        "allow": ["web-admin-auth-and-storage"]
+        "from": "web-and-hermes-runtime",
+        "allow": [
+          "web-and-hermes-runtime",
+          "web-and-hermes-tests",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-admin-auth-and-storage",
+          "web-runtime-env",
+          "due-work",
+          "catalogue",
+          "public-sonar-track-callers",
+          "raw-sonar"
+        ]
       },
       {
         "from": "newsletter-and-rate-limit",
-        "allow": []
+        "allow": ["web-and-hermes-runtime", "web-and-hermes-tests"]
       },
       {
-        "allow": ["track-editorial"],
-        "from": "admin-tracks-orpc"
+        "from": "admin-tracks-orpc",
+        "allow": ["track-editorial", "web-and-hermes-runtime", "web-and-hermes-tests"]
       },
       {
         "from": "web-runtime-env",
@@ -85,7 +114,12 @@
       },
       {
         "from": "due-work",
-        "allow": ["web-admin-auth-and-storage"]
+        "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime"]
+      },
+      {
+        "from": "public-sonar-track-callers",
+        "allowTypeOnly": ["raw-sonar"],
+        "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime"]
       }
     ]
   }

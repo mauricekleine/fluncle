@@ -3,7 +3,7 @@ import { bestAlbumCoverUrl, bestArtistAvatarUrl } from "../media";
 import { hasPreviewSource } from "../track-preview";
 import { publicTrackWhere } from "../../db/public-track-visibility";
 import { parseArtistsJson } from "./artists";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { getDb, typedRows } from "./db";
 import {
   datedReleaseByTodaySql,

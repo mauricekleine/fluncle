@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { leadCentroidArtistSql, SONIC_SEED_SELECT, sonicSeedFlag } from "./sonic-seed";
 
 describe("sonicSeedFlag", () => {

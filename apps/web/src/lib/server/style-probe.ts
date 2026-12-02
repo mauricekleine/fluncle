@@ -2,7 +2,7 @@ import { type SearchStyle } from "../search-styles";
 import { searchSonarCombinedPublicTracks, searchSonarPublicTracks } from "./sonar-public-catalogue";
 import { isSonarSonicEnabled, SONAR_MAX_TOP_K } from "./sonar-config";
 import { meanEmbedding } from "./artist-dossier";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { getDb, typedRows } from "./db";
 import { readEmbeddingBlob, toVectorProbe } from "./embedding";
 import { type Clause } from "./search";
