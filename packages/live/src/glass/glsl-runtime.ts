@@ -71,6 +71,45 @@ export const REPLAY_HEADER = `precision highp float;\n${CORE_UNIFORMS_GLSL}\n\n$
 
 export const VERT = "attribute vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }";
 
+export const VERT_GLSL3 =
+  "#version 300 es\nin vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }";
+
+export function buildReplayVertexSource(glsl3 = false): string {
+  return glsl3 ? VERT_GLSL3 : VERT;
+}
+
+export function bodyUsesDerivatives(body: string): boolean {
+  return /\b(?:fwidth|dFdx|dFdy)\s*\(/.test(body);
+}
+
+export function buildReplayFragmentSource(
+  body: string,
+  textureNames: readonly string[],
+  options: { glsl3?: boolean; derivatives?: boolean } = {},
+): string {
+  const glsl3 = options.glsl3 === true;
+  const derivatives = options.derivatives ?? bodyUsesDerivatives(body);
+  const declaredInBody = new Set(textureNames.filter((n) => bodyDeclaresSampler(body, n)));
+  const texDecls = textureUniformDecls(textureNames, declaredInBody);
+
+  const parts: string[] = [];
+  if (glsl3) {
+    parts.push("#version 300 es");
+  } else if (derivatives && !/GL_OES_standard_derivatives/.test(body)) {
+    parts.push("#extension GL_OES_standard_derivatives : enable");
+  }
+  parts.push("precision highp float;");
+  parts.push(CORE_UNIFORMS_GLSL);
+  if (texDecls.length > 0) {
+    parts.push(texDecls.trimEnd());
+  }
+  if (glsl3) {
+    parts.push("out vec4 fragColor;");
+  }
+  parts.push(DITHER_HELPERS_GLSL);
+  return `${parts.join("\n\n")}\n\n${body}`;
+}
+
 export const FRAG = `
 precision highp float;
 uniform vec2 u_res;
@@ -202,6 +241,32 @@ uniform vec2 u_res;
 void main() {
   vec2 uv = gl_FragCoord.xy / u_res;
   gl_FragColor = texture2D(u_tex, uv);
+}`;
+
+export const FINAL_BLIT_FRAG = `precision highp float;
+uniform sampler2D u_tex;
+uniform vec2 u_res;
+uniform float u_gain;
+vec3 srgbToLinear(vec3 c) {
+  vec3 lo = c / 12.92;
+  vec3 hi = pow(max((c + 0.055) / 1.055, vec3(0.0)), vec3(2.4));
+  return mix(lo, hi, step(vec3(0.04045), c));
+}
+vec3 linearToSrgb(vec3 l) {
+  vec3 c = clamp(l, 0.0, 1.0);
+  vec3 lo = c * 12.92;
+  vec3 hi = 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+  return mix(lo, hi, step(vec3(0.0031308), c));
+}
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_res;
+  vec4 texel = texture2D(u_tex, uv);
+  if (u_gain >= 0.9999) {
+    gl_FragColor = texel;
+    return;
+  }
+  vec3 lin = srgbToLinear(clamp(texel.rgb, 0.0, 1.0)) * clamp(u_gain, 0.0, 1.0);
+  gl_FragColor = vec4(linearToSrgb(lin), texel.a);
 }`;
 
 export type BloomConfig = { threshold: number; intensity: number; radius: number };

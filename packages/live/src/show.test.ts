@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
-import { interpretMeter, parseAudioDevices } from "./show.ts";
+import {
+  evaluateSampleRate,
+  filterCaptureSampleRateDevices,
+  interpretMeter,
+  parseAudioDevices,
+} from "./show.ts";
 
 const TONE_STDERR = [
   "[Parsed_volumedetect_0 @ 0x872c30780] n_samples: 0",
@@ -93,5 +98,35 @@ describe("parseAudioDevices", () => {
       "USB Audio CODEC @44100",
       "MacBook Pro Speakers @44100",
     ]);
+  });
+
+  test("filterCaptureSampleRateDevices scopes 48kHz check to the chosen capture device", () => {
+    const devices = parseAudioDevices(SP_JSON);
+    expect(filterCaptureSampleRateDevices(devices, "Samson Q2U Microphone")).toEqual([
+      { name: "Samson Q2U Microphone", sampleRate: 48000 },
+    ]);
+    expect(filterCaptureSampleRateDevices(devices)).toEqual(devices);
+  });
+
+  test("unmatched capture device name is reported as dark/unreadable and never clears via unrelated BlackHole", () => {
+    const devices = [
+      { name: "Focusrite Audio Interface", sampleRate: 44100 },
+      { name: "BlackHole 2ch", sampleRate: 48000 },
+    ];
+    expect(filterCaptureSampleRateDevices(devices, "Scarlett 2i2 USB")).toEqual([]);
+    const res = evaluateSampleRate(devices, "Scarlett 2i2 USB");
+    expect(res.status).toBe("dark");
+    expect(res.note).toContain("not matched");
+    expect(res.note).toContain("unread");
+  });
+
+  test("evaluateSampleRate clears only on a verified 48 kHz match and holds on a 44.1 kHz match", () => {
+    const devices = [
+      { name: "M-Track Duo", sampleRate: 48000 },
+      { name: "MacBook Pro Speakers", sampleRate: 44100 },
+    ];
+    expect(evaluateSampleRate(devices, "M-Track Duo").status).toBe("clear");
+    expect(evaluateSampleRate(devices, "MacBook Pro Speakers").status).toBe("hold");
+    expect(evaluateSampleRate(devices).status).toBe("hold");
   });
 });

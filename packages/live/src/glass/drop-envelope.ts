@@ -24,7 +24,7 @@ export const ARC_CREST_FRACTION = 0.375;
 
 export const CANONICAL_ARC_SHAPE: DropShape = { fallMs: 13000, holdMs: 1500, riseMs: 4000 };
 
-export const REVEAL_SHAPE: DropShape = { fallMs: 8000, holdMs: 700, riseMs: 300 };
+export const REVEAL_SHAPE: DropShape = { fallMs: 8000, holdMs: 700, riseMs: 100 };
 
 export const BUILD_RELEASE_MS = 140;
 
@@ -52,6 +52,7 @@ export class DropEnvelope {
   private arcShape: DropShape = CANONICAL_ARC_SHAPE;
 
   private revealOn = false;
+  private revealStartMs: number | null = null;
   private revealPeakMs = 0;
   private revealEndMs = 0;
   private revealOpenStartMs: number | null = null;
@@ -59,15 +60,22 @@ export class DropEnvelope {
 
   triggerArc(nowMs: number, spanMs?: number, shape?: DropShape): void {
     const span = spanMs !== undefined && spanMs > 0 ? Math.min(spanMs, ARC_SPAN_MS) : ARC_SPAN_MS;
+    const preserveReveal =
+      !this.hasArc ||
+      (this.revealStartMs !== null && this.revealStartMs >= nowMs) ||
+      (this.revealOpenStartMs !== null && this.revealOpenStartMs >= nowMs);
     this.arcShape = shape ?? CANONICAL_ARC_SHAPE;
     this.arcStartMs = nowMs;
     this.arcPeakMs = nowMs + span * ARC_CREST_FRACTION;
     this.arcEndMs = this.arcPeakMs + this.arcShape.holdMs + this.arcShape.fallMs;
     this.arcOn = true;
     this.hasArc = true;
-    this.revealOn = false;
-    this.revealOpenStartMs = null;
-    this.revealOpenEndMs = null;
+    if (!preserveReveal) {
+      this.revealOn = false;
+      this.revealStartMs = null;
+      this.revealOpenStartMs = null;
+      this.revealOpenEndMs = null;
+    }
   }
 
   clearArc(): void {
@@ -79,11 +87,13 @@ export class DropEnvelope {
     this.arcOn = false;
     this.hasArc = false;
     this.revealOn = false;
+    this.revealStartMs = null;
     this.revealOpenStartMs = null;
     this.revealOpenEndMs = null;
   }
 
   fireReveal(nowMs: number): void {
+    this.revealStartMs = nowMs;
     this.revealPeakMs = nowMs + REVEAL_SHAPE.riseMs;
     this.revealEndMs = this.revealPeakMs + REVEAL_SHAPE.holdMs + REVEAL_SHAPE.fallMs;
     this.revealOn = true;
@@ -177,31 +187,53 @@ export type DropDetectorOptions = {
   confirmMs: number;
 
   refractoryMs: number;
+
+  armedExpiryMs?: number;
+
+  bassDipLevel?: number;
+
+  bassSurgeLevel?: number;
+
+  fluxSurgeLevel?: number;
 };
 
-export const DEFAULT_DROP_DETECTOR: DropDetectorOptions = {
-  confirmMs: 250,
+export type DropSignals = {
+  bass?: number;
+  flux?: number;
+  muted?: boolean;
+};
+
+export const DEFAULT_DROP_DETECTOR: Required<DropDetectorOptions> = {
+  armedExpiryMs: 20_000,
+  bassDipLevel: 0.24,
+  bassSurgeLevel: 0.48,
+  confirmMs: 90,
   dipHoldMs: 1200,
   dipLevel: 0.28,
+  fluxSurgeLevel: 0.14,
   refractoryMs: 8000,
   surgeLevel: 0.55,
 };
 
 export class DropDetector {
-  private readonly opts: DropDetectorOptions;
+  private readonly opts: Required<DropDetectorOptions>;
   private dipStartMs: number | null = null;
   private armed = false;
+  private armedAtMs: number | null = null;
   private surgeStartMs: number | null = null;
+  private surgePeakFlux = 0;
   private lastFireMs = Number.NEGATIVE_INFINITY;
 
   constructor(opts: DropDetectorOptions = DEFAULT_DROP_DETECTOR) {
-    this.opts = opts;
+    this.opts = { ...DEFAULT_DROP_DETECTOR, ...opts };
   }
 
   reset(): void {
     this.dipStartMs = null;
     this.armed = false;
+    this.armedAtMs = null;
     this.surgeStartMs = null;
+    this.surgePeakFlux = 0;
     this.lastFireMs = Number.NEGATIVE_INFINITY;
   }
 
@@ -209,32 +241,71 @@ export class DropDetector {
     return this.armed;
   }
 
-  observe(nowMs: number, energy: number): boolean {
+  observe(nowMs: number, energy: number, signals?: DropSignals): boolean {
     const o = this.opts;
-    if (energy < o.dipLevel) {
+    if (signals?.muted) {
+      this.dipStartMs = null;
+      this.surgeStartMs = null;
+      this.surgePeakFlux = 0;
+      return false;
+    }
+
+    const hasBass = signals?.bass !== undefined;
+    const bass = signals?.bass ?? energy;
+    const isDip = hasBass ? energy < o.dipLevel || bass < o.bassDipLevel : energy < o.dipLevel;
+
+    if (isDip) {
       if (this.dipStartMs === null) {
         this.dipStartMs = nowMs;
       }
       if (nowMs - this.dipStartMs >= o.dipHoldMs) {
         this.armed = true;
+        this.armedAtMs = nowMs;
       }
       this.surgeStartMs = null;
+      this.surgePeakFlux = 0;
       return false;
     }
 
     this.dipStartMs = null;
-    if (this.armed && energy >= o.surgeLevel) {
+    if (this.armed && this.armedAtMs !== null && nowMs - this.armedAtMs > o.armedExpiryMs) {
+      this.armed = false;
+      this.armedAtMs = null;
+      this.surgeStartMs = null;
+      this.surgePeakFlux = 0;
+      return false;
+    }
+
+    const bassReady = hasBass ? bass >= o.bassSurgeLevel : true;
+    const energyReady = energy >= o.surgeLevel;
+    if (this.armed && energyReady && bassReady) {
       if (this.surgeStartMs === null) {
         this.surgeStartMs = nowMs;
+        this.surgePeakFlux = signals?.flux ?? 0;
+      } else if (signals?.flux !== undefined && signals.flux > this.surgePeakFlux) {
+        this.surgePeakFlux = signals.flux;
       }
-      if (nowMs - this.surgeStartMs >= o.confirmMs && nowMs - this.lastFireMs >= o.refractoryMs) {
+
+      const fluxReady =
+        signals?.flux === undefined ||
+        this.surgePeakFlux >= o.fluxSurgeLevel ||
+        bass >= o.bassSurgeLevel + 0.14;
+
+      if (
+        fluxReady &&
+        nowMs - this.surgeStartMs >= o.confirmMs &&
+        nowMs - this.lastFireMs >= o.refractoryMs
+      ) {
         this.lastFireMs = nowMs;
         this.armed = false;
+        this.armedAtMs = null;
         this.surgeStartMs = null;
+        this.surgePeakFlux = 0;
         return true;
       }
     } else {
       this.surgeStartMs = null;
+      this.surgePeakFlux = 0;
     }
     return false;
   }

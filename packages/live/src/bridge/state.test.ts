@@ -1,8 +1,15 @@
 import { describe, expect, test } from "bun:test";
 
 import { MEL_BINS, type PlanEntry, type ShowCommand } from "../contract";
+import {
+  applyOperatorSnapshot,
+  createLocalDisplayControls,
+  markBridgeDisconnected,
+  setLocalBlackout,
+} from "../glass/client/bridge";
 import { type Fingerprint } from "./matcher";
 import { shapeNormalize } from "./mel";
+import { parseCommand } from "./serve";
 import { createShowState } from "./state";
 
 function frame(seed: number): Float32Array {
@@ -223,5 +230,148 @@ describe("WS never-crash rail at the state boundary", () => {
     const state = createShowState(plan(1), fps([1]), cfg);
     ingestRaw(state, { cmd: "heartbeat", renderFrame: Number.NaN }, 1_000);
     expect(state.heartbeatAgeMs(1_500)).toBe(-1);
+  });
+
+  test("parsed mel rms drives EnergyPrearm across the command boundary even on constant mel shape", () => {
+    const state = createShowState(plan(2), fps([1, 2]), cfg);
+    const flatMel = Array.from({ length: MEL_BINS }, () => 1.0);
+    let sawPrearmed = false;
+    for (let i = 0; i < 120; i++) {
+      const t = i * 100;
+      const rms = i < 40 ? 0.7 : i < 75 ? 0.1 : 0.75;
+      const parsed = parseCommand({ cmd: "mel", frame: flatMel, rms, t });
+      expect(parsed).not.toBeNull();
+      if (parsed) {
+        state.ingest(parsed, t);
+      }
+      if (state.snapshot(t).prearmed) {
+        sawPrearmed = true;
+      }
+    }
+    expect(sawPrearmed).toBe(true);
+  });
+});
+
+describe("applyOperatorSnapshot — glass display authorization gate", () => {
+  test("ignores unauthorized snapshots and stale revisions so local blackout cannot be released", () => {
+    const baseState = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: false });
+    const unauthorizedSnap = baseState.snapshot(0);
+    const localEngaged = createLocalDisplayControls({
+      blackout: true,
+      intensity: 0.8,
+      localBlackoutLatch: true,
+    });
+
+    const denied = applyOperatorSnapshot(localEngaged, unauthorizedSnap);
+    expect(denied.changed).toBe(false);
+    expect(denied.next.blackout).toBe(true);
+    expect(denied.next.intensity).toBe(0.8);
+
+    const authState = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: true });
+    const staleSnap = authState.snapshot(0);
+    const staleRes = applyOperatorSnapshot(localEngaged, staleSnap);
+    expect(staleRes.changed).toBe(false);
+    expect(staleRes.next.blackout).toBe(true);
+
+    authState.ingest({ cmd: "blackout", on: false }, 100);
+    authState.ingest({ cmd: "intensity", value: 1.2 }, 100);
+    const authorizedSnap = authState.snapshot(100);
+    const accepted = applyOperatorSnapshot(localEngaged, authorizedSnap);
+    expect(accepted.changed).toBe(true);
+    expect(accepted.next.blackout).toBe(false);
+    expect(accepted.next.intensity).toBe(1.2);
+    expect(accepted.next.lastBlackoutRev).toBe(1);
+    expect(accepted.next.lastIntensityRev).toBe(1);
+    expect(accepted.next.lastOperatorRev).toBe(2);
+  });
+
+  test("fresh intensity update does not release a locally latched blackout", () => {
+    const authState = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: true });
+    const localLatched = setLocalBlackout(createLocalDisplayControls({ intensity: 0.9 }), true);
+
+    authState.ingest({ cmd: "intensity", value: 1.3 }, 100);
+    const snap = authState.snapshot(100);
+    expect(snap.blackout).toBe(false);
+    expect(snap.operatorControl).toEqual({
+      authorized: true,
+      blackoutRev: 0,
+      intensityRev: 1,
+      rev: 1,
+    });
+
+    const applied = applyOperatorSnapshot(localLatched, snap);
+    expect(applied.changed).toBe(true);
+    expect(applied.next.blackout).toBe(true);
+    expect(applied.next.localBlackoutLatch).toBe(true);
+    expect(applied.next.intensity).toBe(1.3);
+    expect(applied.next.lastBlackoutRev).toBe(0);
+    expect(applied.next.lastIntensityRev).toBe(1);
+  });
+
+  test("disconnect, local blackout latch, intensity change, and reconnect preserve blackout until explicit fresh release", () => {
+    const bridgeState = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: true });
+    bridgeState.ingest({ cmd: "blackout", on: true }, 10);
+    bridgeState.ingest({ cmd: "blackout", on: false }, 20);
+    bridgeState.ingest({ cmd: "intensity", value: 1.1 }, 30);
+
+    let controls = createLocalDisplayControls();
+    controls = applyOperatorSnapshot(controls, bridgeState.snapshot(30)).next;
+    expect(controls.blackout).toBe(false);
+    expect(controls.intensity).toBe(1.1);
+    expect(controls.lastBlackoutRev).toBe(2);
+    expect(controls.lastIntensityRev).toBe(1);
+
+    controls = markBridgeDisconnected(controls);
+    controls = setLocalBlackout(controls, true);
+    expect(controls.blackout).toBe(true);
+    expect(controls.localBlackoutLatch).toBe(true);
+
+    bridgeState.ingest({ cmd: "intensity", value: 1.35 }, 100);
+    const reconnectSnap = bridgeState.snapshot(100);
+    const afterReconnect = applyOperatorSnapshot(controls, reconnectSnap);
+    controls = afterReconnect.next;
+    expect(controls.blackout).toBe(true);
+    expect(controls.localBlackoutLatch).toBe(true);
+    expect(controls.intensity).toBe(1.35);
+    expect(controls.lastBlackoutRev).toBe(2);
+    expect(controls.lastIntensityRev).toBe(2);
+
+    bridgeState.ingest({ cmd: "intensity", value: 0.7 }, 150);
+    controls = applyOperatorSnapshot(controls, bridgeState.snapshot(150)).next;
+    expect(controls.blackout).toBe(true);
+    expect(controls.localBlackoutLatch).toBe(true);
+    expect(controls.intensity).toBe(0.7);
+
+    bridgeState.ingest({ cmd: "blackout", on: false }, 200);
+    const released = applyOperatorSnapshot(controls, bridgeState.snapshot(200));
+    expect(released.changed).toBe(true);
+    expect(released.next.blackout).toBe(false);
+    expect(released.next.localBlackoutLatch).toBe(false);
+    expect(released.next.lastBlackoutRev).toBe(3);
+  });
+
+  test("reconnecting to a restarted bridge preserves local blackout latch and accepts a subsequent fresh release", () => {
+    const oldBridge = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: true });
+    oldBridge.ingest({ cmd: "blackout", on: true }, 10);
+    oldBridge.ingest({ cmd: "blackout", on: false }, 20);
+
+    let controls = applyOperatorSnapshot(createLocalDisplayControls(), oldBridge.snapshot(20)).next;
+    controls = markBridgeDisconnected(controls);
+    controls = setLocalBlackout(controls, true);
+
+    const restartedBridge = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: true });
+    restartedBridge.ingest({ cmd: "intensity", value: 1.25 }, 100);
+    controls = applyOperatorSnapshot(controls, restartedBridge.snapshot(100)).next;
+    expect(controls.blackout).toBe(true);
+    expect(controls.localBlackoutLatch).toBe(true);
+    expect(controls.intensity).toBe(1.25);
+    expect(controls.lastBlackoutRev).toBe(0);
+
+    restartedBridge.ingest({ cmd: "blackout", on: false }, 200);
+    const released = applyOperatorSnapshot(controls, restartedBridge.snapshot(200));
+    expect(released.changed).toBe(true);
+    expect(released.next.blackout).toBe(false);
+    expect(released.next.localBlackoutLatch).toBe(false);
+    expect(released.next.lastBlackoutRev).toBe(1);
   });
 });

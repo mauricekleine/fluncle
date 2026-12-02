@@ -161,7 +161,9 @@ function portOccupied(port: number): Promise<boolean> {
   });
 }
 
-async function checkAudio(audioIndex: number): Promise<CheckResult> {
+type AudioCheckResult = CheckResult & { deviceName?: string };
+
+async function checkAudio(audioIndex: number): Promise<AudioCheckResult> {
   const list = await run([
     "ffmpeg",
     "-hide_banner",
@@ -185,6 +187,7 @@ async function checkAudio(audioIndex: number): Promise<CheckResult> {
     };
   }
 
+  let deviceName: string | undefined;
   if (audioIndex < 0) {
     const byName = (re: RegExp) =>
       audioDevices.find((m) => re.test(m[2] ?? "") && !/aggregate/i.test(m[2] ?? ""));
@@ -194,6 +197,9 @@ async function checkAudio(audioIndex: number): Promise<CheckResult> {
       audioDevices.find((m) => !/aggregate/i.test(m[2] ?? "")) ??
       audioDevices[0];
     audioIndex = Number(pick?.[1] ?? 0);
+    deviceName = pick?.[2]?.trim();
+  } else {
+    deviceName = audioDevices.find((m) => Number(m[1]) === audioIndex)?.[2]?.trim();
   }
 
   const cap = await run(
@@ -214,7 +220,7 @@ async function checkAudio(audioIndex: number): Promise<CheckResult> {
     ],
     7_000,
   );
-  return interpretMeter(cap, audioIndex);
+  return { ...interpretMeter(cap, audioIndex), deviceName };
 }
 
 const METER_SILENCE_FLOOR_DB = -70;
@@ -295,7 +301,61 @@ export function parseAudioDevices(json: string): AudioDevice[] {
   return out;
 }
 
-async function checkSampleRate(): Promise<CheckResult> {
+export function filterCaptureSampleRateDevices(
+  devices: readonly AudioDevice[],
+  targetDeviceName?: string,
+): AudioDevice[] {
+  const trimmed = targetDeviceName?.trim();
+  if (trimmed && trimmed.length > 0) {
+    const needle = trimmed.toLowerCase();
+    const exact = devices.filter((d) => d.name.trim().toLowerCase() === needle);
+    if (exact.length > 0) {
+      return exact;
+    }
+    return devices.filter((d) => {
+      const lower = d.name.trim().toLowerCase();
+      return lower.includes(needle) || needle.includes(lower);
+    });
+  }
+  return [...devices];
+}
+
+export function evaluateSampleRate(
+  devices: readonly AudioDevice[],
+  targetDeviceName?: string,
+): CheckResult {
+  if (devices.length === 0) {
+    return {
+      note: "sample rate unread — confirm 48 kHz by hand (Audio MIDI Setup)",
+      status: "dark",
+    };
+  }
+  const trimmed = targetDeviceName?.trim();
+  const scoped = filterCaptureSampleRateDevices(devices, trimmed);
+  if (scoped.length === 0) {
+    return {
+      note: `capture device "${trimmed ?? "unknown"}" not matched in System Profiler — sample rate unread; confirm 48 kHz by hand (Audio MIDI Setup)`,
+      status: "dark",
+    };
+  }
+  const off = scoped.filter((d) => d.sampleRate !== REQUIRED_SAMPLE_RATE);
+  if (off.length === 0) {
+    const label =
+      trimmed && trimmed.length > 0
+        ? scoped.length === 1
+          ? scoped[0].name
+          : `${scoped.length} matched capture devices`
+        : "every device";
+    return { note: `${label} reads ${REQUIRED_SAMPLE_RATE / 1000} kHz`, status: "clear" };
+  }
+  const named = off.map((d) => `${d.name} @${d.sampleRate}`).join(", ");
+  return {
+    note: `${named} — set to ${REQUIRED_SAMPLE_RATE} in Audio MIDI Setup (resample crackle risk)`,
+    status: "hold",
+  };
+}
+
+async function checkSampleRate(targetDeviceName?: string): Promise<CheckResult> {
   const prof = await run(["system_profiler", "-json", "SPAudioDataType"]);
   if (prof.stderr.includes("no system_profiler aboard") || prof.stdout.length === 0) {
     return {
@@ -303,22 +363,7 @@ async function checkSampleRate(): Promise<CheckResult> {
       status: "dark",
     };
   }
-  const devices = parseAudioDevices(prof.stdout);
-  if (devices.length === 0) {
-    return {
-      note: "sample rate unread — confirm 48 kHz by hand (Audio MIDI Setup)",
-      status: "dark",
-    };
-  }
-  const off = devices.filter((d) => d.sampleRate !== REQUIRED_SAMPLE_RATE);
-  if (off.length === 0) {
-    return { note: `every device reads ${REQUIRED_SAMPLE_RATE / 1000} kHz`, status: "clear" };
-  }
-  const named = off.map((d) => `${d.name} @${d.sampleRate}`).join(", ");
-  return {
-    note: `${named} — set to ${REQUIRED_SAMPLE_RATE} in Audio MIDI Setup (resample crackle risk)`,
-    status: "hold",
-  };
+  return evaluateSampleRate(parseAudioDevices(prof.stdout), targetDeviceName);
 }
 
 async function checkDisk(): Promise<CheckResult> {
@@ -370,7 +415,7 @@ async function preflight(opts: Options): Promise<boolean> {
   line(audio.status, "audio meter", audio.note);
   results.push(audio);
 
-  const rate = await checkSampleRate();
+  const rate = await checkSampleRate(audio.deviceName);
   line(rate.status, "sample rate", rate.note);
   results.push(rate);
 

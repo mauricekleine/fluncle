@@ -30,11 +30,15 @@ export function createShowState(
   plan: PlanEntry[],
   fingerprints: Fingerprint[],
   config: Partial<MatcherConfig> = {},
+  options: { operatorAuthorized?: boolean } = {},
 ) {
   const matcher = new PlanMatcher(fingerprints, config);
   const matcherReady = fingerprints.some((f) => f.frames !== null);
+  const operatorAuthorized = options.operatorAuthorized === true;
 
   let seq = 0;
+  let blackoutRev = 0;
+  let intensityRev = 0;
   let lastMelMs = -1;
   let lastMatch: { logId: string; confidence: number } | undefined;
   let prearmed = false;
@@ -52,9 +56,15 @@ export function createShowState(
         }
         lastMelMs = tMs;
 
-        let energy = 0;
-        for (let i = 0; i < raw.length; i++) {
-          energy += raw[i];
+        let energy: number;
+        if (typeof cmd.rms === "number" && Number.isFinite(cmd.rms)) {
+          energy = clamp(cmd.rms, 0, 1);
+        } else {
+          let sumSq = 0;
+          for (let i = 0; i < raw.length; i++) {
+            sumSq += raw[i] * raw[i];
+          }
+          energy = clamp(Math.sqrt(sumSq / raw.length) / 4.6, 0, 1);
         }
         const normalized = shapeNormalize(Float32Array.from(raw));
         const tick = matcher.pushFrame(normalized, energy, tMs);
@@ -78,10 +88,12 @@ export function createShowState(
         break;
       case "blackout":
         blackout = cmd.on;
+        blackoutRev++;
         break;
       case "intensity":
         if (Number.isFinite(cmd.value)) {
           intensity = clamp(cmd.value, INTENSITY_MIN, INTENSITY_MAX);
+          intensityRev++;
         }
         break;
       case "heartbeat":
@@ -116,6 +128,12 @@ export function createShowState(
         : undefined,
       intensity,
       match: lastMatch,
+      operatorControl: {
+        authorized: operatorAuthorized,
+        blackoutRev,
+        intensityRev,
+        rev: blackoutRev + intensityRev,
+      },
       pending: pendingEntry
         ? { artists: pendingEntry.artists, logId: pendingEntry.logId, title: pendingEntry.title }
         : undefined,

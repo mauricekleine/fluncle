@@ -220,4 +220,18 @@ describe("PlanMatcher", () => {
     }
     expect(m.pointerIndex).toBe(0);
   });
+
+  test("respects firstDwellMs when timestamps use wall-clock epoch ms", () => {
+    const slow = { ...cfg, firstDwellMs: 20_000 };
+    const m = new PlanMatcher(fps([1, 2, 3]), slow);
+    const baseMs = 1_700_000_000_000;
+    for (let i = 0; i < 150; i++) {
+      m.pushFrame(frame(2), 0.5, baseMs + i * 100);
+    }
+    expect(m.pointerIndex).toBe(0);
+    for (let i = 150; i < 230; i++) {
+      m.pushFrame(frame(2), 0.5, baseMs + i * 100);
+    }
+    expect(m.pointerIndex).toBe(1);
+  });
 });

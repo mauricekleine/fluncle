@@ -109,7 +109,7 @@ export const REMOTE_HTML = `<!doctype html><html lang="en"><head>
     <div class="chip"><span class="dot" id="d-prearm"></span>pre-arm</div>
   </div>
 
-  <div class="offline" id="offline"><div class="h">Bridge offline</div><div class="s">Lost the bridge. Reconnecting.</div></div>
+  <div class="offline" id="offline"><div class="h" id="offline-h">Bridge offline</div><div class="s" id="offline-s">Lost the bridge. Reconnecting.</div></div>
 
 <script>
 (function(){
@@ -117,12 +117,47 @@ export const REMOTE_HTML = `<!doctype html><html lang="en"><head>
   var ws=null, connected=false, plan=[];
   function send(cmd){ if(ws&&ws.readyState===1){ ws.send(JSON.stringify(cmd)); } }
 
-  // ---- WebSocket to /state on this same origin ----
+  var params = new URLSearchParams(location.search);
+  var urlToken = params.get("token");
+  var token = urlToken || (function(){ try{ return sessionStorage.getItem("fluncle-bridge-token") || ""; }catch(e){ return ""; } })();
+  if(urlToken){ try{ sessionStorage.setItem("fluncle-bridge-token", urlToken); }catch(e){} }
+  var isLoopback = location.hostname==="localhost" || location.hostname==="127.0.0.1" || location.hostname==="[::1]";
+
+  function showOffline(head, sub){
+    $("offline-h").textContent = head;
+    $("offline-s").textContent = sub;
+    $("offline").classList.add("show");
+  }
+
+  function diagnoseDisconnect(){
+    if(!token && !isLoopback){
+      showOffline("Token required", "Open the /remote?token=… URL printed by the bridge at startup.");
+      return;
+    }
+    fetch("/health", { cache: "no-store" }).then(function(res){
+      if(connected){ return; }
+      if(res.ok){
+        showOffline("Authorization required", "Bridge rejected this token. Open the new /remote?token=… URL printed at startup, or pin FLUNCLE_BRIDGE_TOKEN.");
+      } else {
+        showOffline("Bridge offline", "Lost the bridge. Reconnecting.");
+      }
+    }).catch(function(){
+      if(!connected){
+        showOffline("Bridge offline", "Lost the bridge. Reconnecting.");
+      }
+    });
+  }
+
   function connect(){
+    if(!token && !isLoopback){
+      showOffline("Token required", "Open the /remote?token=… URL printed by the bridge at startup.");
+      return;
+    }
     var proto = location.protocol==="https:"?"wss:":"ws:";
-    ws = new WebSocket(proto+"//"+location.host+"/state");
+    var query = token ? ("?token=" + encodeURIComponent(token)) : "";
+    ws = new WebSocket(proto+"//"+location.host+"/state"+query);
     ws.onopen=function(){ connected=true; $("offline").classList.remove("show"); };
-    ws.onclose=function(){ connected=false; $("offline").classList.add("show"); setTimeout(connect,1200); };
+    ws.onclose=function(){ connected=false; showOffline("Bridge offline", "Lost the bridge. Reconnecting."); diagnoseDisconnect(); setTimeout(connect,1200); };
     ws.onerror=function(){ try{ws.close()}catch(e){} };
     ws.onmessage=function(ev){ try{ render(JSON.parse(ev.data)); }catch(e){} };
   }

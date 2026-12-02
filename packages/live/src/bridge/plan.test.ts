@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 
+import { buildScene } from "../../../video/src/pipeline/scene.ts";
+import { GLSL } from "../../../video/src/remotion/journey/glsl.ts";
 import {
   buildAllFindingsPlan,
+  buildPlan,
   classifyPlanRef,
   isAllPlan,
   isLogId,
@@ -235,5 +238,72 @@ describe("buildAllFindingsPlan", () => {
     ) as unknown as typeof fetch;
     const error = await capture(() => buildAllFindingsPlan());
     expect((error as Error).message).toMatch(/pool is empty/);
+  });
+
+  test("preserves multilayer composition.tsx replay and usesDrop even when a single-layer liveReady scene.json artifact exists", async () => {
+    const twoLayerSource = `
+const BASE = /* glsl */ \`
+void main() {
+  gl_FragColor = vec4(vec3(0.05), 1.0);
+}\`;
+const OVERLAY = /* glsl */ \`
+void main() {
+  gl_FragColor = vec4(vec3(u_audioDrop), 0.7);
+}\`;
+export const Composition = () => (
+  <AbsoluteFill>
+    <ShaderLayer fragmentShader={BASE} />
+    <ShaderLayer fragmentShader={OVERLAY} />
+  </AbsoluteFill>
+);
+`;
+    const built = buildScene({
+      at: "2026-01-01T00:00:00Z",
+      glsl: GLSL,
+      grainFamily: "film",
+      id: "011.9.8I",
+      kind: "finding",
+      metricsReport: {},
+      palette: ["#090a0b", "#ff6b57", "#f5b800", "#f4ead7"],
+      source: twoLayerSource,
+    });
+    expect(built.scene).not.toBeNull();
+    expect(built.scene?.liveReady).toBe(true);
+
+    const mockWithArtifact = (includeSceneJson: boolean): typeof fetch =>
+      mock(async (url: string): Promise<Response> => {
+        const u = new URL(url);
+        if (u.pathname === "/api/v1/tracks/019.F.1A") {
+          return json({
+            mixtape: {
+              members: [
+                { artists: ["Artist"], durationMs: 180000, logId: "011.9.8I", title: "Two Layer" },
+              ],
+            },
+          });
+        }
+        if (u.pathname === "/011.9.8I/props.json") {
+          return json({ palette: { accent: "#ff6b57" }, seed: 42, track: {} });
+        }
+        if (u.pathname === "/011.9.8I/scene.json") {
+          return includeSceneJson ? json(built.scene) : notFound();
+        }
+        if (u.pathname === "/011.9.8I/composition.tsx") {
+          return new Response(twoLayerSource, { headers: { "content-type": "text/plain" } });
+        }
+        return notFound();
+      }) as unknown as typeof fetch;
+
+    globalThis.fetch = mockWithArtifact(false);
+    const withoutArtifact = await buildPlan("019.F.1A");
+    expect(withoutArtifact[0]?.replay?.layers).toHaveLength(2);
+    expect(withoutArtifact[0]?.replay?.usesDrop).toBe(true);
+
+    globalThis.fetch = mockWithArtifact(true);
+    const withArtifact = await buildPlan("019.F.1A");
+    expect(withArtifact[0]?.replay?.layers).toHaveLength(2);
+    expect(withArtifact[0]?.replay?.usesDrop).toBe(true);
+    expect(withArtifact[0]?.replay?.layers?.[1]?.blend).toBe("over");
+    expect(withArtifact[0]?.scenePalette).toEqual(["#090a0b", "#ff6b57", "#f5b800", "#f4ead7"]);
   });
 });

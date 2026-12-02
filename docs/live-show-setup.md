@@ -64,7 +64,7 @@ Follow the recording doc's **3-track model** unchanged, with these live-rig subs
 
 ### 3. The glass and the bridge
 
-They come up under `run show` (next section) — you do not launch them by hand. For reference: the glass is a pinned Chromium serving the WebGL page on `http://localhost:4173`; the bridge serves the plan + the state stream on `http://localhost:4180` and hosts the phone remote at `http://<lan-ip>:4180/remote`. Both are LAN-local by design — no public surface, nothing in `@fluncle/registry`, nothing reachable off the network (the never-crash rail: the show has no network dependency mid-set).
+They come up under `run show` (next section) — you do not launch them by hand. For reference: the glass is a pinned Chromium serving the WebGL page on `http://localhost:4173`; the bridge serves the plan + the state stream on `http://localhost:4180` and prints the tokenized phone remote path at startup (`http://<lan-ip>:4180/remote?token=<token>`). Both are LAN-local by design — no public surface, nothing in `@fluncle/registry`, nothing reachable off the network (the never-crash rail: the show has no network dependency mid-set). Opening the bare `/remote` path from a LAN device without a token is rejected with `401` on `/state`.
 
 ### 3b. The pinned Chromium
 
@@ -180,7 +180,7 @@ Run this once before the first real show, and again after any change to the rig.
 | `Shift+X`       | context-loss smoke (`WEBGL_lose_context` — checklist step 8)                                                                                           |
 | `i`             | the keys overlay — an on-screen legend of this whole table (`Esc` also closes); generated from the same `KEYBINDINGS` source, so it never drifts       |
 
-The phone web-remote (served by the bridge at `http://<lan-ip>:4180/remote`) is the second-tier control for the two-machine rig; it earns its place after a rehearsal shows the reach across the room is needed.
+The phone web-remote is the second-tier control for the two-machine rig; it earns its place after a rehearsal shows the reach across the room is needed. Open the tokenized URL printed by the bridge at startup (`http://<lan-ip>:4180/remote?token=<token>`). The remote stores that token in `sessionStorage` for the tab; opening bare `/remote` from a fresh phone session is rejected with `401`. Because the bridge generates a fresh random token on each start, reconnect after a bridge restart either by opening the new `/remote?token=<token>` URL printed by the restarted bridge, or by exporting a fixed `FLUNCLE_BRIDGE_TOKEN` before launching `run show` so an open phone tab reconnects automatically.
 
 ## AV-sync — the audio-to-pixel offset (checklist step 9)
 

@@ -1,7 +1,7 @@
 import { type ShowState } from "../../contract.ts";
 import { type BloomConfig } from "../glsl-runtime.ts";
 import { DEFAULT_BLOOM } from "../glsl-runtime.ts";
-import { FlashLimiter, FlashMonitor, isSaturatedRed, redValue } from "../flash-limiter.ts";
+import { computeDriveLuminance, PreBlitFlashGuard, sameFrameRedProxy } from "../flash-limiter.ts";
 import {
   bindingsByGroup,
   GROUP_LABEL,
@@ -12,7 +12,14 @@ import {
 import { DropDetector, DropEnvelope } from "../drop-envelope.ts";
 import { type Scene } from "../scene-extract.ts";
 import { settleGain } from "../settle.ts";
-import { BridgeClient } from "./bridge.ts";
+import {
+  applyOperatorSnapshot,
+  BridgeClient,
+  createLocalDisplayControls,
+  markBridgeDisconnected,
+  setLocalBlackout,
+  setLocalIntensity,
+} from "./bridge.ts";
 import { Dsp, MIC_CONSTRAINTS } from "./dsp.ts";
 import { GlassPipeline } from "./pipeline.ts";
 
@@ -21,6 +28,7 @@ type PlanItem = {
   logId: string;
   title: string;
   artists: string[];
+  bpm?: number | null;
   foundAt: string | null;
   palette: {
     background?: string;
@@ -139,10 +147,14 @@ try {
   err("WebGL2 init failed: " + (e as Error).message);
   throw e;
 }
+const PARAMS = new URLSearchParams(location.search);
+const settleGuardOn = !PARAMS.has("noSettle");
+const traceOn = PARAMS.has("trace");
+let traceLastMs = 0;
+
 const dsp = new Dsp();
-const limiter = new FlashLimiter();
-const monitor = new FlashMonitor();
-const bridge = new BridgeClient();
+const flashGuard = new PreBlitFlashGuard();
+const bridge = new BridgeClient(undefined, undefined, PARAMS.get("token"));
 
 const dropEnv = new DropEnvelope();
 const dropDetector = new DropDetector();
@@ -165,9 +177,8 @@ let seedTar = 0;
 let seedRawCur = 0;
 let seedRawTar = 0;
 let holdCur = 0;
-let intensity = 1.0;
+let displayControls = createLocalDisplayControls();
 let manualHold = false;
-let blackoutEngaged = false;
 let silenceHold = false;
 let blackoutTimer: ReturnType<typeof setTimeout> | null = null;
 let silentSince = 0;
@@ -181,13 +192,7 @@ let replayExpectedLenMs = 300000;
 let bloomEnabled = true;
 let currentBloom: BloomConfig | null = null;
 let worldStatus = "world: —";
-let outputTripCooldown = 0;
 let smokeResult = "not run";
-
-const PARAMS = new URLSearchParams(location.search);
-const settleGuardOn = !PARAMS.has("noSettle");
-const traceOn = PARAMS.has("trace");
-let traceLastMs = 0;
 
 function foundStr(iso: string | null): string {
   if (!iso) {
@@ -235,6 +240,8 @@ function arrive(idx: number): void {
   replayExpectedLenMs = e.durationMs || 300000;
 
   dropEnv.reset();
+  dropDetector.reset();
+  dsp.setBpm(e.bpm);
 
   const token = ++arrivalToken;
   const rp = e.replay;
@@ -253,7 +260,7 @@ function arrive(idx: number): void {
     currentBloom = rp?.bloom ?? null;
     sceneTarget = hashStr(e.logId) % 3;
 
-    if (rp?.usesDrop) {
+    if (rp?.usesDrop && !dsp.hasLiveAudio) {
       dropEnv.triggerArc(arriveMs, e.durationMs ?? undefined, rp.dropShape);
     }
     const layers = rp && rp.layers.length > 1 ? `${rp.layers.length} layers · ` : "";
@@ -320,14 +327,14 @@ const HANDLERS: Record<KeybindingId, (ev: KeyboardEvent) => void> = {
     autoMorph = !autoMorph;
   },
   blackout: () => {
-    if (blackoutEngaged) {
-      blackoutEngaged = false;
+    if (displayControls.blackout) {
+      displayControls = setLocalBlackout(displayControls, false);
       bridge.send({ cmd: "blackout", on: false });
       updateHud();
     } else if (!blackoutTimer) {
       $("plate").classList.add("blackarm");
       blackoutTimer = setTimeout(() => {
-        blackoutEngaged = true;
+        displayControls = setLocalBlackout(displayControls, true);
         blackoutTimer = null;
         $("plate").classList.remove("blackarm");
         bridge.send({ cmd: "blackout", on: true });
@@ -350,12 +357,12 @@ const HANDLERS: Record<KeybindingId, (ev: KeyboardEvent) => void> = {
     el.style.display = el.style.display === "none" ? "block" : "none";
   },
   intensity: (ev) => {
-    if (ev.key === "-" || ev.key === "_") {
-      intensity = Math.max(0.4, +(intensity - 0.1).toFixed(2));
-    } else {
-      intensity = Math.min(1.6, +(intensity + 0.1).toFixed(2));
-    }
-    bridge.send({ cmd: "intensity", value: intensity });
+    const nextValue =
+      ev.key === "-" || ev.key === "_"
+        ? +(displayControls.intensity - 0.1).toFixed(2)
+        : +(displayControls.intensity + 0.1).toFixed(2);
+    displayControls = setLocalIntensity(displayControls, nextValue);
+    bridge.send({ cmd: "intensity", value: displayControls.intensity });
     updateHud();
   },
   keys: () => {
@@ -521,63 +528,62 @@ function updateSilenceHold(a: ReturnType<typeof dsp.update>, nowMs: number): voi
 }
 
 function updateOutputMonitor(nowMs: number): void {
-  const mean = pipeline.pollReadback();
-  if (mean) {
-    const measurement = monitor.push(nowMs, mean[0], mean[1], mean[2]);
-    if (measurement.tripped) {
-      outputTripCooldown = 90;
-      console.warn(
-        `[flash] output-side trip at ${nowMs.toFixed(0)}ms (general ${measurement.general}, red ${measurement.red}) → holding`,
-      );
-    }
+  const sample = pipeline.pollReadback();
+  if (!sample) {
+    return;
   }
-  if (outputTripCooldown > 0) {
-    outputTripCooldown--;
+  const verdict = flashGuard.recordReadback(nowMs, sample);
+  if (verdict.tripped) {
+    console.warn(
+      `[flash] output-side trip at ${nowMs.toFixed(0)}ms (general ${verdict.maxGeneral}, red ${verdict.maxRed}) → holding`,
+    );
   }
 }
 
+let lastFrameMs = performance.now();
+
 function frame(): void {
-  const now = (performance.now() - t0) / 1000;
   const nowMs = performance.now();
+  const now = (nowMs - t0) / 1000;
+  const dtSec = Math.min(0.1, Math.max(1 / 240, (nowMs - lastFrameMs) / 1000));
+  lastFrameMs = nowMs;
   renderFrame++;
-  const a = dsp.update();
+  const a = dsp.update(nowMs);
 
   updateAutomaticScene(a, now);
 
   updateSilenceHold(a, nowMs);
 
-  const drive = (a.bass + a.mid + a.treble + a.kick) * 0.25 * intensity;
-  const accentR = palCur[6];
-  const accentG = palCur[7];
-  const accentB = palCur[8];
-  const redProxy = {
-    saturated: isSaturatedRed(accentR, accentG, accentB),
-    value: redValue(accentR, accentG, accentB) * drive,
-  };
-  const fr = limiter.push(nowMs, Math.min(drive, 1), redProxy);
-  const rg = intensity * fr.scalar;
-  const cl = (x: number): number => Math.min(x * rg, 1.15);
-
   updateOutputMonitor(nowMs);
 
-  const holdTarget = blackoutEngaged || manualHold || silenceHold || outputTripCooldown > 0 ? 1 : 0;
-  holdCur += (holdTarget - holdCur) * 0.06;
+  const currentIntensity = displayControls.intensity;
+  const currentBlackout = displayControls.blackout;
+  const driveLum = computeDriveLuminance(a.energy, a.kick, currentIntensity);
+  const redProxy = sameFrameRedProxy(replayActive ? palCurR : palCur, driveLum);
+  const guard = flashGuard.evaluate(nowMs, driveLum, redProxy);
+  const rg = currentIntensity * guard.audioScalar;
+  const cl = (x: number): number => Math.min(1, Math.max(0, x * rg));
+
+  const outputCooling = guard.backstopActive;
+  const holdTarget = currentBlackout || manualHold || silenceHold || outputCooling ? 1 : 0;
+  holdCur += (holdTarget - holdCur) * (1 - Math.exp(-dtSec / 0.27));
 
   const wrap = (sceneTarget + 3 - (scene % 3)) % 3;
-  scene += (wrap <= 1.5 ? wrap : wrap - 3) * 0.02;
+  scene += (wrap <= 1.5 ? wrap : wrap - 3) * (1 - Math.exp(-dtSec / 0.82));
   if (scene < 0) {
     scene += 3;
   }
 
+  const palAlpha = 1 - Math.exp(-dtSec / 0.47);
   for (let i = 0; i < 12; i++) {
-    palCur[i] += (palTar[i] - palCur[i]) * 0.035;
-    palCurR[i] += (palTarR[i] - palCurR[i]) * 0.035;
+    palCur[i] += (palTar[i] - palCur[i]) * palAlpha;
+    palCurR[i] += (palTarR[i] - palCurR[i]) * palAlpha;
   }
-  seedCur += (seedTar - seedCur) * 0.035;
-  seedRawCur += (seedRawTar - seedRawCur) * 0.06;
+  seedCur += (seedTar - seedCur) * palAlpha;
+  seedRawCur += (seedRawTar - seedRawCur) * (1 - Math.exp(-dtSec / 0.27));
 
   const fadeTarget = replayActive ? 1 : 0;
-  replayFade += (fadeTarget - replayFade) * 0.05;
+  replayFade += (fadeTarget - replayFade) * (1 - Math.exp(-dtSec / 0.32));
   const effFade = replayFade * (1 - holdCur);
 
   const tw = Math.round(innerWidth * Math.min(devicePixelRatio, 2) * renderScale);
@@ -589,11 +595,17 @@ function frame(): void {
   const dwellSec = (nowMs - arriveMs) / 1000;
 
   const settle = settleGuardOn ? settleGain(nowMs - arriveMs) : 1;
-  const rx = (x: number): number => cl(x) * settle;
-  const sw = Math.min(a.swell * intensity, 1.1) * settle;
+  const rx = (x: number): number => Math.min(1, Math.max(0, cl(x) * settle));
+  const sw = Math.min(1, Math.max(0, a.swell * currentIntensity * settle));
   const progress = Math.min((nowMs - arriveMs) / replayExpectedLenMs, 1);
 
-  if (dropDetector.observe(nowMs, a.energy)) {
+  if (
+    dropDetector.observe(nowMs, a.energy, {
+      bass: a.bass,
+      flux: a.flux,
+      muted: currentBlackout || silenceHold,
+    })
+  ) {
     dropEnv.fireReveal(nowMs);
     console.warn(`[drop] detector fired at ${nowMs.toFixed(0)}ms → reveal`);
   }
@@ -625,20 +637,29 @@ function frame(): void {
           active: true,
           fade: effFade,
           inputs: {
+            air: rx(a.air),
+            audioHit: rx(a.audioHit),
             bass: bassRx,
             bassFast: rx(a.bassFast),
+            beatPulse: rx(a.beatPulse),
             build: buildValue,
+            downbeatPulse: rx(a.downbeatPulse),
             drop: lastDropValue,
             dropState: dropStateValue,
             dwellSec,
             energy: energyRx,
             energyFast: rx(a.energyFast),
+            flux: rx(a.flux),
             kick: kickRx,
+            kickHit: rx(a.kickHit),
             mid: rx(a.mid),
             midFast: rx(a.midFast),
+            onsetPulse: rx(a.onsetPulse),
             palette: replayPalette,
             progress,
             seedRaw: seedRawCur,
+            snareHit: rx(a.snareHit),
+            sub: rx(a.sub),
             swell: sw,
             time: now,
             treble: rx(a.treble),
@@ -647,11 +668,12 @@ function frame(): void {
         }
       : null,
     bloomCfg,
+    guard.blitGain,
   );
 
   if (traceOn && arriveMs > 0 && nowMs - arriveMs <= 6000 && nowMs - traceLastMs >= 100) {
     traceLastMs = nowMs;
-    const ls = limiter.status(nowMs);
+    const ls = flashGuard.status(nowMs);
     const it0 = pipeline.debugIntegrators()[0] ?? null;
     console.log(
       "[trace] " +
@@ -679,7 +701,7 @@ function frame(): void {
   }
 
   bridge.heartbeat(nowMs, renderFrame);
-  bridge.mel(nowMs, dsp.melFrame());
+  bridge.mel(nowMs, dsp.melFrame(), a.rms);
 
   fpsAcc++;
   if (nowMs - fpsT >= 500) {
@@ -712,22 +734,23 @@ function updateHud(): void {
     const nx = PLAN[(pointer + 1) % PLAN.length];
     planLine = `track ${pointer + 1}/${PLAN.length} · ${PLAN[pointer].title}  → next ${nx.title}`;
   }
-  const rest = blackoutEngaged
+  const nowMs = performance.now();
+  const ls = flashGuard.status(nowMs);
+  const rest = displayControls.blackout
     ? "BLACKOUT"
     : manualHold
       ? "holding"
       : silenceHold
         ? "silence-hold"
-        : outputTripCooldown > 0
+        : ls.backstopActive
           ? "flash-hold"
           : "live";
-  const ls = limiter.status(performance.now());
-  const limiterLine = `limiter: armed · gen ${ls.generalCount}/3 red ${ls.redCount}/3 · eases ${ls.eases} · out-trips ${monitor.tripCount}`;
+  const limiterLine = `limiter: armed · gen ${ls.generalCount}/3 red ${ls.redCount}/3 · eases ${ls.eases} · out-trips ${ls.outputTrips}`;
   const bridgeLine = `bridge: ${bridge.status}  ·  smoke: ${smokeResult}`;
   hi.textContent =
     planLine +
     "\n" +
-    `dev ${deviceName}  ·  ${fps}fps  ·  scene ${(scene % 3).toFixed(1)}${autoMorph ? " auto" : ""}  ·  intensity ${intensity.toFixed(1)}  ·  ${rest}  ·  dsp: ${dsp.lowLatency ? "low-latency" : "legacy"}${replayEnabled ? "" : "  ·  replay OFF"}${bloomEnabled ? "" : "  ·  bloom OFF"}` +
+    `dev ${deviceName}  ·  ${fps}fps  ·  scene ${(scene % 3).toFixed(1)}${autoMorph ? " auto" : ""}  ·  intensity ${displayControls.intensity.toFixed(1)}  ·  ${rest}  ·  dsp: ${dsp.lowLatency ? "low-latency" : "legacy"}${replayEnabled ? "" : "  ·  replay OFF"}${bloomEnabled ? "" : "  ·  bloom OFF"}` +
     "\n" +
     limiterLine +
     "\n" +
@@ -773,10 +796,25 @@ async function loadPlan(): Promise<void> {
   }
 }
 
-bridge.onState = (s: ShowState): void => applyBridgePointer(s.plan.pointer);
+bridge.onState = (s: ShowState): void => {
+  applyBridgePointer(s.plan.pointer);
+  const applied = applyOperatorSnapshot(displayControls, s);
+  displayControls = applied.next;
+  if (applied.changed) {
+    updateHud();
+  }
+};
 bridge.onStatus = (s): void => {
-  if (s === "live" && lastPlanSource === "local") {
-    void loadPlan();
+  if (s === "off") {
+    displayControls = markBridgeDisconnected(displayControls);
+  }
+  if (s === "live") {
+    if (displayControls.localBlackoutLatch) {
+      bridge.send({ cmd: "blackout", on: true });
+    }
+    if (lastPlanSource === "local") {
+      void loadPlan();
+    }
   }
   updateHud();
 };
@@ -808,6 +846,7 @@ async function acquire(deviceId?: string): Promise<void> {
     audio: { deviceId: deviceId ? { exact: deviceId } : undefined, ...MIC_CONSTRAINTS },
   });
   dsp.connect(stream);
+  dropEnv.clearArc();
   currentDeviceId = deviceId;
   const track = stream.getAudioTracks()[0];
 
@@ -855,6 +894,8 @@ function demo(): void {
     return;
   }
   demoOn = true;
+  dsp.markLiveAudio();
+  dropEnv.clearArc();
 
   dsp.ctx.resume().catch((e: unknown) => err("audio context resume failed: " + String(e)));
   deviceName = "demo beat";

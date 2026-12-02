@@ -1,3 +1,5 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+
 import {
   BRIDGE_PORT,
   BRIDGE_REMOTE_PATH,
@@ -87,6 +89,96 @@ export function selectVjIndex(
   };
 }
 
+export const BRIDGE_TOKEN_ENV = "FLUNCLE_BRIDGE_TOKEN";
+
+export type BridgeAuthContext = {
+  remoteAddress: string | null;
+  origin: string | null;
+  token: string | null;
+};
+
+export type BridgeWsData = {
+  authorized: boolean;
+};
+
+export function resolveOperatorToken(envToken = process.env[BRIDGE_TOKEN_ENV]): string {
+  const trimmed = envToken?.trim();
+  if (trimmed && trimmed.length > 0) {
+    return trimmed;
+  }
+  return randomBytes(16).toString("hex");
+}
+
+export function isLoopbackAddress(address: string | null | undefined): boolean {
+  if (!address) {
+    return false;
+  }
+  const normalized = address.trim().toLowerCase();
+  return (
+    normalized === "127.0.0.1" ||
+    normalized === "::1" ||
+    normalized === "::ffff:127.0.0.1" ||
+    normalized === "localhost"
+  );
+}
+
+export function isLoopbackOrigin(origin: string | null | undefined): boolean {
+  if (!origin) {
+    return false;
+  }
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+export function extractOperatorToken(req: Request, url: URL): string | null {
+  const auth = req.headers.get("authorization");
+  if (auth) {
+    const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
+    if (match && match[1].trim().length > 0) {
+      return match[1].trim();
+    }
+  }
+  const queryToken = url.searchParams.get("token")?.trim();
+  return queryToken && queryToken.length > 0 ? queryToken : null;
+}
+
+export function tokensEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length || bufA.length === 0) {
+    return false;
+  }
+  return timingSafeEqual(bufA, bufB);
+}
+
+export function isOperatorAuthorized(ctx: BridgeAuthContext, expectedToken: string): boolean {
+  if (ctx.token !== null && expectedToken.length > 0 && tokensEqual(ctx.token, expectedToken)) {
+    return true;
+  }
+  if (!isLoopbackAddress(ctx.remoteAddress)) {
+    return false;
+  }
+  if (ctx.origin === null || ctx.origin.trim().length === 0) {
+    return true;
+  }
+  return isLoopbackOrigin(ctx.origin);
+}
+
+export function isOperatorCommand(cmd: ShowCommand): boolean {
+  return (
+    cmd.cmd === "blackout" ||
+    cmd.cmd === "intensity" ||
+    cmd.cmd === "advance" ||
+    cmd.cmd === "rewind" ||
+    cmd.cmd === "goto"
+  );
+}
+
 export function parseCommand(raw: unknown): ShowCommand | null {
   if (typeof raw !== "object" || raw === null) {
     return null;
@@ -97,6 +189,7 @@ export function parseCommand(raw: unknown): ShowCommand | null {
     index?: unknown;
     on?: unknown;
     renderFrame?: unknown;
+    rms?: unknown;
     t?: unknown;
     value?: unknown;
   };
@@ -119,13 +212,40 @@ export function parseCommand(raw: unknown): ShowCommand | null {
       return typeof msg.renderFrame === "number" && Number.isFinite(msg.renderFrame)
         ? { cmd: "heartbeat", renderFrame: msg.renderFrame }
         : null;
-    case "mel":
-      return typeof msg.t === "number" && Number.isFinite(msg.t) && Array.isArray(msg.frame)
-        ? { cmd: "mel", frame: msg.frame as number[], t: msg.t }
-        : null;
+    case "mel": {
+      if (typeof msg.t !== "number" || !Number.isFinite(msg.t) || !Array.isArray(msg.frame)) {
+        return null;
+      }
+      const melCmd: Extract<ShowCommand, { cmd: "mel" }> = {
+        cmd: "mel",
+        frame: msg.frame as number[],
+        t: msg.t,
+      };
+      if (typeof msg.rms === "number" && Number.isFinite(msg.rms)) {
+        melCmd.rms = msg.rms;
+      }
+      return melCmd;
+    }
     default:
       return null;
   }
+}
+
+export function ingestAuthorizedCommand(
+  state: ReturnType<typeof createShowState>,
+  raw: unknown,
+  authorized: boolean,
+  tMs: number,
+): boolean {
+  const cmd = parseCommand(raw);
+  if (cmd === null) {
+    return false;
+  }
+  if (!authorized && isOperatorCommand(cmd)) {
+    return false;
+  }
+  state.ingest(cmd, tMs);
+  return true;
 }
 
 async function boot(planRef?: string): Promise<Boot> {
@@ -158,7 +278,8 @@ async function boot(planRef?: string): Promise<Boot> {
 async function main(): Promise<void> {
   const planRef = parsePlanArg(process.argv.slice(2));
   const { plan, fingerprints } = await boot(planRef);
-  const state = createShowState(plan, fingerprints);
+  const operatorToken = resolveOperatorToken();
+  const state = createShowState(plan, fingerprints, {}, { operatorAuthorized: true });
 
   let vjListener: Awaited<ReturnType<typeof startVjTransitionListener>> | null = null;
   if (isAllPlan(planRef)) {
@@ -187,7 +308,7 @@ async function main(): Promise<void> {
     );
   }
 
-  const sockets = new Set<import("bun").ServerWebSocket<unknown>>();
+  const sockets = new Set<import("bun").ServerWebSocket<BridgeWsData>>();
 
   const supervisor = startSupervisor(
     (now) => state.heartbeatAgeMs(now),
@@ -199,11 +320,22 @@ async function main(): Promise<void> {
     },
   );
 
-  const server = Bun.serve({
+  const server = Bun.serve<BridgeWsData>({
     async fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname === BRIDGE_WS_PATH) {
-        if (srv.upgrade(req)) {
+        const authorized = isOperatorAuthorized(
+          {
+            origin: req.headers.get("origin"),
+            remoteAddress: srv.requestIP(req)?.address ?? null,
+            token: extractOperatorToken(req, url),
+          },
+          operatorToken,
+        );
+        if (!authorized) {
+          return new Response("operator authorization required", { status: 401 });
+        }
+        if (srv.upgrade(req, { data: { authorized: true } })) {
           return undefined;
         }
         return new Response("expected a websocket upgrade", { status: 426 });
@@ -238,19 +370,15 @@ async function main(): Promise<void> {
       close(ws) {
         sockets.delete(ws);
       },
-      message(_ws, raw) {
+      message(ws, raw) {
         let parsed: unknown;
         try {
           parsed = JSON.parse(String(raw));
         } catch {
           return;
         }
-        const cmd = parseCommand(parsed);
-        if (cmd === null) {
-          return;
-        }
         try {
-          state.ingest(cmd, Date.now());
+          ingestAuthorizedCommand(state, parsed, ws.data?.authorized === true, Date.now());
         } catch (err) {
           console.error("bridge: WS ingest —", err);
         }
@@ -285,7 +413,7 @@ async function main(): Promise<void> {
   process.on("SIGTERM", shutdown);
 
   console.error(
-    `bridge: live on :${BRIDGE_PORT} — ws${BRIDGE_WS_PATH} · /plan · ${BRIDGE_REMOTE_PATH} · ` +
+    `bridge: live on :${BRIDGE_PORT} — ws${BRIDGE_WS_PATH} · /plan · ${BRIDGE_REMOTE_PATH}?token=${operatorToken} · ` +
       `matcher ${state.matcherReady ? "ready" : "off"}`,
   );
 }

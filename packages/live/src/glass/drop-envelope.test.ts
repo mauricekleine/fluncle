@@ -227,6 +227,35 @@ describe("DropEnvelope — build and dropState phase lifecycle", () => {
     expect(e.dropState(1000 + REVEAL_SHAPE.riseMs, 0.5, 0.5)).toBeCloseTo(0.72 + 0.28 * 0.5, 6);
     expect(e.build(crestMs - 500, 0.8)).toBe(0);
   });
+
+  test("arming the scripted arc after texture load preserves a reveal fired after arrival reset", () => {
+    const e = new DropEnvelope();
+    const arriveMs = 1000;
+    const revealAt = 1200;
+    const peakAt = revealAt + REVEAL_SHAPE.riseMs;
+
+    e.reset();
+    e.fireReveal(revealAt);
+    expect(e.value(peakAt, 0)).toBeCloseTo(1, 6);
+    expect(e.dropState(peakAt, 0.6, 0.6)).toBeCloseTo(0.888, 6);
+
+    e.triggerArc(arriveMs);
+    expect(e.revealActive).toBe(true);
+    expect(e.value(peakAt, 0)).toBeCloseTo(1, 6);
+    expect(e.dropState(peakAt, 0.6, 0.6)).toBeCloseTo(0.888, 6);
+    expect(e.build(arriveMs + ARC_SPAN_MS * ARC_CREST_FRACTION - 500, 0.8)).toBe(0);
+
+    const eLateStart = new DropEnvelope();
+    eLateStart.reset();
+    eLateStart.fireReveal(revealAt);
+    eLateStart.triggerArc(peakAt + 100);
+    expect(eLateStart.value(peakAt + 100, 0)).toBeCloseTo(1, 6);
+    expect(eLateStart.dropState(peakAt + 100, 0.6, 0.6)).toBeCloseTo(0.888, 6);
+
+    e.triggerArc(peakAt + 20000);
+    expect(e.revealActive).toBe(false);
+    expect(e.dropState(peakAt + 20500, 0.6, 0.6)).toBe(0);
+  });
 });
 
 function runTrace(det: DropDetector, energyAt: (ms: number) => number, totalMs: number): number[] {
@@ -274,10 +303,11 @@ describe("DropDetector — the DnB drop signature (dip -> slam)", () => {
 
   test("a brief slam under the confirm dwell does not fire", () => {
     const det = new DropDetector();
+    const shortMs = Math.floor(DEFAULT_DROP_DETECTOR.confirmMs * 0.5);
 
     const fires = runTrace(
       det,
-      (ms) => (ms < 3000 ? 0.1 : ms >= 5000 && ms < 5150 ? 0.8 : 0.2),
+      (ms) => (ms < 3000 ? 0.1 : ms >= 5000 && ms < 5000 + shortMs ? 0.8 : 0.2),
       9000,
     );
     expect(fires).toEqual([]);
@@ -314,6 +344,52 @@ describe("DropDetector — the DnB drop signature (dip -> slam)", () => {
     const det = new DropDetector();
     runTrace(det, (ms) => (ms < 3000 ? 0.1 : 0.85), 6000);
     det.reset();
+    expect(det.isArmed).toBe(false);
+  });
+
+  test("high-pass riser does not false-trigger; bass re-entry fires on the real drop", () => {
+    const det = new DropDetector();
+    const fires: number[] = [];
+    for (let t = 0; t <= 9000; t += 16) {
+      const energy = t < 2500 ? 0.48 : t < 5000 ? 0.72 : 0.86;
+      const bass = t < 5000 ? 0.12 : 0.82;
+      const flux = t >= 5000 && t < 5200 ? 0.5 : 0.1;
+      if (det.observe(t, energy, { bass, flux })) {
+        fires.push(t);
+      }
+    }
+    expect(fires.length).toBe(1);
+    expect(fires[0]).toBeGreaterThanOrEqual(5000 + DEFAULT_DROP_DETECTOR.confirmMs);
+    expect(fires[0]).toBeLessThan(5000 + DEFAULT_DROP_DETECTOR.confirmMs + 60);
+  });
+
+  test("armed state expires after armedExpiryMs without a drop", () => {
+    const det = new DropDetector();
+    for (let t = 0; t <= 2000; t += 16) {
+      det.observe(t, 0.1, { bass: 0.08, flux: 0 });
+    }
+    expect(det.isArmed).toBe(true);
+    for (let t = 2016; t <= 25000; t += 16) {
+      det.observe(t, 0.42, { bass: 0.35, flux: 0.05 });
+    }
+    expect(det.isArmed).toBe(false);
+  });
+
+  test("muted state (blackout or silenceHold) suppresses arming and firing", () => {
+    const det = new DropDetector();
+    const fires: number[] = [];
+    for (let t = 0; t <= 7000; t += 16) {
+      if (
+        det.observe(t, t < 3000 ? 0.05 : 0.9, {
+          bass: t < 3000 ? 0.05 : 0.9,
+          flux: 0.5,
+          muted: true,
+        })
+      ) {
+        fires.push(t);
+      }
+    }
+    expect(fires).toEqual([]);
     expect(det.isArmed).toBe(false);
   });
 });
