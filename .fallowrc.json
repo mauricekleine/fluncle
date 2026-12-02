@@ -21,6 +21,24 @@
       {
         "name": "public-auth",
         "patterns": ["apps/web/src/lib/server/public-auth.ts"]
+      },
+      {
+        "name": "admin-tracks-orpc",
+        "patterns": ["apps/web/src/lib/server/orpc/admin-tracks.ts"]
+      },
+      {
+        "name": "track-editorial",
+        "patterns": ["apps/web/src/lib/server/track-editorial.ts"]
+      },
+      {
+        "name": "track-editorial-internals",
+        "patterns": [
+          "apps/web/src/lib/server/note-rejections.ts",
+          "apps/web/src/lib/server/observation-echo.ts",
+          "apps/web/src/lib/server/observation-neighbours.ts",
+          "apps/web/src/lib/server/observation-rejections.ts",
+          "apps/web/src/lib/server/observation-render.ts"
+        ]
       }
     ],
     "rules": [
@@ -31,6 +49,10 @@
       {
         "from": "newsletter-and-rate-limit",
         "allow": []
+      },
+      {
+        "allow": ["track-editorial", "track-work"],
+        "from": "admin-tracks-orpc"
       }
     ]
   }

@@ -12,12 +12,7 @@ import { tracksCount } from "@/lib/format";
 import { jsonLdScript } from "@/lib/json-ld";
 import { albumCoverAtSize, hubCoverSrcSet } from "@/lib/media";
 import { type HubOrder, hubHref, hubOrderParam } from "@/lib/hub-order";
-import {
-  formatHubTitleSnippet,
-  formatNameList,
-  pagedCanonical,
-  shouldNoindexPage,
-} from "@/lib/paged-indexing";
+import { formatHubTitleSnippet, formatNameList, hubHeadPolicy } from "@/lib/paged-indexing";
 import { pageParam, textParam } from "@/lib/search-params";
 import {
   albumsHaveRecentActivity,
@@ -25,57 +20,21 @@ import {
   listAlbumsHubPage,
   listAlbumsThisMonth,
 } from "@/lib/server/albums";
-import { type CatalogueHubNumberedPage } from "@/lib/server/labels";
+
+import { type CatalogueHubPageData, loadCatalogueHubPage } from "@/lib/server/catalogue-hub-page";
 
 const countFormatter = new Intl.NumberFormat("en-US");
 
-type AlbumsPageData =
-  | {
-      hub: CatalogueHubNumberedPage<AlbumHubEntry>;
-      order: HubOrder;
-      recentReady: boolean;
-      requestedOrder: HubOrder;
-      page: number;
-      q: string | undefined;
-      status: "found";
-      thisMonth: AlbumHubEntry[];
-    }
-  | { status: "missing" };
-
-async function resolveAlbumsPage(
-  page: number | undefined,
-  q: string | undefined,
-  order: HubOrder,
-): Promise<AlbumsPageData> {
-  const requested = page ?? 1;
-  const recentReady = await albumsHaveRecentActivity();
-  const served: HubOrder = order === "recent" && !recentReady ? "most" : order;
-  const withStrip = requested === 1 && q === undefined && served === "most";
-  const [hub, thisMonth] = await Promise.all([
-    listAlbumsHubPage(requested, q, served),
-    withStrip ? listAlbumsThisMonth() : Promise.resolve([]),
-  ]);
-
-  if (requested > hub.pageCount) {
-    return { status: "missing" };
-  }
-
-  return {
-    hub,
-    order: served,
-    page: requested,
-    q,
-    recentReady,
-    requestedOrder: order,
-    status: "found",
-    thisMonth,
-  };
-}
+type AlbumsPageData = CatalogueHubPageData<AlbumHubEntry>;
 
 const fetchAlbumsPage = createServerFn({ method: "GET" })
   .validator((data: { order?: HubOrder; page?: number; q?: string }) => data)
-  .handler(({ data }): Promise<AlbumsPageData> =>
-    resolveAlbumsPage(data.page, data.q, data.order ?? "most"),
+  .handler(({ data }) =>
+    loadCatalogueHubPage(data, {
+      hasRecentActivity: albumsHaveRecentActivity,
+      listPage: listAlbumsHubPage,
+      listThisMonth: listAlbumsThisMonth,
+    }),
   );
 
 const page1Title = "Every drum & bass album · Fluncle";
@@ -115,10 +74,10 @@ function albumsHead(loaderData: AlbumsPageData | undefined) {
     return {};
   }
 
-  const filtered = loaderData.q !== undefined || loaderData.requestedOrder !== "most";
-  const noindex = filtered || shouldNoindexPage({ page: loaderData.page });
-  const canonical = pagedCanonical(`${siteUrl}/albums`, filtered ? 1 : loaderData.page);
-  const metaPage = filtered ? 1 : loaderData.page;
+  const { canonical, includeJsonLd, metaPage, noindex } = hubHeadPolicy(
+    `${siteUrl}/albums`,
+    loaderData,
+  );
 
   const meta = albumsPagedContent(
     metaPage,
@@ -147,7 +106,7 @@ function albumsHead(loaderData: AlbumsPageData | undefined) {
     metaTags.push({ content: "noindex, follow", name: "robots" });
   }
 
-  if (filtered) {
+  if (!includeJsonLd) {
     return { links: [{ href: canonical, rel: "canonical" }], meta: metaTags };
   }
 
