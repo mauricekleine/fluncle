@@ -1,12 +1,6 @@
 import { readOptionalEnv } from "./env";
-import {
-  FIRECRAWL_SEARCH_URL,
-  isLyricDomain,
-  maskEntityName,
-  scanObservationScript,
-  type FirecrawlResult,
-  type VoiceGateViolation,
-} from "./observation";
+import { FIRECRAWL_SEARCH_URL, isLyricDomain, type FirecrawlResult } from "./observation";
+import { maskEntityName, scanObservationScript, type VoiceGateViolation } from "./voice-check";
 import { renderRegisteredPrompt } from "./prompts";
 import { ApiError } from "./api-error";
 
@@ -14,8 +8,6 @@ export type EntityKind = "artist" | "label" | "album";
 
 const BIO_MIN_CHARS = 40;
 const BIO_MAX_CHARS = 500;
-
-export { maskEntityName } from "./observation";
 
 export function gateBioText(text: unknown, entityName: string): string {
   const trimmed = requireStorableBio(text);

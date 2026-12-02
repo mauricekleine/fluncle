@@ -24,7 +24,7 @@ import {
   type TextureVocabStats,
   WORN_TEXTURE_WORDS,
 } from "../src/lib/server/artifact-diversity";
-import { contentOverlap } from "../src/lib/server/note";
+import { contentOverlap } from "../src/lib/server/prose-comparison";
 
 const CRUTCH_WORDS = ["hope", "enjoy", "cosmonaut", "cosmonauts", "shoulders"] as const;
 

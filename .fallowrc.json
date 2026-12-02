@@ -20,6 +20,14 @@
         "patterns": ["packages/video/src/pipeline/**"]
       },
       {
+        "name": "note-and-logbook",
+        "patterns": ["apps/web/src/lib/server/note.ts", "apps/web/src/lib/server/logbook.ts"]
+      },
+      {
+        "name": "observation-generation",
+        "patterns": ["apps/web/src/lib/server/observation.ts"]
+      },
+      {
         "name": "public-sonar-track-callers",
         "patterns": [
           "apps/web/src/lib/server/search.ts",
@@ -123,7 +131,9 @@
           "anchor-resolver",
           "track-work",
           "public-sonar-track-callers",
-          "raw-sonar"
+          "raw-sonar",
+          "note-and-logbook",
+          "observation-generation"
         ]
       },
       {
@@ -153,6 +163,10 @@
       {
         "from": "public-sonar-track-callers",
         "allowTypeOnly": ["raw-sonar"],
+        "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime"]
+      },
+      {
+        "from": "note-and-logbook",
         "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime"]
       },
       {
@@ -214,7 +228,9 @@
           "web-admin-auth-and-storage",
           "due-work",
           "catalogue",
-          "web-and-hermes-runtime"
+          "web-and-hermes-runtime",
+          "note-and-logbook",
+          "observation-generation"
         ]
       },
       {
@@ -232,7 +248,9 @@
           "web-admin-auth-and-storage",
           "due-work",
           "catalogue",
-          "web-and-hermes-runtime"
+          "web-and-hermes-runtime",
+          "note-and-logbook",
+          "observation-generation"
         ]
       },
       {
