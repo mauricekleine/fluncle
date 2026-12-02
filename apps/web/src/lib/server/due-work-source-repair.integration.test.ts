@@ -1667,7 +1667,9 @@ describe("transactionally coupled due-work source repair", () => {
     const capacity = SOURCE_REPAIR_LIMIT * DUE_WORK_READ_DRAIN_BUDGET.sourcePages;
     const trackIds = await markTrackBurst(db, "burst-fit", capacity);
 
-    await expect(repairDueWorkBeforeRead(db, "artist-edges")).resolves.toBeUndefined();
+    await expect(
+      repairDueWorkBeforeRead(db, "artist-edges", { now: () => 0 }),
+    ).resolves.toBeUndefined();
 
     expect(await countPendingTrackSourceMarkers(db)).toBe(0);
     const ready = await listReadyDueWork(db, "artist-edges", { limit: capacity + 1 });
@@ -1677,14 +1679,15 @@ describe("transactionally coupled due-work source repair", () => {
   it("never exposes a partial queue while a burst outlasts the source-page budget", async () => {
     const capacity = SOURCE_REPAIR_LIMIT * DUE_WORK_READ_DRAIN_BUDGET.sourcePages;
     const trackIds = await markTrackBurst(db, "burst-over", capacity + 1);
+    const unspent = { now: () => 0 };
 
-    await expect(repairDueWorkBeforeRead(db, "artist-edges")).rejects.toBeInstanceOf(
+    await expect(repairDueWorkBeforeRead(db, "artist-edges", unspent)).rejects.toBeInstanceOf(
       DueWorkMaintenancePendingError,
     );
 
     expect(await countPendingTrackSourceMarkers(db)).toBe(1);
 
-    await expect(repairDueWorkBeforeRead(db, "artist-edges")).resolves.toBeUndefined();
+    await expect(repairDueWorkBeforeRead(db, "artist-edges", unspent)).resolves.toBeUndefined();
     const ready = await listReadyDueWork(db, "artist-edges", { limit: capacity + 2 });
     expect(ready.items.map((row) => row.subjectId).sort()).toEqual(trackIds);
   });

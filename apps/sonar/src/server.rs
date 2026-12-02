@@ -21,6 +21,7 @@ use subtle::ConstantTimeEq;
 use crate::index::Index;
 use crate::search::{cap_violation, search, IndexName, SearchRequest, SearchResponse};
 use crate::source::SourceMode;
+use crate::state::StoredSnapshot;
 
 #[derive(Clone, Serialize)]
 pub struct ShadowComparison {
@@ -46,15 +47,15 @@ pub struct AppState {
     reconcile_at: AtomicI64,
     shadow: Mutex<Option<ShadowComparison>>,
     reconcile_guard: Mutex<Option<ReconcileGuardTrip>>,
-    pub snapshot: ArcSwap<PublishedSnapshot>,
-    pub last_refresh: AtomicI64,
-    pub head_seq: AtomicU64,
-    pub replica_synced_at: AtomicI64,
-    pub replica_frame: AtomicU64,
-    pub replica_frames_synced: AtomicU64,
-    pub rebuild_duration_ms: AtomicU64,
-    pub rebuild_cause: AtomicU64,
-    pub validation_failed: AtomicBool,
+    snapshot: ArcSwap<PublishedSnapshot>,
+    last_refresh: AtomicI64,
+    head_seq: AtomicU64,
+    replica_synced_at: AtomicI64,
+    replica_frame: AtomicU64,
+    replica_frames_synced: AtomicU64,
+    rebuild_duration_ms: AtomicU64,
+    rebuild_cause: AtomicU64,
+    validation_failed: AtomicBool,
     pending_ack: AtomicBool,
     retired: Mutex<Option<Weak<PublishedSnapshot>>>,
     /// Shared secret for `/search` (compared in constant time).
@@ -74,6 +75,33 @@ pub struct PublishedSnapshot {
     pub reconciled_at: i64,
     pub validated_at: i64,
     pub pending_ack: bool,
+}
+
+impl From<StoredSnapshot> for PublishedSnapshot {
+    fn from(stored: StoredSnapshot) -> Self {
+        Self {
+            tracks: stored.tracks,
+            centroids: stored.centroids,
+            artifact_digest: stored.manifest.artifact_digest,
+            checkpoint: stored.manifest.checkpoint,
+            baseline_seq: stored.manifest.baseline_seq,
+            raw_vector_bytes: stored.manifest.raw_bytes,
+            reconciled_at: stored.manifest.reconciled_at,
+            validated_at: stored.manifest.validated_at,
+            pending_ack: stored.manifest.pending.is_some(),
+        }
+    }
+}
+
+impl From<&StoredSnapshot> for PublishedSnapshot {
+    fn from(stored: &StoredSnapshot) -> Self {
+        StoredSnapshot {
+            tracks: Arc::clone(&stored.tracks),
+            centroids: Arc::clone(&stored.centroids),
+            manifest: stored.manifest.clone(),
+        }
+        .into()
+    }
 }
 
 /// Current unix time in seconds (saturating; never panics).
@@ -184,7 +212,7 @@ impl AppState {
         *retired = Some(Arc::downgrade(&previous));
         drop(previous);
         self.last_refresh.store(now_unix(), Ordering::Relaxed);
-        self.validation_failed.store(false, Ordering::Relaxed);
+        self.record_validation(true);
         self.pending_ack.store(pending_ack, Ordering::Relaxed);
         Ok(())
     }
@@ -210,6 +238,30 @@ impl AppState {
     pub fn serves(&self, artifact_digest: &str, checkpoint: u64) -> bool {
         let snapshot = self.snapshot.load();
         snapshot.artifact_digest == artifact_digest && snapshot.checkpoint == checkpoint
+    }
+
+    pub fn snapshot(&self) -> Arc<PublishedSnapshot> {
+        self.snapshot.load_full()
+    }
+
+    pub(crate) fn record_head(&self, head_seq: u64) {
+        self.head_seq.store(head_seq, Ordering::Relaxed);
+    }
+
+    pub(crate) fn head_seq(&self) -> u64 {
+        self.head_seq.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn record_validation(&self, succeeded: bool) {
+        self.validation_failed.store(!succeeded, Ordering::Relaxed);
+    }
+
+    pub(crate) fn validation_failed(&self) -> bool {
+        self.validation_failed.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn rebuild_cause(&self) -> &'static str {
+        rebuild_cause(self.rebuild_cause.load(Ordering::Relaxed))
     }
 
     pub fn record_pending_ack(&self, pending: bool) {
@@ -317,9 +369,9 @@ async fn health(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> ([(axum::http::HeaderName, &'static str); 1], Json<Health>) {
-    let snapshot = state.snapshot.load_full();
+    let snapshot = state.snapshot();
     let now = now_unix();
-    let head = state.head_seq.load(Ordering::Relaxed);
+    let head = state.head_seq();
     let (delta_backlog, delta_age_seconds) = freshness_metrics(head, &snapshot, now);
     let replica_synced = state.replica_synced_at.load(Ordering::Relaxed);
     let health = Json(Health {
@@ -352,13 +404,13 @@ async fn health(
         baseline_seq: snapshot.baseline_seq,
         raw_vector_bytes: snapshot.raw_vector_bytes,
         artifact_version: crate::artifact::CONTRACT,
-        validation: if state.validation_failed.load(Ordering::Relaxed) {
+        validation: if state.validation_failed() {
             "last_attempt_failed"
         } else {
             "valid"
         },
         pending_ack: state.pending_ack.load(Ordering::Relaxed),
-        rebuild_cause: rebuild_cause(state.rebuild_cause.load(Ordering::Relaxed)),
+        rebuild_cause: state.rebuild_cause(),
         rebuild_duration_ms: state.rebuild_duration_ms.load(Ordering::Relaxed),
         commit: BUILD_COMMIT,
         ok: true,
@@ -428,7 +480,7 @@ async fn search_handler(
         return (StatusCode::BAD_REQUEST, reason).into_response();
     }
 
-    let snapshot = state.snapshot.load_full();
+    let snapshot = state.snapshot();
     let index = match req.index {
         IndexName::Tracks => &snapshot.tracks,
         IndexName::Centroids => &snapshot.centroids,
@@ -472,7 +524,7 @@ mod tests {
     #[test]
     fn publication_is_atomic_and_refuses_unbounded_retired_generations() {
         let state = state_with("sekret");
-        let held = state.snapshot.load_full();
+        let held = state.snapshot();
         let replacement = PublishedSnapshot {
             artifact_digest: "one".into(),
             tracks: Arc::new(Index::empty()),
@@ -485,7 +537,7 @@ mod tests {
             pending_ack: false,
         };
         state.publish(replacement).unwrap();
-        assert_eq!(state.snapshot.load_full().checkpoint, 1);
+        assert_eq!(state.snapshot().checkpoint, 1);
         let another = PublishedSnapshot {
             artifact_digest: "two".into(),
             tracks: Arc::new(Index::empty()),
@@ -498,7 +550,7 @@ mod tests {
             pending_ack: false,
         };
         assert!(state.publish(another).is_err());
-        assert_eq!(state.snapshot.load_full().checkpoint, 1);
+        assert_eq!(state.snapshot().checkpoint, 1);
         drop(held);
     }
 }

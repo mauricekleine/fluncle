@@ -39,6 +39,18 @@
       {
         "name": "observation-generation",
         "patterns": ["apps/web/src/lib/server/observation.ts"]
+      },
+      {
+        "name": "web-runtime-env",
+        "patterns": ["apps/web/src/lib/server/env.ts"]
+      },
+      {
+        "name": "web-admin-auth-and-storage",
+        "patterns": [
+          "apps/web/src/lib/server/admin-auth.ts",
+          "apps/web/src/lib/server/db.ts",
+          "apps/web/src/lib/server/settings.ts"
+        ]
       }
     ],
     "rules": [
@@ -52,6 +64,10 @@
       },
       {
         "from": "note-and-logbook",
+        "allow": ["web-admin-auth-and-storage"]
+      },
+      {
+        "from": "web-runtime-env",
         "allow": []
       }
     ]

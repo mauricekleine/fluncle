@@ -1,6 +1,6 @@
 import { ORPCError, os } from "@orpc/server";
 import { requireAccountMutation } from "./account-data";
-import { type AdminRole, adminRole, requireAdminMutationOrigin } from "./env";
+import { type AdminRole, adminRole, requireAdminMutationOrigin } from "./admin-auth";
 import { type PublicUser, requirePublicUser } from "./public-auth";
 
 import { type OrpcContext } from "./orpc-context";

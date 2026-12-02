@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { waitUntil } from "cloudflare:workers";
-import { jsonError } from "./env";
+import { jsonError } from "./http-errors";
 import { logEvent } from "./log";
 import { ApiError } from "./api-error";
 import { bumpRateLimitCounter } from "./rate-limit-counters";

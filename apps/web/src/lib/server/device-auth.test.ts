@@ -200,7 +200,7 @@ describe("user/admin token boundary", () => {
 
   it("a USER session token is NOT an admin credential", async () => {
     const userToken = await mintUserToken();
-    const { adminRole } = await import("./env");
+    const { adminRole } = await import("./admin-auth");
 
     const role = await adminRole(
       new Request(`${BASE_URL}/api/admin/tracks/x`, {
@@ -223,7 +223,7 @@ describe("user/admin token boundary", () => {
   });
 
   it("an admin Bearer that isn't the configured token resolves no role", async () => {
-    const { adminRole } = await import("./env");
+    const { adminRole } = await import("./admin-auth");
 
     const role = await adminRole(
       new Request(`${BASE_URL}/api/admin/tracks/x`, {

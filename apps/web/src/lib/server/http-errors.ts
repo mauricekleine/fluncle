@@ -1,7 +1,17 @@
 import { NOTE_MAX_LENGTH } from "../log-prose";
-import { jsonError } from "./env";
 import { logEvent } from "./log";
 import { ApiError } from "./api-error";
+
+export function jsonError(status: number, code: string, message: string): Response {
+  return Response.json(
+    {
+      code,
+      message,
+      ok: false,
+    },
+    { status },
+  );
+}
 
 export function apiErrorResponse(error: unknown): Response {
   if (error instanceof ApiError) {
