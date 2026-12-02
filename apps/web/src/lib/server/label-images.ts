@@ -9,7 +9,7 @@ import {
 } from "./discogs";
 import { getDb, typedRows } from "./db";
 import { markDueWorkSourceMaintenanceFromSelectStatements } from "./due-work";
-import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
 import { textDueWorkContinuation } from "./due-work-order";
 import { readOptionalEnv } from "./env";
 import { logEvent } from "./log";
@@ -556,7 +556,7 @@ export async function resolveLabelImages(
 
   const selectedCursor = candidateSlugs && candidateSlugs.length > 0 ? undefined : cursor;
   const selectedSlugs = candidateSlugs && candidateSlugs.length > 0 ? candidateSlugs : undefined;
-  const rows = (await isDueWorkCutoverEnabled())
+  const rows = (await isTrackWorkDueCutoverEnabled())
     ? await listProjectedLabels(batchLimit, selectedCursor, selectedSlugs)
     : await listPendingLabels(batchLimit, selectedCursor, selectedSlugs);
 

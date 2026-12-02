@@ -24,7 +24,7 @@ vi.mock("./db", async () => {
   };
 });
 
-vi.mock("./due-work-cutover", () => ({ isDueWorkCutoverEnabled: async () => false }));
+vi.mock("./due-work-cutover", () => ({ isTrackWorkDueCutoverEnabled: async () => false }));
 
 vi.mock("./musicbrainz", async () => {
   const actual = await vi.importActual<typeof import("./musicbrainz")>("./musicbrainz");

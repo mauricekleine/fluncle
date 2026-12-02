@@ -13,7 +13,10 @@ import {
   listArtifactSnapshot,
   registerArtifactConsumer,
 } from "./artifact-changes";
-import { CATALOGUE_RANK_MATERIAL_REVISION_KEY, CATALOGUE_RANK_STATE_KEY } from "./catalogue";
+import {
+  CATALOGUE_RANK_MATERIAL_REVISION_KEY,
+  CATALOGUE_RANK_STATE_KEY,
+} from "./catalogue-rank-state";
 import {
   compareDueWorkRows,
   DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID,

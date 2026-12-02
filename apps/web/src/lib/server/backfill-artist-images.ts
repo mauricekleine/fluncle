@@ -1,7 +1,7 @@
 import { fetchArtistImages } from "./artist-images";
 import { getDb, typedRow, typedRows } from "./db";
 import { batchDueWorkSourceMutation } from "./due-work";
-import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
 import { textDueWorkContinuation } from "./due-work-order";
 
 const MAX_BATCH = 20;
@@ -55,7 +55,7 @@ export async function backfillArtistImages(
 ): Promise<ArtistImagesBackfillResult> {
   const db = await getDb();
   const batchLimit = Math.min(Math.max(1, limit), MAX_BATCH);
-  const dueCutoverEnabled = await isDueWorkCutoverEnabled();
+  const dueCutoverEnabled = await isTrackWorkDueCutoverEnabled();
 
   let rows: BackfillRow[];
 

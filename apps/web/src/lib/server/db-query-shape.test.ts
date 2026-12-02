@@ -483,10 +483,10 @@ const ALLOWLIST: readonly AllowlistEntry[] = [
 
   {
     count: 1,
-    file: "lib/server/catalogue.ts",
+    file: "lib/server/catalogue-rank-state.ts",
     pattern: "hub-group-by:having-over-growing-tables",
     reason:
-      "readArchiveAffinity's weighted qualified-artist ladder (The Ear's capture-priority input), NOT a hub inclusion gate. Bounded by the enabled-label lane: it walks only tracks on `labels.seed_state = 'enabled'` via tracks_label_id_idx, and the Wave-1 hoist already made it once-per-call.",
+      "The weighted qualified-artist fallback supplies The Ear's capture priority. It walks tracks on `labels.seed_state = 'enabled'` via tracks_label_id_idx, and cutover requests share the scan through the request-scoped memo.",
   },
 ];
 

@@ -57,6 +57,14 @@
         ]
       },
       {
+        "name": "due-work",
+        "patterns": ["apps/web/src/lib/server/due-work-*.ts"]
+      },
+      {
+        "name": "catalogue",
+        "patterns": ["apps/web/src/lib/server/catalogue.ts"]
+      },
+      {
         "name": "web-and-hermes-runtime",
         "patterns": ["apps/web/src/**", "docs/agents/hermes/scripts/**"]
       }
@@ -73,7 +81,9 @@
           "track-editorial",
           "track-editorial-internals",
           "web-admin-auth-and-storage",
-          "web-runtime-env"
+          "web-runtime-env",
+          "due-work",
+          "catalogue"
         ]
       },
       {
@@ -87,6 +97,10 @@
       {
         "from": "web-runtime-env",
         "allow": []
+      },
+      {
+        "from": "due-work",
+        "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime"]
       }
     ]
   }

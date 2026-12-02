@@ -39,10 +39,6 @@ export async function isTrackWorkDueCutoverEnabled(): Promise<boolean> {
   }
 }
 
-export async function isDueWorkCutoverEnabled(): Promise<boolean> {
-  return isTrackWorkDueCutoverEnabled();
-}
-
 export type DueWorkContinuation = { sortKey: string; subjectId: string };
 
 export type DueWorkSubjectPage = {

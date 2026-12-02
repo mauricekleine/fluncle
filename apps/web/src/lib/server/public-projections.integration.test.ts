@@ -33,7 +33,7 @@ import {
   TRACKS_HUB_ANCHOR_ADDRESS,
   TRACKS_HUB_PAGE_SIZE,
 } from "./tracks-hub";
-import { QUALIFIED_ARTISTS_SQL, qualifiedArtistsDigest } from "./catalogue";
+import { QUALIFIED_ARTISTS_SQL, qualifiedArtistsDigest } from "./catalogue-rank-state";
 import { LONG_FORM_MS } from "../catalogue-eligibility";
 import { PUBLIC_AGGREGATE_DURATION_GENERATION_KEY } from "./public-projection-cutover";
 

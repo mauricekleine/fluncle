@@ -4,7 +4,7 @@ import {
   DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID,
   markDueWorkSourceMaintenanceStatements,
 } from "./due-work";
-import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
 import { textDueWorkContinuation } from "./due-work-order";
 import { adoptArtistMbid, mintArtistByMbid } from "./artists";
 import { buildArtistFoldMap, loadAliases, loadArtists } from "./backfill-artist-edges";
@@ -272,7 +272,7 @@ export async function resolveArtistCredits(
 ): Promise<ArtistCreditsBackfillResult> {
   const db = await getDb();
   const batchLimit = Math.max(1, Math.min(limit, MAX_BATCH));
-  const dueWorkCutoverEnabled = await isDueWorkCutoverEnabled();
+  const dueWorkCutoverEnabled = await isTrackWorkDueCutoverEnabled();
   let rows: WorkRow[];
 
   if (dueWorkCutoverEnabled) {

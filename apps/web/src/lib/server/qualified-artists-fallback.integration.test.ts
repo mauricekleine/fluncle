@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { LOCAL_DB_CONCURRENCY } from "../database-concurrency";
-import { QUALIFIED_ARTISTS_SQL } from "./catalogue";
+import { QUALIFIED_ARTISTS_SQL } from "./catalogue-rank-state";
 import { getDb } from "./db";
 import { runWithDatabaseRequestScope } from "./database-request-scope";
 import { createIntegrationDb, seedCatalogueTrack } from "./integration-db";

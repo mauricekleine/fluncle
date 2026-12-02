@@ -3,7 +3,7 @@ import { ProjectionStatusSchema } from "@fluncle/contracts/orpc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LOCAL_DB_CONCURRENCY } from "../database-concurrency";
-import { CATALOGUE_RANK_STATE_KEY } from "./catalogue";
+import { CATALOGUE_RANK_STATE_KEY } from "./catalogue-rank-state";
 import { crawlDueDefinitionVersion } from "./crawl-due-work";
 import { DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID } from "./due-work";
 import { DUE_WORK_BACKFILLS } from "./due-work-registry";

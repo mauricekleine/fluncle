@@ -11,7 +11,7 @@ import { bioBypassColumns } from "./bio-review";
 import { restaleCatalogueRankStatements } from "./catalogue-rank-restale";
 import { getDb, typedRows } from "./db";
 import { entityPlayableSql } from "./entity-queue";
-import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
 import {
   batchDueWorkMutationGroups,
   batchDueWorkSourceMutation,
@@ -195,7 +195,7 @@ export type EntityBioWorkItem = { id: string; name: string; slug: string };
 export async function listArtistsMissingBio(limit: number): Promise<EntityBioWorkItem[]> {
   const db = await getDb();
 
-  if (await isDueWorkCutoverEnabled()) {
+  if (await isTrackWorkDueCutoverEnabled()) {
     const page = await readPromotedDueWorkPage(db, "artist.bio", { limit });
     if (page.subjectIds.length === 0) {
       return [];
