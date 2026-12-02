@@ -11,7 +11,7 @@ use tracing::info;
 
 use sonar::artifact::ArtifactClient;
 use sonar::config::Config;
-use sonar::consumer::{published, Consumer};
+use sonar::consumer::Consumer;
 use sonar::server::{router, AppState};
 use sonar::source::Source;
 use sonar::state::StateStore;
@@ -95,7 +95,7 @@ async fn main() -> Result<()> {
     );
 
     let state = Arc::new(
-        AppState::from_snapshot(published(&stored), cfg.secret.clone())
+        AppState::from_snapshot((&stored).into(), cfg.secret.clone())
             .with_consumer_id(cfg.consumer_id.clone())
             .with_source(cfg.source),
     );

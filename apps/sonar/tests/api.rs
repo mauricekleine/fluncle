@@ -14,7 +14,7 @@ use sonar::server::{router, AppState};
 #[tokio::test]
 async fn restarted_health_uses_manifest_reconcile_time_for_reconcile_age() {
     let original = test_state();
-    let previous = original.snapshot.load_full();
+    let previous = original.snapshot();
     let validated_at = sonar::server::now_unix() - 37;
     let reconciled_at = validated_at - 63;
     let restarted = Arc::new(AppState::from_snapshot(

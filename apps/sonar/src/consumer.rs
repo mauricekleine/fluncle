@@ -1,7 +1,6 @@
 //! Crash-recoverable artifact consumer and periodic full-local reconciliation.
 
 use std::collections::BTreeSet;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,9 +12,7 @@ use crate::artifact::{
     RebuildCheckpoint, STREAM,
 };
 use crate::replica::{Replica, SyncStats};
-use crate::server::{
-    now_unix, AppState, PublishedSnapshot, RebuildCause, ReconcileGuardTrip, ShadowComparison,
-};
+use crate::server::{now_unix, AppState, RebuildCause, ReconcileGuardTrip, ShadowComparison};
 use crate::source::Source;
 use crate::state::{
     ConsumerChanged, ConsumerStatusRead, Manifest, ReconcileGuard, StateStore, StoredSnapshot,
@@ -475,7 +472,7 @@ impl Consumer {
         reconcile_interval: Duration,
     ) {
         let mut delta = tokio::time::interval(delta_interval.max(Duration::from_secs(1)));
-        let reconciled_at = app.snapshot.load().reconciled_at;
+        let reconciled_at = app.snapshot().reconciled_at;
         let mut reconcile = Box::pin(tokio::time::sleep(first_reconcile_delay(
             reconciled_at,
             now_unix(),
@@ -537,7 +534,7 @@ impl Consumer {
         if let Some(corrected) = self.finish_overlap_recheck(&current).await? {
             publish(app, corrected)?;
         }
-        app.head_seq.store(status.head_seq, Ordering::Relaxed);
+        app.record_head(status.head_seq);
         let sync = self.source.sync().await?;
         if self.source.replica().is_some() {
             app.record_replica_sync(sync.frame_no, sync.frames_synced);
@@ -600,10 +597,7 @@ impl Consumer {
         };
         self.state.mark_activated(&stored.manifest).await?;
         self.state.discard_staged_generation().await?;
-        app.head_seq.store(
-            stored.manifest.overlap_through.max(status.head_seq),
-            Ordering::Relaxed,
-        );
+        app.record_head(stored.manifest.overlap_through.max(status.head_seq));
         let rows = stored.manifest.track_rows;
         let shadow_reference = ShadowReference {
             checkpoint: current.checkpoint,
@@ -759,7 +753,7 @@ impl Consumer {
             self.state.clear_activation_proof().await?;
             bail!("active consumer has no checkpoint");
         };
-        app.head_seq.store(status.head_seq, Ordering::Relaxed);
+        app.record_head(status.head_seq);
         if remote != manifest.checkpoint {
             self.state.clear_activation_proof().await?;
             return self
@@ -789,7 +783,7 @@ impl Consumer {
                 return Err(error).context("validating artifact change page");
             }
         };
-        app.head_seq.store(batch.head_seq, Ordering::Relaxed);
+        app.record_head(batch.head_seq);
         if batch.events.is_empty() {
             if let Some(corrected) = self.finish_overlap_recheck(&manifest).await? {
                 publish(app, corrected)?;
@@ -945,7 +939,7 @@ impl Consumer {
 }
 
 fn record_validation_outcome(app: &AppState, succeeded: bool) {
-    app.validation_failed.store(!succeeded, Ordering::Relaxed);
+    app.record_validation(succeeded);
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -982,35 +976,7 @@ fn sonar_rebuild(status: &ConsumerStatus) -> Result<&RebuildCheckpoint> {
 }
 
 fn publish(app: &AppState, stored: StoredSnapshot) -> Result<()> {
-    app.publish(PublishedSnapshot {
-        tracks: stored.tracks,
-        centroids: stored.centroids,
-        artifact_digest: stored.manifest.artifact_digest,
-        checkpoint: stored.manifest.checkpoint,
-        baseline_seq: stored.manifest.baseline_seq,
-        raw_vector_bytes: stored.manifest.raw_bytes,
-        reconciled_at: stored.manifest.reconciled_at,
-        validated_at: stored.manifest.validated_at,
-        pending_ack: stored.manifest.pending.is_some(),
-    })
-}
-
-pub fn published(stored: &StoredSnapshot) -> PublishedSnapshot {
-    PublishedSnapshot {
-        tracks: stored.tracks.clone(),
-        centroids: stored.centroids.clone(),
-        artifact_digest: stored.manifest.artifact_digest.clone(),
-        checkpoint: stored.manifest.checkpoint,
-        baseline_seq: stored.manifest.baseline_seq,
-        raw_vector_bytes: stored.manifest.raw_bytes,
-        reconciled_at: stored.manifest.reconciled_at,
-        validated_at: stored.manifest.validated_at,
-        pending_ack: stored.manifest.pending.is_some(),
-    }
-}
-
-pub fn manifest_is_pending(manifest: &Manifest) -> bool {
-    manifest.pending.is_some()
+    app.publish(stored.into())
 }
 
 #[cfg(test)]
@@ -1034,7 +1000,7 @@ mod tests {
     use libsql::{params, Builder};
     use serde_json::{json, Value};
     use std::path::Path;
-    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     use std::sync::Mutex;
     use tempfile::tempdir;
     use tokio::sync::Notify;
@@ -1977,7 +1943,7 @@ mod tests {
             .unwrap();
         store.mark_activated(&stored.manifest).await.unwrap();
         let replica = local_replica(&replica_path, std::slice::from_ref(&baseline), 1, false).await;
-        let app = Arc::new(AppState::from_snapshot(published(&stored), "secret".into()));
+        let app = Arc::new(AppState::from_snapshot((&stored).into(), "secret".into()));
         let (base_url, api, server) = freshening_api(1).await;
         let consumer = Arc::new(
             Consumer::new(
@@ -2008,12 +1974,9 @@ mod tests {
         tokio::time::timeout(RECOVERY_BOUND, api.ack_started.notified())
             .await
             .expect("consumer did not reach the mid-delta acknowledgement");
-        let interrupted_snapshot = app.snapshot.load_full();
-        let (backlog_before, _) = freshness_metrics(
-            app.head_seq.load(Ordering::Relaxed),
-            &interrupted_snapshot,
-            now_unix(),
-        );
+        let interrupted_snapshot = app.snapshot();
+        let (backlog_before, _) =
+            freshness_metrics(app.head_seq(), &interrupted_snapshot, now_unix());
         assert_eq!(interrupted_snapshot.checkpoint, 3);
         assert_eq!(backlog_before, 3);
         assert!(interrupted_snapshot.pending_ack);
@@ -2022,11 +1985,7 @@ mod tests {
         consuming.abort();
         assert!(consuming.await.unwrap_err().is_cancelled());
         tokio::time::sleep(METRIC_SETTLE).await;
-        let (_, age_before) = freshness_metrics(
-            app.head_seq.load(Ordering::Relaxed),
-            &app.snapshot.load_full(),
-            now_unix(),
-        );
+        let (_, age_before) = freshness_metrics(app.head_seq(), &app.snapshot(), now_unix());
         assert!(age_before >= 1);
 
         let recovery_started = Instant::now();
@@ -2046,17 +2005,14 @@ mod tests {
         assert_eq!(activation, None);
         assert!(!corrupt);
         assert!(sync.is_none());
-        let recovered_app = AppState::from_snapshot(published(&recovered), "secret".into());
+        let recovered_app = AppState::from_snapshot((&recovered).into(), "secret".into());
 
         tokio::time::timeout(RECOVERY_BOUND - METRIC_SETTLE, async {
             loop {
                 restarted.consume_once(&recovered_app).await.unwrap();
-                let snapshot = recovered_app.snapshot.load_full();
-                let (backlog, _) = freshness_metrics(
-                    recovered_app.head_seq.load(Ordering::Relaxed),
-                    &snapshot,
-                    now_unix(),
-                );
+                let snapshot = recovered_app.snapshot();
+                let (backlog, _) =
+                    freshness_metrics(recovered_app.head_seq(), &snapshot, now_unix());
                 if backlog == 0 {
                     break;
                 }
@@ -2066,12 +2022,9 @@ mod tests {
         .expect("delta backlog did not drain within the recovery bound");
 
         tokio::time::sleep(METRIC_SETTLE).await;
-        let recovered_snapshot = recovered_app.snapshot.load_full();
-        let (backlog_after, age_after) = freshness_metrics(
-            recovered_app.head_seq.load(Ordering::Relaxed),
-            &recovered_snapshot,
-            now_unix(),
-        );
+        let recovered_snapshot = recovered_app.snapshot();
+        let (backlog_after, age_after) =
+            freshness_metrics(recovered_app.head_seq(), &recovered_snapshot, now_unix());
         let recovery_ms = recovery_started.elapsed().as_millis();
         assert!(recovery_started.elapsed() <= RECOVERY_BOUND);
         assert_eq!(recovered_snapshot.checkpoint, 6);
@@ -2108,7 +2061,7 @@ mod tests {
             .unwrap();
         let original_digest = original.manifest.artifact_digest.clone();
         store.mark_activated(&original.manifest).await.unwrap();
-        let app = AppState::from_snapshot(published(&original), "secret".into());
+        let app = AppState::from_snapshot((&original).into(), "secret".into());
         let replica = local_replica(
             &replica_path,
             &[test_track("replacement", 2, 9.5)],
@@ -2131,7 +2084,7 @@ mod tests {
         let error = consumer.reconcile_local(&app).await.unwrap_err();
         assert!(format!("{error:#}").contains("embedded replica sync interruption"));
         let durable = consumer.state.load().await.unwrap();
-        let served = app.snapshot.load_full();
+        let served = app.snapshot();
         assert_eq!(durable.manifest.artifact_digest, original_digest);
         assert_eq!(durable.manifest.reconciled_at, 1);
         assert_eq!(durable.tracks.id_at(0), "last-good");
@@ -2140,7 +2093,7 @@ mod tests {
 
         consumer.reconcile_local(&app).await.unwrap();
         let recovered = consumer.state.load().await.unwrap();
-        let published = app.snapshot.load_full();
+        let published = app.snapshot();
         assert_eq!(
             recovered.manifest.artifact_digest,
             published.artifact_digest
@@ -2198,7 +2151,7 @@ mod tests {
             .unwrap();
         store.mark_activated(&original.manifest).await.unwrap();
         let original_digest = original.manifest.artifact_digest.clone();
-        let app = AppState::from_snapshot(published(&original), "secret".into());
+        let app = AppState::from_snapshot((&original).into(), "secret".into());
         let consumer = Consumer::new(
             ArtifactClient::new("http://127.0.0.1:1".into(), "test", "sonar-test".into()).unwrap(),
             local_replica(
@@ -2217,7 +2170,7 @@ mod tests {
         assert!(consumer.reconcile_local(&app).await.is_err());
         let durable = consumer.state.load().await.unwrap();
         assert_eq!(durable.manifest.artifact_digest, original_digest);
-        assert_eq!(app.snapshot.load().artifact_digest, original_digest);
+        assert_eq!(app.snapshot().artifact_digest, original_digest);
         assert!(consumer
             .state
             .activation_proves(&durable.manifest)
@@ -2247,7 +2200,7 @@ mod tests {
             .await
             .unwrap();
         store.mark_activated(&stored.manifest).await.unwrap();
-        let app = AppState::from_snapshot(published(&stored), "secret".into());
+        let app = AppState::from_snapshot((&stored).into(), "secret".into());
         let replica = local_replica(&replica_path, std::slice::from_ref(&track), 3, false).await;
         replica.interrupt_next_sync();
         let (base_url, server) = compaction_api().await;
@@ -2283,7 +2236,7 @@ mod tests {
             fixed_status_api(response_status("active", Some(2), None, 2, Vec::new())).await;
         let recovered_store = StateStore::open(&state_path).await.unwrap();
         let recovered_snapshot = recovered_store.load().await.unwrap();
-        let app = AppState::from_snapshot(published(&recovered_snapshot), "secret".into());
+        let app = AppState::from_snapshot((&recovered_snapshot).into(), "secret".into());
         let recovered = Consumer::new(
             ArtifactClient::new(base_url, "test", "sonar-test".into()).unwrap(),
             Replica::open_local_test_source(&replica_path)
@@ -2332,8 +2285,8 @@ mod tests {
             .await
             .unwrap();
         let original_digest = original.manifest.artifact_digest.clone();
-        let app = AppState::from_snapshot(published(&original), "secret".into());
-        let held_last_good = app.snapshot.load_full();
+        let app = AppState::from_snapshot((&original).into(), "secret".into());
+        let held_last_good = app.snapshot();
         let desired = test_track("after-compaction", 3, 8.5);
         let replica_path = dir.path().join("replica.db");
         let replica = local_replica(&replica_path, std::slice::from_ref(&desired), 3, true).await;
@@ -2370,7 +2323,7 @@ mod tests {
         consumer.consume_once(&app).await.unwrap();
         server.abort();
         let durable = consumer.state.load().await.unwrap();
-        let current = app.snapshot.load_full();
+        let current = app.snapshot();
         assert_eq!(held_last_good.artifact_digest, original_digest);
         assert_eq!(held_last_good.tracks.id_at(0), "last-good");
         assert_eq!(
@@ -2383,7 +2336,7 @@ mod tests {
         assert!(durable.manifest.reconciled_at > 1);
         assert_eq!(current.baseline_seq, 3);
         assert_eq!(current.tracks.id_at(0), "after-compaction");
-        assert_eq!(app.rebuild_cause.load(Ordering::Relaxed), 3);
+        assert_eq!(app.rebuild_cause(), "compaction_gap");
         assert!(consumer.state.staged_manifest().await.unwrap().is_none());
     }
 
@@ -2597,7 +2550,7 @@ mod tests {
             .await
             .unwrap();
         store.mark_activated(&stored.manifest).await.unwrap();
-        let app = AppState::from_snapshot(published(&stored), "secret".into());
+        let app = AppState::from_snapshot((&stored).into(), "secret".into());
         let (base_url, server) = semantic_change_failure_api().await;
         let consumer = Consumer::new(
             ArtifactClient::new(base_url, "test", "sonar-test".into()).unwrap(),
@@ -2745,7 +2698,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let app = AppState::from_snapshot(published(&candidate), "secret".into());
+        let app = AppState::from_snapshot((&candidate).into(), "secret".into());
         let (base_url, server) =
             fixed_status_api(response_status("active", Some(3), None, 3, Vec::new())).await;
         let consumer = Consumer::new(
@@ -2801,7 +2754,7 @@ mod tests {
             .await
             .unwrap();
         store.mark_activated(&stored.manifest).await.unwrap();
-        let app = AppState::from_snapshot(published(&stored), "secret".into());
+        let app = AppState::from_snapshot((&stored).into(), "secret".into());
         let (base_url, registrations, _activations, server) = pre_activation_api().await;
         let consumer = Consumer::new(
             ArtifactClient::new(base_url, "test", "sonar-test".into()).unwrap(),
@@ -2865,7 +2818,7 @@ mod tests {
             .unwrap();
         store.mark_activated(&original.manifest).await.unwrap();
         let original_digest = original.manifest.artifact_digest.clone();
-        let app = AppState::from_snapshot(published(&original), "secret".into());
+        let app = AppState::from_snapshot((&original).into(), "secret".into());
         let (base_url, server) = rejected_activation_with_old_checkpoint_api().await;
         let consumer = Consumer::new(
             ArtifactClient::new(base_url, "test", "sonar-test".into()).unwrap(),
@@ -2883,7 +2836,7 @@ mod tests {
         let restored = consumer.state.load().await.unwrap();
         assert_eq!(restored.manifest.artifact_digest, original_digest);
         assert_eq!(restored.tracks.id_at(0), "old");
-        assert_eq!(app.snapshot.load().artifact_digest, original_digest);
+        assert_eq!(app.snapshot().artifact_digest, original_digest);
         assert!(consumer
             .state
             .activation_proves(&restored.manifest)
@@ -3179,9 +3132,9 @@ mod tests {
     fn a_successful_refresh_clears_a_prior_validation_failure() {
         let app = AppState::new(Index::empty(), Index::empty(), "secret".into());
         record_validation_outcome(&app, false);
-        assert!(app.validation_failed.load(Ordering::Relaxed));
+        assert!(app.validation_failed());
         record_validation_outcome(&app, true);
-        assert!(!app.validation_failed.load(Ordering::Relaxed));
+        assert!(!app.validation_failed());
     }
 
     #[test]
