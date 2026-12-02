@@ -31,6 +31,24 @@ describe("versionMatches (enrichment preview gate)", () => {
     expect(versionMatches(finding, "Signal (Calibre RMX)")).toBe(true);
   });
 
+  test("remix credits stay scoped to the candidate remix group rather than pooling descriptors", () => {
+    expect(versionMatches("Signal (Calibre Remix)", "Signal (Noisia Remix) [Calibre Edit]")).toBe(
+      false,
+    );
+    expect(versionMatches("Signal (Calibre Remix)", "Signal - Noisia Remix [Calibre Edit]")).toBe(
+      false,
+    );
+    expect(
+      versionMatches(
+        "Signal (Calibre & High Contrast Remix)",
+        "Signal (Calibre Remix) [High Contrast Rework]",
+      ),
+    ).toBe(false);
+    expect(versionMatches("Signal (Calibre Remix) [Radio Edit]", "Signal (Calibre Remix)")).toBe(
+      true,
+    );
+  });
+
   test("titleMatches rejects unrelated tracks by the same artist", () => {
     expect(titleMatches("Quadra", "Quadra (Original Mix)")).toBe(true);
     expect(titleMatches("In And Out Of Phase", "In And Out Of Phase - Calyx & TeeBee Remix")).toBe(

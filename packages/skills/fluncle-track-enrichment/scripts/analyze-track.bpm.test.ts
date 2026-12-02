@@ -132,6 +132,16 @@ describe.skipIf(!hasFfmpeg)("estimateBpm (tempo comb)", () => {
     expect(bpm).not.toBeNull();
     expect(Math.abs((bpm ?? 0) - 155)).toBeLessThanOrEqual(0.15);
   });
+
+  test("150 BPM and 190 BPM inclusive band endpoints both resolve cleanly", () => {
+    const low = bpmOf(150, 30);
+    expect(low.bpm).not.toBeNull();
+    expect(Math.abs((low.bpm ?? 0) - 150)).toBeLessThanOrEqual(0.15);
+
+    const high = bpmOf(190, 30);
+    expect(high.bpm).not.toBeNull();
+    expect(Math.abs((high.bpm ?? 0) - 190)).toBeLessThanOrEqual(0.15);
+  });
 });
 
 test("spectral() samples the strongest 20s body window rather than a quiet 25s intro", () => {

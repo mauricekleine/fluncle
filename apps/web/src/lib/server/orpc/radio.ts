@@ -50,27 +50,62 @@ export function radioHandlers(os: Implementer) {
     try {
       const entries = await getRadioEligibleTracks();
       const version = await getRadioScheduleFingerprint();
-      const loopMs = totalLoopDurationMs(entries);
       const nowMs = Date.now();
-      const anchor = await getRadioScheduleAnchor(version, loopMs, nowMs);
-      const slot = resolveRadioSlot(entries, anchor.epochMs, nowMs);
+      let anchor = await getRadioScheduleAnchor(version, entries, nowMs);
+      let activeEntries = anchor.entries ?? entries;
+      let slot = resolveRadioSlot(activeEntries, anchor.epochMs, nowMs);
 
       if (!slot) {
         throw notFound();
       }
 
-      const [currentTrack, nextTrack] = await Promise.all([
+      const hydrated = new Map<string, TrackListItem | undefined>();
+      const loadTrack = async (trackId: string): Promise<TrackListItem | undefined> => {
+        if (!hydrated.has(trackId)) {
+          hydrated.set(trackId, await getTrackByIdOrLogId(trackId));
+        }
+        return hydrated.get(trackId);
+      };
+
+      const [initialCurrent, initialNext] = await Promise.all([
         getTrackByIdOrLogId(slot.current.trackId),
         getTrackByIdOrLogId(slot.next.trackId),
       ]);
+      hydrated.set(slot.current.trackId, initialCurrent);
+      hydrated.set(slot.next.trackId, initialNext);
+
+      const fullyNamed = await isGalaxyMapFullyNamed();
+      const responseEpochMs = Math.max(nowMs, Date.now());
+      const elapsedSinceResolveMs = responseEpochMs - nowMs;
+      let offsetMs = slot.offsetMs + elapsedSinceResolveMs;
+      let currentTrack = initialCurrent;
+      let nextTrack = initialNext;
+
+      if (offsetMs >= slot.currentDurationMs) {
+        if (anchor.cutoverEpochMs !== undefined && responseEpochMs >= anchor.cutoverEpochMs) {
+          anchor = await getRadioScheduleAnchor(version, entries, responseEpochMs);
+          activeEntries = anchor.entries ?? entries;
+        }
+
+        const reResolved = resolveRadioSlot(activeEntries, anchor.epochMs, responseEpochMs);
+
+        if (!reResolved) {
+          throw notFound();
+        }
+
+        slot = reResolved;
+        offsetMs = reResolved.offsetMs;
+        [currentTrack, nextTrack] = await Promise.all([
+          loadTrack(reResolved.current.trackId),
+          loadTrack(reResolved.next.trackId),
+        ]);
+      }
 
       if (!currentTrack) {
         throw notFound();
       }
 
-      const fullyNamed = await isGalaxyMapFullyNamed();
-      const responseEpochMs = Date.now();
-      const elapsedSinceResolveMs = Math.max(0, responseEpochMs - nowMs);
+      const loopMs = totalLoopDurationMs(activeEntries);
 
       return {
         nowPlaying: {
@@ -80,11 +115,11 @@ export function radioHandlers(os: Implementer) {
             nextTrack && nextTrack.trackId !== currentTrack.trackId
               ? gateGalaxy(nextTrack, fullyNamed)
               : undefined,
-          offsetMs: slot.offsetMs + elapsedSinceResolveMs,
+          offsetMs,
           scheduleVersion: anchor.version,
           serverEpochMs: responseEpochMs,
           totalLoopDurationMs: loopMs,
-          trackCount: entries.length,
+          trackCount: activeEntries.length,
         },
         ok: true,
       } as const;

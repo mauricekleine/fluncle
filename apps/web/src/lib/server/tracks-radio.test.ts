@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { type RadioScheduleEntry, resolveRadioSlot } from "../radio-schedule";
 import { getRadioScheduleAnchor, getRandomRadioTrack } from "./tracks";
 
 const execute = vi.hoisted(() => vi.fn());
@@ -160,17 +161,134 @@ describe("getRandomRadioTrack", () => {
 });
 
 describe("getRadioScheduleAnchor", () => {
-  it("uses the stored previous loop duration when the schedule version grows", async () => {
+  const TRACK_A: RadioScheduleEntry = {
+    logId: "001.1.1A",
+    observationDurationMs: 50_000,
+    trackId: "track-a",
+  };
+  const TRACK_B: RadioScheduleEntry = {
+    logId: "002.1.1B",
+    observationDurationMs: 50_000,
+    trackId: "track-b",
+  };
+  const TRACK_C: RadioScheduleEntry = {
+    logId: "003.1.1C",
+    observationDurationMs: 25_000,
+    trackId: "track-c",
+  };
+
+  function wireRadioScheduleStore(initial?: { epoch_ms: number; version: string }) {
+    let row = initial;
     execute.mockReset();
-    execute
-      .mockResolvedValueOnce({
-        rows: [{ epoch_ms: 1_000_000, version: "5:2026-06-09T00:00:00.000Z#loop=100000" }],
-      })
-      .mockResolvedValueOnce({ rows: [] });
+    execute.mockImplementation(async (query: { args?: unknown[]; sql: string }) => {
+      if (query.sql.includes("select epoch_ms, version from radio_schedule")) {
+        return { rows: row ? [row] : [] };
+      }
+      if (query.sql.includes("insert into radio_schedule")) {
+        const [epochMs, , version] = query.args ?? [];
+        row = { epoch_ms: Number(epochMs), version: String(version) };
+        return { rows: [] };
+      }
+      return { rows: [] };
+    });
+    return () => row;
+  }
 
-    const anchor = await getRadioScheduleAnchor("6:2026-06-10T00:00:00.000Z", 125_000, 1_040_000);
+  it("keeps serving the active 100 s schedule until its old loop ends, then switches at cutover", async () => {
+    wireRadioScheduleStore({
+      epoch_ms: 1_000_000,
+      version: "2:2026-06-09T00:00:00.000Z#loop=100000",
+    });
 
-    expect(anchor.epochMs).toBe(1_100_000);
-    expect(anchor.version).toBe("6:2026-06-10T00:00:00.000Z");
+    const grown = [TRACK_A, TRACK_B, TRACK_C];
+    const nextVersion = "3:2026-06-10T00:00:00.000Z";
+
+    const atGrowth = await getRadioScheduleAnchor(nextVersion, grown, 1_040_000);
+    expect(atGrowth.epochMs).toBe(1_000_000);
+    expect(atGrowth.version).toBe("2:2026-06-09T00:00:00.000Z");
+    expect(atGrowth.cutoverEpochMs).toBe(1_100_000);
+    expect(atGrowth.entries).toEqual([TRACK_A, TRACK_B]);
+
+    const slotAtGrowth = resolveRadioSlot(atGrowth.entries ?? grown, atGrowth.epochMs, 1_040_000);
+    expect(slotAtGrowth?.current.trackId).toBe("track-a");
+    expect(slotAtGrowth?.offsetMs).toBe(40_000);
+    expect(slotAtGrowth?.next.trackId).toBe("track-b");
+
+    const beforeCutover = await getRadioScheduleAnchor(nextVersion, grown, 1_099_999);
+    expect(beforeCutover.epochMs).toBe(1_000_000);
+    expect(beforeCutover.version).toBe("2:2026-06-09T00:00:00.000Z");
+    expect(beforeCutover.cutoverEpochMs).toBe(1_100_000);
+
+    const slotBeforeCutover = resolveRadioSlot(
+      beforeCutover.entries ?? grown,
+      beforeCutover.epochMs,
+      1_099_999,
+    );
+    expect(slotBeforeCutover?.current.trackId).toBe("track-b");
+    expect(slotBeforeCutover?.offsetMs).toBe(49_999);
+    expect(slotBeforeCutover?.next.trackId).toBe("track-a");
+
+    const atCutover = await getRadioScheduleAnchor(nextVersion, grown, 1_100_000);
+    expect(atCutover.epochMs).toBe(1_100_000);
+    expect(atCutover.version).toBe(nextVersion);
+    expect(atCutover.cutoverEpochMs).toBeUndefined();
+    expect(atCutover.entries).toEqual(grown);
+
+    const slotAtCutover = resolveRadioSlot(
+      atCutover.entries ?? grown,
+      atCutover.epochMs,
+      1_100_000,
+    );
+    expect(slotAtCutover?.current.trackId).toBe("track-a");
+    expect(slotAtCutover?.offsetMs).toBe(0);
+    expect(slotAtCutover?.next.trackId).toBe("track-b");
+
+    const slotInNewTrack = resolveRadioSlot(
+      atCutover.entries ?? grown,
+      atCutover.epochMs,
+      1_200_000,
+    );
+    expect(slotInNewTrack?.current.trackId).toBe("track-c");
+    expect(slotInNewTrack?.offsetMs).toBe(0);
+  });
+
+  it("upgrades an existing unsuffixed row on matching read so its first growth uses the old loop duration", async () => {
+    const readStored = wireRadioScheduleStore({
+      epoch_ms: 1_000_000,
+      version: "2:2026-06-09T00:00:00.000Z",
+    });
+
+    const initial = [TRACK_A, TRACK_B];
+    const matched = await getRadioScheduleAnchor("2:2026-06-09T00:00:00.000Z", initial, 1_010_000);
+    expect(matched.epochMs).toBe(1_000_000);
+    expect(matched.version).toBe("2:2026-06-09T00:00:00.000Z");
+    expect(readStored()?.version).not.toBe("2:2026-06-09T00:00:00.000Z");
+
+    const grown = [TRACK_A, TRACK_B, TRACK_C];
+    const nextVersion = "3:2026-06-10T00:00:00.000Z";
+
+    const atGrowth = await getRadioScheduleAnchor(nextVersion, grown, 1_040_000);
+    expect(atGrowth.epochMs).toBe(1_000_000);
+    expect(atGrowth.version).toBe("2:2026-06-09T00:00:00.000Z");
+    expect(atGrowth.cutoverEpochMs).toBe(1_100_000);
+
+    const slotBeforeCutover = resolveRadioSlot(
+      atGrowth.entries ?? grown,
+      atGrowth.epochMs,
+      1_099_999,
+    );
+    expect(slotBeforeCutover?.current.trackId).toBe("track-b");
+    expect(slotBeforeCutover?.offsetMs).toBe(49_999);
+
+    const atCutover = await getRadioScheduleAnchor(nextVersion, grown, 1_100_000);
+    expect(atCutover.epochMs).toBe(1_100_000);
+    expect(atCutover.version).toBe(nextVersion);
+    const slotAtCutover = resolveRadioSlot(
+      atCutover.entries ?? grown,
+      atCutover.epochMs,
+      1_100_000,
+    );
+    expect(slotAtCutover?.current.trackId).toBe("track-a");
+    expect(slotAtCutover?.offsetMs).toBe(0);
   });
 });

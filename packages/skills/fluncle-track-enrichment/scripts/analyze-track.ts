@@ -79,24 +79,21 @@ export function titleMatches(findingTitle: string, candidateTitle: string): bool
   return jaccard >= 0.6 || (containment >= 0.8 && shared >= 2);
 }
 
-function versionTokens(value: string): Set<string> {
-  const tokens = new Set<string>();
+function remixTokenGroups(value: string): Set<string>[] {
+  const groups: Set<string>[] = [];
   const parts = value.split(/\s+-\s+/);
   const tail = parts.length > 1 ? (parts[parts.length - 1] ?? "") : "";
-  if (parts.length > 1 && VERSION_MARKER.test(tail)) {
-    for (const t of titleTokens(tail)) {
-      tokens.add(t);
-    }
+  const bareTail = tail.replace(/[([][^)\]]*[)\]]/g, " ").trim();
+  if (parts.length > 1 && REMIX_MARKER.test(bareTail)) {
+    groups.push(new Set(titleTokens(bareTail)));
   }
   for (const match of value.matchAll(/[([]([^)\]]*?)[)\]]/g)) {
     const inner = match[1] ?? "";
-    if (VERSION_MARKER.test(inner)) {
-      for (const t of titleTokens(inner)) {
-        tokens.add(t);
-      }
+    if (REMIX_MARKER.test(inner)) {
+      groups.push(new Set(titleTokens(inner)));
     }
   }
-  return tokens;
+  return groups;
 }
 
 export function versionMatches(findingTitle: string, candidateTitle: string): boolean {
@@ -107,12 +104,18 @@ export function versionMatches(findingTitle: string, candidateTitle: string): bo
     if (!candidateIsRemix) {
       return false;
     }
-    const want = [...versionTokens(findingTitle)].filter((t) => !VERSION_STOPWORDS.has(t));
-    if (want.length === 0) {
+    const wantGroups = remixTokenGroups(findingTitle)
+      .map((group) => [...group].filter((t) => !VERSION_STOPWORDS.has(t)))
+      .filter((tokens) => tokens.length > 0);
+    if (wantGroups.length === 0) {
       return true;
     }
-    const have = versionTokens(candidateTitle);
-    return want.every((token) => have.has(token));
+    const candidateGroups = remixTokenGroups(candidateTitle);
+    const haveGroups =
+      candidateGroups.length > 0 ? candidateGroups : [new Set(titleTokens(candidateTitle))];
+    return wantGroups.every((want) =>
+      haveGroups.some((group) => want.every((token) => group.has(token))),
+    );
   }
 
   return !candidateIsRemix;
@@ -1183,8 +1186,12 @@ export function estimateBpm(samples: Float32Array): {
 
   let bestBpm = 0;
   let bestScore = -Infinity;
+  const fineStepsPerBpm = 50;
+  const minFineStep = (BPM_BAND_MIN - 2) * fineStepsPerBpm;
+  const maxFineStep = (BPM_BAND_MAX + 2) * fineStepsPerBpm;
 
-  for (let bpm = BPM_BAND_MIN - 2; bpm <= BPM_BAND_MAX + 2; bpm += 0.02) {
+  for (let step = minFineStep; step <= maxFineStep; step++) {
+    const bpm = step / fineStepsPerBpm;
     const score = combScore(bpm);
 
     if (score > bestScore) {
@@ -1213,15 +1220,18 @@ export function estimateBpm(samples: Float32Array): {
     bestGlobalScore > bestScore * 1.15 && !isOctaveRelated(bestBpm, bestGlobalBpm);
 
   const rawConfidence = Math.max(0, bestScore / energy0);
-  const inBand = bestBpm >= BPM_BAND_MIN && bestBpm <= BPM_BAND_MAX;
+  const endpointTolerance = 0.05;
+  const inBand =
+    bestBpm >= BPM_BAND_MIN - endpointTolerance && bestBpm <= BPM_BAND_MAX + endpointTolerance;
   const rejectedAlias = aliasedBySubMultiple || beatenByOutOfBand;
   const confidence = rejectedAlias
     ? Math.min(rawConfidence, BPM_CONFIDENCE_FLOOR * 0.5)
     : rawConfidence;
   const reliable = inBand && !rejectedAlias && confidence >= BPM_CONFIDENCE_FLOOR;
+  const clampedBpm = Math.min(BPM_BAND_MAX, Math.max(BPM_BAND_MIN, bestBpm));
 
   return {
-    bpm: reliable ? Number(bestBpm.toFixed(2)) : null,
+    bpm: reliable ? Number(clampedBpm.toFixed(2)) : null,
     bpmConfidence: Number(confidence.toFixed(3)),
     onsetRate,
   };

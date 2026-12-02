@@ -740,6 +740,48 @@ describe("oRPC public read — GET /radio/now-playing (get_radio_now_playing)", 
     };
     expect(body.nowPlaying.currentTrack.galaxy?.name).toBe("Nebular");
   });
+
+  it("re-resolves the slot when hydration crosses a segment boundary so track and offset stay consistent", async () => {
+    const epoch = 1_700_000_000_000;
+    let now = epoch + 19_990;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+
+    try {
+      getRadioEligibleTracks.mockResolvedValueOnce([
+        { logId: "001.1.1A", observationDurationMs: 20_000, trackId: "track-a" },
+        { logId: "002.1.1B", observationDurationMs: 30_000, trackId: "track-b" },
+      ]);
+      getRadioScheduleFingerprint.mockResolvedValueOnce("2:2026-06-10T00:00:00.000Z");
+      getRadioScheduleAnchor.mockResolvedValueOnce({
+        epochMs: epoch,
+        version: "2:2026-06-10T00:00:00.000Z",
+      });
+      getTrackByIdOrLogId.mockImplementation(async (id: string) => {
+        now = epoch + 20_050;
+        return id === "track-a" ? CURRENT : id === "track-b" ? NEXT : undefined;
+      });
+
+      const { handleOrpc } = await import("./orpc");
+      const response = await handleOrpc(get("https://www.fluncle.com/api/v1/radio/now-playing"));
+
+      expect(response?.status).toBe(200);
+      const body = (await response?.json()) as {
+        nowPlaying: {
+          currentTrack: { trackId: string };
+          nextTrack?: { trackId: string };
+          offsetMs: number;
+          serverEpochMs: number;
+        };
+      };
+
+      expect(body.nowPlaying.currentTrack.trackId).toBe("track-b");
+      expect(body.nowPlaying.nextTrack?.trackId).toBe("track-a");
+      expect(body.nowPlaying.offsetMs).toBe(50);
+      expect(body.nowPlaying.serverEpochMs).toBe(epoch + 20_050);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
 });
 
 type ErrorSchema = {

@@ -370,7 +370,7 @@ function RadioSettings({
   );
 }
 
-function RadioPage() {
+export function RadioPage() {
   const [phase, setPhase] = useState<RadioPhase>("idle");
 
   const started = phase !== "idle";
@@ -949,166 +949,153 @@ function RadioPage() {
     </audio>
   );
 
+  let stage: React.ReactNode;
+
   if (phase === "idle") {
-    return (
-      <>
-        <BeginGate onBegin={begin} />
-        {persistentAudio}
-      </>
-    );
-  }
+    stage = <BeginGate onBegin={begin} />;
+  } else if (exhausted) {
+    stage = <RadioMessage wayBack>{COPY.empty}</RadioMessage>;
+  } else if (!playhead) {
+    stage = <BeginGate loading onBegin={begin} />;
+  } else {
+    const current = playhead.track;
 
-  if (exhausted) {
-    return (
-      <>
-        <RadioMessage wayBack>{COPY.empty}</RadioMessage>
-        {persistentAudio}
-      </>
-    );
-  }
+    const posterUrl = silentPosterUrl(current, isDesktop, joinSnapSeconds);
 
-  if (!playhead) {
-    return (
-      <>
-        <BeginGate loading onBegin={begin} />
-        {persistentAudio}
-      </>
-    );
-  }
+    const nextVideoUrl = next ? silentVideoUrl(next, isDesktop) : undefined;
 
-  const current = playhead.track;
+    stage = (
+      <main className="radio-stage">
+        <h1 className="sr-only">{title}</h1>
 
-  const posterUrl = silentPosterUrl(current, isDesktop, joinSnapSeconds);
+        {videoUrl ? (
+          <video
+            aria-hidden="true"
+            className="radio-footage"
+            key={videoUrl}
+            loop
+            muted
+            onError={() => void resolveSlot().catch(() => setExhausted(true))}
+            playsInline
+            poster={posterUrl}
+            preload="auto"
+            ref={videoRef}
+            src={videoUrl}
+          />
+        ) : (
+          <RadioMessage>{COPY.loading}</RadioMessage>
+        )}
 
-  const nextVideoUrl = next ? silentVideoUrl(next, isDesktop) : undefined;
+        {!tuning ? (
+          <>
+            <div aria-hidden="true" className="radio-breather" ref={breatherRef} />
 
-  return (
-    <main className="radio-stage">
-      <h1 className="sr-only">{title}</h1>
+            <div aria-hidden="true" className="radio-scrim" />
 
-      {videoUrl ? (
-        <video
-          aria-hidden="true"
-          className="radio-footage"
+            {showCaptions &&
+            current.observationAlignment &&
+            current.observationAlignment.words.length > 0 ? (
+              <RadioCaptions
+                segmentStartServerMs={playhead.segmentStartServerMs}
+                serverNow={serverNow}
+                words={current.observationAlignment.words}
+              />
+            ) : undefined}
 
-          key={videoUrl}
-          loop
-          muted
-          onError={() => void resolveSlot().catch(() => setExhausted(true))}
-          playsInline
-          poster={posterUrl}
-          preload="auto"
-          ref={videoRef}
-          src={videoUrl}
-        />
-      ) : (
-        <RadioMessage>{COPY.loading}</RadioMessage>
-      )}
+            {!isFullscreen ? (
+              <RadioSettings
+                muted={muted}
+                onToggleCaptions={setShowCaptions}
+                onToggleFullscreen={toggleFullscreen}
+                onToggleMeta={setShowMeta}
+                onToggleMuted={setMuted}
+                open={settingsOpen}
+                setOpen={setSettingsOpen}
+                showCaptions={showCaptions}
+                showMeta={showMeta}
+              />
+            ) : undefined}
 
-      {!tuning ? (
-        <>
-          <div aria-hidden="true" className="radio-breather" ref={breatherRef} />
-
-          <div aria-hidden="true" className="radio-scrim" />
-
-          {showCaptions &&
-          current.observationAlignment &&
-          current.observationAlignment.words.length > 0 ? (
-            <RadioCaptions
-              segmentStartServerMs={playhead.segmentStartServerMs}
-              serverNow={serverNow}
-              words={current.observationAlignment.words}
-            />
-          ) : undefined}
-
-          {!isFullscreen ? (
-            <RadioSettings
-              muted={muted}
-              onToggleFullscreen={toggleFullscreen}
-              onToggleMeta={setShowMeta}
-              onToggleMuted={setMuted}
-              onToggleCaptions={setShowCaptions}
-              open={settingsOpen}
-              setOpen={setSettingsOpen}
-              showCaptions={showCaptions}
-              showMeta={showMeta}
-            />
-          ) : undefined}
-
-          {showMeta ? (
-            <div className="radio-meta">
-              {current.logId ? <span className="radio-log-id">{current.logId}</span> : undefined}
-              <h2 className="radio-title">{current.title}</h2>
-              <p className="radio-artist">{current.artists.join(", ")}</p>
-              <p className="radio-facts">
-                {[
-                  current.label,
-                  current.releaseDate ? formatDateLong(current.releaseDate) : undefined,
-                  current.bpm ? `${current.bpm} BPM` : undefined,
-                  current.key,
-                  current.galaxy?.name,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-              <div className="radio-actions">
-                {current.logPageUrl ? (
+            {showMeta ? (
+              <div className="radio-meta">
+                {current.logId ? <span className="radio-log-id">{current.logId}</span> : undefined}
+                <h2 className="radio-title">{current.title}</h2>
+                <p className="radio-artist">{current.artists.join(", ")}</p>
+                <p className="radio-facts">
+                  {[
+                    current.label,
+                    current.releaseDate ? formatDateLong(current.releaseDate) : undefined,
+                    current.bpm ? `${current.bpm} BPM` : undefined,
+                    current.key,
+                    current.galaxy?.name,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+                <div className="radio-actions">
+                  {current.logPageUrl ? (
+                    <Button
+                      nativeButton={false}
+                      // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI's render prop merges the Button's children onto this anchor, so it ships with its label.
+                      render={<a href={current.logPageUrl} />}
+                      size="sm"
+                      variant="outline"
+                    >
+                      View the log
+                    </Button>
+                  ) : undefined}
                   <Button
                     nativeButton={false}
                     // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI's render prop merges the Button's children onto this anchor, so it ships with its label.
-                    render={<a href={current.logPageUrl} />}
+                    render={<a href={current.spotifyUrl} rel="noreferrer" target="_blank" />}
                     size="sm"
                     variant="outline"
                   >
-                    View the log
+                    <BrandIcon icon={siSpotify} />
+                    Listen on Spotify
                   </Button>
-                ) : undefined}
-                <Button
-                  nativeButton={false}
-                  // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI's render prop merges the Button's children onto this anchor, so it ships with its label.
-                  render={<a href={current.spotifyUrl} rel="noreferrer" target="_blank" />}
-                  size="sm"
-                  variant="outline"
-                >
-                  <BrandIcon icon={siSpotify} />
-                  Listen on Spotify
-                </Button>
+                </div>
               </div>
-            </div>
-          ) : undefined}
-        </>
-      ) : undefined}
-
-      {tuning ? (
-        <div className="radio-gate">
-          <p className="radio-gate-title">{title}</p>
-          <p className="radio-gate-subtitle">{COPY.beginSubtitle}</p>
-          <Button aria-busy disabled size="lg">
-            <CircleNotchIcon aria-hidden="true" className="animate-spin" weight="bold" />
-            {COPY.tuning}
-          </Button>
-        </div>
-      ) : needsResume ? (
-        <div className="radio-gate">
-          <p className="radio-gate-title">{title}</p>
-          <p className="radio-gate-subtitle">{COPY.beginSubtitle}</p>
-          <Button onClick={resumePlayback} size="lg">
-            Tap to resume
-          </Button>
-        </div>
-      ) : undefined}
-
-      {persistentAudio}
-
-      <div aria-hidden="true" className="sr-only">
-        {nextVideoUrl ? <video muted playsInline preload="auto" src={nextVideoUrl} /> : undefined}
-        {next?.observationAudioUrl ? (
-          <audio preload="auto" src={next.observationAudioUrl}>
-            <track kind="captions" />
-          </audio>
+            ) : undefined}
+          </>
         ) : undefined}
-      </div>
-    </main>
+
+        {tuning ? (
+          <div className="radio-gate">
+            <p className="radio-gate-title">{title}</p>
+            <p className="radio-gate-subtitle">{COPY.beginSubtitle}</p>
+            <Button aria-busy disabled size="lg">
+              <CircleNotchIcon aria-hidden="true" className="animate-spin" weight="bold" />
+              {COPY.tuning}
+            </Button>
+          </div>
+        ) : needsResume ? (
+          <div className="radio-gate">
+            <p className="radio-gate-title">{title}</p>
+            <p className="radio-gate-subtitle">{COPY.beginSubtitle}</p>
+            <Button onClick={resumePlayback} size="lg">
+              Tap to resume
+            </Button>
+          </div>
+        ) : undefined}
+
+        <div aria-hidden="true" className="sr-only">
+          {nextVideoUrl ? <video muted playsInline preload="auto" src={nextVideoUrl} /> : undefined}
+          {next?.observationAudioUrl ? (
+            <audio preload="auto" src={next.observationAudioUrl}>
+              <track kind="captions" />
+            </audio>
+          ) : undefined}
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <>
+      {stage}
+      {persistentAudio}
+    </>
   );
 }
 
