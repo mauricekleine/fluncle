@@ -1,11 +1,12 @@
 import { type SearchStyle } from "../search-styles";
-import { searchSonarPublicCatalogue, searchSonarPublicTracks } from "./sonar-public-catalogue";
+import { searchSonarCombinedPublicTracks, searchSonarPublicTracks } from "./sonar-public-catalogue";
+import { isSonarSonicEnabled, SONAR_MAX_TOP_K } from "./sonar-config";
 import { meanEmbedding } from "./artist-dossier";
 import { listedArtistWhere } from "./artist-visibility";
 import { getDb, typedRows } from "./db";
 import { readEmbeddingBlob, toVectorProbe } from "./embedding";
 import { type Clause } from "./search";
-import { isSonarSonicEnabled, searchSonar, type SonarFilter, SONAR_MAX_TOP_K } from "./sonar";
+import { type SonarFilter } from "./sonar";
 import { validReleaseDateSql } from "./release-day";
 import {
   executeVectorFallback,
@@ -129,34 +130,14 @@ export async function rankTrackIdsByProbe(
 
     const request = {
       excludeIds: [...(options.excludeTrackId ? [options.excludeTrackId] : []), ...future],
-      index: "tracks" as const,
+      filter,
       probes: [probe],
       topK: depth,
     };
 
-    if (options.publicDuration) {
-      const [findings, catalogue] = await Promise.all([
-        searchSonar({ ...request, filter: { ...filter, has_finding: true } }),
-        searchSonarPublicCatalogue({ ...request, filter }),
-      ]);
-      if (findings === null || catalogue === null) {
-        return null;
-      }
-      const seen = new Set<string>();
-      return [...findings, ...catalogue]
-        .sort((left, right) => right.score - left.score || left.id.localeCompare(right.id))
-        .filter((match) => {
-          if (seen.has(match.id)) {
-            return false;
-          }
-          seen.add(match.id);
-          return true;
-        })
-        .slice(0, depth)
-        .map((match) => match.id);
-    }
-
-    const matches = await searchSonarPublicTracks({ ...request, filter });
+    const matches = options.publicDuration
+      ? await searchSonarCombinedPublicTracks(request)
+      : await searchSonarPublicTracks({ ...request, index: "tracks" });
 
     return matches === null ? null : matches.map((match) => match.id);
   }

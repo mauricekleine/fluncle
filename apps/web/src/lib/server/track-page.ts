@@ -1,6 +1,6 @@
 import { readEmbeddingBlob, toVectorProbe } from "./embedding";
 import { getDb, typedRow, typedRows } from "./db";
-import { isSonarTrackEnabled, searchSonar, type SonarFilter, type SonarMatch } from "./sonar";
+import { type SonarFilter, type SonarMatch } from "./sonar";
 import { hydrateRankedSonarMatches } from "./sonar-hydration";
 import { executeVectorFallback, vectorFallbackCandidateLimitSql } from "./vector-fallback";
 import { bestAlbumCoverUrl } from "../media";
@@ -16,7 +16,8 @@ import {
 } from "../../db/track-page-indexability";
 import { publicTrackOk, publicTrackWhere } from "../../db/public-track-visibility";
 import { TRACK_SITEMAP_WHERE, trackSitemapWhere } from "./track-sitemap-membership";
-import { searchSonarPublicCatalogue } from "./sonar-public-catalogue";
+import { isSonarTrackEnabled } from "./sonar-config";
+import { searchSonarCombinedPublicTracks } from "./sonar-public-catalogue";
 
 export const TRACK_PAGE_IDENTITY_WHERE = trackPageIdentityWhere("tracks");
 
@@ -473,35 +474,12 @@ async function searchPublicSonarNeighbours(
   limit: number,
   filter: SonarFilter,
 ): Promise<SonarMatch[] | null> {
-  const request = {
+  return searchSonarCombinedPublicTracks({
     excludeIds: [trackId],
-    index: "tracks" as const,
+    filter: { ...filter, dismissed: false, is_duplicate: false },
     probes: [target],
     topK: limit,
-  };
-  const baseFilter = { ...filter, dismissed: false, is_duplicate: false };
-  const [findings, catalogue] = await Promise.all([
-    searchSonar({ ...request, filter: { ...baseFilter, has_finding: true } }),
-    searchSonarPublicCatalogue({ ...request, filter: baseFilter }),
-  ]);
-
-  if (findings === null || catalogue === null) {
-    return null;
-  }
-
-  const seen = new Set<string>();
-
-  return [...findings, ...catalogue]
-    .sort((left, right) => right.score - left.score || left.id.localeCompare(right.id))
-    .filter((match) => {
-      if (seen.has(match.id)) {
-        return false;
-      }
-
-      seen.add(match.id);
-      return true;
-    })
-    .slice(0, limit);
+  });
 }
 
 async function hydrateNeighbours(matches: SonarMatch[]): Promise<SonicNeighbour[]> {

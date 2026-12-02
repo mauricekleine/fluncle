@@ -14,7 +14,12 @@ import { type SonarFilter, type SonarMatch } from "./sonar";
 const isSonarTrackEnabled = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
 const searchSonar = vi.hoisted(() => vi.fn());
 
-vi.mock("./sonar", () => ({ isSonarTrackEnabled, searchSonar }));
+vi.mock("./sonar-config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sonar-config")>()),
+  isSonarTrackEnabled,
+}));
+
+vi.mock("./sonar", () => ({ searchSonar }));
 
 let db: Client;
 

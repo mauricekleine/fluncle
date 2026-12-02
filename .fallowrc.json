@@ -1,4 +1,26 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
-  "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"]
+  "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"],
+  "boundaries": {
+    "zones": [
+      {
+        "name": "public-sonar-track-callers",
+        "patterns": [
+          "apps/web/src/lib/server/search.ts",
+          "apps/web/src/lib/server/track-page.ts",
+          "apps/web/src/lib/server/style-probe.ts"
+        ]
+      },
+      {
+        "name": "raw-sonar",
+        "patterns": ["apps/web/src/lib/server/sonar.ts"]
+      }
+    ],
+    "rules": [
+      {
+        "from": "public-sonar-track-callers",
+        "allowTypeOnly": ["raw-sonar"]
+      }
+    ]
+  }
 }
