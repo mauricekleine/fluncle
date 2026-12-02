@@ -61,7 +61,7 @@
     "fluncle-maintenance": {
       "source": "./packages/skills/fluncle-maintenance",
       "sourceType": "local",
-      "computedHash": "ba12f86c34ff2d0492d20a8a4c1026a220a19ef851d646d316e2ce8fdeff9ad9"
+      "computedHash": "09750d651ba3debd82ab7bcdde8d3e5bb733bbb6344a1a823a1290bbd60bf722"
     },
     "fluncle-mixtapes": {
       "source": "./packages/skills/fluncle-mixtapes",

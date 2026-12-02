@@ -7,18 +7,22 @@
   "type": "module",
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.0",
-    "deepsec": "^2.2.9"
+    "deepsec": "^2.3.16"
   },
   "packageManager": "pnpm@9.15.9",
   "pnpm": {
     "overrides": {
       "@modelcontextprotocol/sdk": "1.32.0",
-      "@earendil-works/pi-coding-agent>undici": "8.12.3",
-      "@vercel/cli-config>zod": "4.6.7"
+      "@vercel/cli-config>zod": "4.6.7",
+      "@earendil-works/pi-coding-agent>cross-spawn": "7.1.1",
+      "@earendil-works/pi-mcp>cross-spawn": "7.1.1",
+      "@earendil-works/pi-coding-agent>minimatch": "11.0.8"
     }
   },
   "// overrides": {
-    "@earendil-works/pi-coding-agent>undici": "Remove when deepsec's pinned pi-coding-agent accepts patched undici without an override.",
+    "@earendil-works/pi-coding-agent>minimatch": "Remove when pi-coding-agent accepts minimatch >=11.0.8 without an override.",
+    "@earendil-works/pi-coding-agent>cross-spawn": "Remove when pi-coding-agent accepts cross-spawn >=7.1.0 without an override.",
+    "@earendil-works/pi-mcp>cross-spawn": "Remove when pi-mcp accepts cross-spawn >=7.1.0 without an override.",
     "@vercel/cli-config>zod": "Remove when @vercel/cli-config accepts zod >=4.6.6 without an override."
   }
 }
