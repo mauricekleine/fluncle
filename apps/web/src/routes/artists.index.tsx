@@ -14,12 +14,7 @@ import { tracksCount } from "@/lib/format";
 import { jsonLdScript } from "@/lib/json-ld";
 import { albumCoverAtSize, hubCoverSrcSet } from "@/lib/media";
 import { type HubOrder, hubHref, hubOrderParam } from "@/lib/hub-order";
-import {
-  formatHubTitleSnippet,
-  formatNameList,
-  pagedCanonical,
-  shouldNoindexPage,
-} from "@/lib/paged-indexing";
+import { formatHubTitleSnippet, formatNameList, hubHeadPolicy } from "@/lib/paged-indexing";
 import { pageParam, textParam } from "@/lib/search-params";
 import {
   type ArtistHubEntry,
@@ -29,22 +24,12 @@ import {
   artistsHaveRecentActivity,
   listSimilarArtistTiles,
 } from "@/lib/server/artists";
-import { type CatalogueHubNumberedPage } from "@/lib/server/labels";
+
+import { type CatalogueHubPageData, loadCatalogueHubPage } from "@/lib/server/catalogue-hub-page";
 
 const countFormatter = new Intl.NumberFormat("en-US");
 
 const MAX_COMPARE_SLUGS = 6;
-
-type ArtistsFoundData = {
-  hub: CatalogueHubNumberedPage<ArtistHubEntry>;
-  order: HubOrder;
-  page: number;
-  recentReady: boolean;
-  requestedOrder: HubOrder;
-  q: string | undefined;
-  status: "found";
-  thisMonth: ArtistHubEntry[];
-};
 
 type ArtistsSimilarData = {
   names: string[];
@@ -52,42 +37,16 @@ type ArtistsSimilarData = {
   status: "similar";
 };
 
-type ArtistsPageData = ArtistsFoundData | ArtistsSimilarData | { status: "missing" };
-
-async function resolveArtistsPage(
-  page: number | undefined,
-  q: string | undefined,
-  order: HubOrder,
-): Promise<ArtistsPageData> {
-  const requested = page ?? 1;
-  const recentReady = await artistsHaveRecentActivity();
-  const served: HubOrder = order === "recent" && !recentReady ? "most" : order;
-  const withStrip = requested === 1 && q === undefined && served === "most";
-  const [hub, thisMonth] = await Promise.all([
-    listArtistsHubPage(requested, q, served),
-    withStrip ? listArtistsThisMonth() : Promise.resolve([]),
-  ]);
-
-  if (requested > hub.pageCount) {
-    return { status: "missing" };
-  }
-
-  return {
-    hub,
-    order: served,
-    page: requested,
-    q,
-    recentReady,
-    requestedOrder: order,
-    status: "found",
-    thisMonth,
-  };
-}
+type ArtistsPageData = CatalogueHubPageData<ArtistHubEntry> | ArtistsSimilarData;
 
 const fetchArtistsPage = createServerFn({ method: "GET" })
   .validator((data: { order?: HubOrder; page?: number; q?: string }) => data)
-  .handler(({ data }): Promise<ArtistsPageData> =>
-    resolveArtistsPage(data.page, data.q, data.order ?? "most"),
+  .handler(({ data }) =>
+    loadCatalogueHubPage(data, {
+      hasRecentActivity: artistsHaveRecentActivity,
+      listPage: listArtistsHubPage,
+      listThisMonth: listArtistsThisMonth,
+    }),
   );
 
 function parseCompareSlugs(like: string): string[] {
@@ -183,10 +142,10 @@ function artistsHead(loaderData: ArtistsPageData | undefined) {
     return { links: [{ href: canonical, rel: "canonical" }], meta: metaTags };
   }
 
-  const filtered = loaderData.q !== undefined || loaderData.requestedOrder !== "most";
-  const noindex = filtered || shouldNoindexPage({ page: loaderData.page });
-  const canonical = pagedCanonical(`${siteUrl}/artists`, filtered ? 1 : loaderData.page);
-  const metaPage = filtered ? 1 : loaderData.page;
+  const { canonical, includeJsonLd, metaPage, noindex } = hubHeadPolicy(
+    `${siteUrl}/artists`,
+    loaderData,
+  );
   const metaTags = metaTagsFor(
     canonical,
     pagedMeta(metaPage, loaderData.order, loaderData.hub.items, loaderData.hub.pageCount),
@@ -196,7 +155,7 @@ function artistsHead(loaderData: ArtistsPageData | undefined) {
     metaTags.push({ content: "noindex, follow", name: "robots" });
   }
 
-  if (filtered) {
+  if (!includeJsonLd) {
     return { links: [{ href: canonical, rel: "canonical" }], meta: metaTags };
   }
 

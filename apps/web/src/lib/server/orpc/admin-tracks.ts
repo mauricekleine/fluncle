@@ -7,27 +7,15 @@ import {
   MAX_CAPTURE_PREPARE_BATCH,
   MAX_EMBEDDING_WRITE_BATCH,
 } from "@fluncle/contracts/orpc";
-import { FOUND_BASE, trackMedia, videoVersion } from "../../media";
-import { recordNoteAttempt } from "../backfill";
+import { trackMedia, videoVersion } from "../../media";
 import { coerceEmbedding, EMBEDDING_DIMS } from "../embedding";
 import { parseEditorialNote } from "../http-errors";
-import { gateNoteText, noteEchoError, scoreNoteEcho, type NoteNeighbor } from "../note";
-import { getNoteEchoThresholds, recordNoteRejection } from "../note-rejections";
 import { publishTrack } from "../publish";
-import { buildContextQuery, fetchTrackContext, gateObservationScript } from "../observation";
-import { observationEchoError, scoreObservationEcho } from "../observation-echo";
-import { observationNeighbours } from "../observation-neighbours";
-import { renderAndStoreObservation } from "../observation-render";
-import {
-  getObservationEchoThresholds,
-  recordObservationRejection,
-} from "../observation-rejections";
 import { adminAuth, operatorGuard } from "../orpc-auth";
 import { ApiError } from "../api-error";
 import { VIDEOS_BUCKET, presignUploads } from "../r2-presign";
 import {
   clearCaptureSource,
-  fillEmptyNote,
   isYoutubeVerification,
   parseCaptureSourceVideoId,
   pinCaptureSource,
@@ -46,15 +34,18 @@ import {
   type CaptureExternalResult,
   type CaptureReconciliationKind,
 } from "../track-capture-reconciliation";
+import {
+  authorTrackNote,
+  EditorialTrackError,
+  generateTrackObservation,
+  refreshTrackContext,
+} from "../track-editorial";
 import { purgeVideoCache } from "../video-cache";
 import {
   type EnrichmentStatusFilter,
   ENRICHMENT_STATUS_FILTERS,
   decodeTrackCursor,
   getMixableOrder,
-  getObservationProvenance,
-  getSimilarFindings,
-  getTrackContextNote,
   listTracks,
   MixableOrderError,
   searchTracks,
@@ -67,22 +58,33 @@ const OPERATOR_ONLY_FIELDS: (keyof TrackUpdate)[] = ["isrc", "logId", "note", "v
 
 type AdminTrackInputs = InferContractRouterInputs<typeof contract>;
 type PatchBody = AdminTrackInputs["update_track"];
-type ObserveBody = AdminTrackInputs["observe_track"];
-type NoteBody = AdminTrackInputs["note_track"];
 
 const ADMIN_LIST_DEFAULT_LIMIT = 16;
 const ADMIN_LIST_MAX_LIMIT = 48;
 
-const NOTE_NEIGHBOR_LIMIT = 6;
+function toEditorialFault(error: unknown, subject: "finding" | "video") {
+  if (!(error instanceof EditorialTrackError)) {
+    return toFault(error);
+  }
 
-async function noteNeighbors(trackId: string): Promise<NoteNeighbor[]> {
-  const findings = await getSimilarFindings(trackId, NOTE_NEIGHBOR_LIMIT);
+  if (error.reason === "not_found") {
+    const message = `No track with id ${error.trackId}`;
+    return new ORPCError("NOT_FOUND", {
+      data: { apiCode: "not_found", apiMessage: message },
+      message,
+      status: 404,
+    });
+  }
 
-  return findings.flatMap((finding) =>
-    finding.logId && finding.note?.trim()
-      ? [{ logId: finding.logId, note: finding.note.trim() }]
-      : [],
-  );
+  const message = `Track has no Log ID; every ${subject} needs a coordinate.`;
+  return new ORPCError("BAD_REQUEST", {
+    data: {
+      apiCode: "no_log_id",
+      apiMessage: `${message} Backfill the ISRC/Log ID first.`,
+    },
+    message,
+    status: 400,
+  });
 }
 
 function parseTriStateBool(value: string | undefined): boolean | undefined {
@@ -716,253 +718,52 @@ export function adminTracksHandlers(os: Implementer) {
 
   const observeTrackHandler = os.observe_track.use(adminAuth).handler(async ({ input }) => {
     try {
-      const body: ObserveBody = input;
-      const idOrLogId = body.trackId;
-      const track = await requireTrack(idOrLogId);
-
-      if (!track.logId) {
-        throw new ORPCError("BAD_REQUEST", {
-          data: {
-            apiCode: "no_log_id",
-            apiMessage:
-              "Track has no Log ID; every video needs a coordinate. Backfill the ISRC/Log ID first.",
-          },
-          message: "Track has no Log ID; every video needs a coordinate.",
-          status: 400,
-        });
-      }
-
-      const force = body.force === true;
-
-      if (track.observationAudioUrl && !force) {
-        const existingBase = encodeURIComponent(track.logId);
-
-        return {
-          audioUrl: track.observationAudioUrl,
-          durationMs: track.observationDurationMs ?? 0,
-          generatedAt: track.observationGeneratedAt ?? "",
-          jsonUrl: `${FOUND_BASE}/${existingBase}/observation.json`,
-          logId: track.logId,
-          ok: true as const,
-          skipped: true as const,
-          textUrl: trackMedia(track.logId).observationTextUrl,
-          trackId: track.trackId,
-          voiceId: "",
-        };
-      }
-
-      const script = gateObservationScript(body.script, [...track.artists, track.title]);
-      const durationTargetSec = resolveDurationTargetSec(body.durationTargetSec);
-      let promptVersion = typeof body.promptVersion === "number" ? body.promptVersion : null;
-
-      if (force && typeof body.promptVersion !== "number") {
-        const stored = await getObservationProvenance(track.trackId);
-
-        if (stored.script !== null && stored.script === script) {
-          promptVersion = stored.promptVersion;
-        }
-      }
-
-      if (!force) {
-        const neighbors = await observationNeighbours(track.trackId);
-        const thresholds = await getObservationEchoThresholds();
-        const echo = scoreObservationEcho(script, neighbors, thresholds);
-
-        if (echo.echoes) {
-          try {
-            await recordObservationRejection(track.trackId, script, echo, thresholds);
-          } catch (ledgerError) {
-            console.error("observe_track: failed to hold the rejected observation", ledgerError);
-          }
-
-          throw observationEchoError(echo);
-        }
-      }
-
-      const result = await renderAndStoreObservation(track, script, {
-        ...(typeof body.contextNote === "string" && body.contextNote.trim()
-          ? { contextNote: body.contextNote }
-          : {}),
-        ...(typeof body.durationMs === "number" ? { durationMs: body.durationMs } : {}),
-        durationTargetSec,
-        promptVersion,
-        ...(typeof body.voiceId === "string" ? { voiceId: body.voiceId } : {}),
+      const result = await generateTrackObservation({
+        contextNote:
+          typeof input.contextNote === "string" && input.contextNote.trim()
+            ? input.contextNote
+            : undefined,
+        durationMs: typeof input.durationMs === "number" ? input.durationMs : undefined,
+        durationTargetSec: resolveDurationTargetSec(input.durationTargetSec),
+        force: input.force === true,
+        promptVersion: input.promptVersion,
+        script: input.script,
+        trackId: input.trackId,
+        voiceId: typeof input.voiceId === "string" ? input.voiceId : undefined,
       });
 
       return { ok: true as const, ...result };
     } catch (error) {
-      throw toFault(error);
+      throw toEditorialFault(error, "video");
     }
   });
 
   const contextTrackHandler = os.context_track.use(adminAuth).handler(async ({ input }) => {
     try {
-      const idOrLogId = input.trackId;
-      const track = await requireTrack(idOrLogId);
+      const result = await refreshTrackContext({
+        query: typeof input.query === "string" ? input.query.trim() || undefined : undefined,
+        refresh: input.refresh === true || input.refresh === "true",
+        trackId: input.trackId,
+      });
 
-      if (!track.logId) {
-        throw new ORPCError("BAD_REQUEST", {
-          data: {
-            apiCode: "no_log_id",
-            apiMessage:
-              "Track has no Log ID; every video needs a coordinate. Backfill the ISRC/Log ID first.",
-          },
-          message: "Track has no Log ID; every video needs a coordinate.",
-          status: 400,
-        });
-      }
-
-      const refresh = input.refresh === true || input.refresh === "true";
-      const existing = await getTrackContextNote(track.trackId);
-
-      if (existing?.trim() && !refresh) {
-        return {
-          contextNote: existing,
-          logId: track.logId,
-          ok: true as const,
-          skipped: true as const,
-          sources: [],
-          trackId: track.trackId,
-        };
-      }
-
-      const query =
-        typeof input.query === "string" && input.query.trim()
-          ? input.query.trim()
-          : buildContextQuery(track);
-      const fetched = await fetchTrackContext(
-        query,
-        {
-          logId: track.logId,
-          trackId: track.trackId,
-        },
-
-        { isrc: track.isrc },
-      );
-
-      if (fetched.status === "resolved" && fetched.contextNote.trim()) {
-        await updateTrack(track.trackId, {
-          contextNote: fetched.contextNote,
-
-          contextPromptVersion: fetched.promptVersion,
-          contextStatus: "resolved",
-        });
-      } else if (refresh && existing?.trim()) {
-      } else {
-        await updateTrack(track.trackId, { contextStatus: fetched.status });
-      }
-
-      const contextNote =
-        fetched.status === "resolved" && fetched.contextNote.trim()
-          ? fetched.contextNote
-          : refresh && existing?.trim()
-            ? existing
-            : fetched.contextNote;
-
-      return {
-        contextNote,
-        logId: track.logId,
-        ok: true as const,
-        sources: fetched.sources,
-        trackId: track.trackId,
-      };
+      return { ok: true as const, ...result };
     } catch (error) {
-      throw toFault(error);
+      throw toEditorialFault(error, "video");
     }
   });
 
   const noteTrackHandler = os.note_track.use(adminAuth).handler(async ({ input }) => {
     try {
-      const body: NoteBody = input;
-      const idOrLogId = body.trackId;
+      const result = await authorTrackNote({
+        dryRun: input.dryRun === true,
+        note: input.note,
+        promptVersion: input.promptVersion,
+        trackId: input.trackId,
+      });
 
-      const dryRun = body.dryRun === true;
-      const track = await requireTrack(idOrLogId);
-
-      if (!track.logId) {
-        throw new ORPCError("BAD_REQUEST", {
-          data: {
-            apiCode: "no_log_id",
-            apiMessage:
-              "Track has no Log ID; every finding needs a coordinate. Backfill the ISRC/Log ID first.",
-          },
-          message: "Track has no Log ID; every finding needs a coordinate.",
-          status: 400,
-        });
-      }
-
-      if (!dryRun && track.note?.trim()) {
-        await recordNoteAttempt(track.trackId, false);
-
-        return {
-          logId: track.logId,
-          note: track.note,
-          ok: true as const,
-          skipped: true as const,
-          trackId: track.trackId,
-        };
-      }
-
-      const note = gateNoteText(body.note, [...track.artists, track.title]);
-
-      const neighbors = await noteNeighbors(track.trackId);
-      const thresholds = await getNoteEchoThresholds();
-      const echo = scoreNoteEcho(note, neighbors, thresholds);
-
-      if (echo.echoes) {
-        if (!dryRun) {
-          try {
-            await recordNoteRejection(track.trackId, note, echo, thresholds);
-          } catch (ledgerError) {
-            console.error("note_track: failed to hold the rejected note", ledgerError);
-          }
-        }
-
-        throw noteEchoError(echo);
-      }
-
-      if (dryRun) {
-        return {
-          dryRun: true as const,
-          echo: { logId: echo.logId, overlap: echo.overlap, phrase: echo.phrase },
-          logId: track.logId,
-          neighbors: neighbors.map((neighbor) => neighbor.logId),
-          note,
-          ok: true as const,
-          trackId: track.trackId,
-        };
-      }
-
-      const filled = await fillEmptyNote(
-        track.trackId,
-        parseEditorialNote(note) ?? note,
-        body.promptVersion,
-      );
-
-      if (!filled) {
-        await recordNoteAttempt(track.trackId, false);
-        const current = await requireTrack(idOrLogId);
-
-        return {
-          logId: track.logId,
-          note: current.note ?? note,
-          ok: true as const,
-          skipped: true as const,
-          trackId: track.trackId,
-        };
-      }
-
-      await recordNoteAttempt(track.trackId, true);
-
-      return {
-        echo: { logId: echo.logId, overlap: echo.overlap, phrase: echo.phrase },
-        logId: track.logId,
-        note,
-        ok: true as const,
-        trackId: track.trackId,
-      };
+      return { ok: true as const, ...result };
     } catch (error) {
-      throw toFault(error);
+      throw toEditorialFault(error, "finding");
     }
   });
 
