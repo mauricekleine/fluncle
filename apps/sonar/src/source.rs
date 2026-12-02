@@ -6,13 +6,13 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use tracing::warn;
 
+use crate::artifact::centroid_digest;
 use crate::artifact::{
     canonical_sonar_payload, extend_digest, snapshot_item_digest, ArtifactClient, SonarPayload,
     EMPTY_DIGEST, FORMAT_VERSION, STREAM, STREAM_VERSION,
 };
 use crate::decode::{decode_le_f32, BLOB_LEN};
 use crate::replica::{LocalSnapshotPage, Replica, SourceCentroid, SourceTrack, SyncStats};
-use crate::state::centroid_digest;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SourceMode {

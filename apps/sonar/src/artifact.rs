@@ -232,6 +232,12 @@ pub struct ValidatedBatch {
     pub through_seq: u64,
 }
 
+pub(crate) fn centroid_digest(id: &str, blob: &[u8]) -> String {
+    let id_len = u64::try_from(id.len()).unwrap_or(u64::MAX).to_be_bytes();
+    let blob_len = u64::try_from(blob.len()).unwrap_or(u64::MAX).to_be_bytes();
+    sha256_hex(&[&id_len, id.as_bytes(), &blob_len, blob])
+}
+
 pub fn sha256_hex(parts: &[&[u8]]) -> String {
     let mut hasher = Sha256::new();
     for part in parts {
