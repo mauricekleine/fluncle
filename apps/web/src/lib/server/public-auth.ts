@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { waitUntil } from "cloudflare:workers";
 import { expo } from "@better-auth/expo";
 import { betterAuth, type Auth, type BetterAuthOptions } from "better-auth";
@@ -150,11 +150,11 @@ function isUniqueViolation(error: unknown): boolean {
   return message.toUpperCase().includes("UNIQUE CONSTRAINT");
 }
 
-async function autoSubscribeAtSignup(email: string, ctx: unknown): Promise<void> {
+async function autoSubscribeAtSignup(email: string, userId: string, ctx: unknown): Promise<void> {
   try {
     const { subscribeToNewsletter } = await import("./newsletter");
 
-    await subscribeToNewsletter({ email }, requestFromHookContext(ctx));
+    await subscribeToNewsletter({ email }, requestFromHookContext(ctx), userId);
   } catch (error) {
     console.error("auto-subscribe at sign-up failed", error);
   }
@@ -243,7 +243,7 @@ export function createPublicAuthOptions(
             }
 
             await Promise.all([
-              autoSubscribeAtSignup(createdUser.email, hookContext),
+              autoSubscribeAtSignup(createdUser.email, createdUser.id, hookContext),
               notifyDiscordSignup({ crewNumber }).catch((error: unknown) => {
                 console.error("Discord signup alert failed", error);
               }),
@@ -535,10 +535,4 @@ export function requireJsonMutation(request: Request, user: PublicUser): Respons
   }
 
   return undefined;
-}
-
-export function hashRequestPart(value: string | null | undefined): string | undefined {
-  const normalized = value?.trim();
-
-  return normalized ? createHash("sha256").update(normalized).digest("hex") : undefined;
 }
