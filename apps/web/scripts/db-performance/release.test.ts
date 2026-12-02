@@ -1197,7 +1197,7 @@ describe("database performance release proof", () => {
         "src/lib/server/due-work-cutover-consumers.test.ts",
         "src/lib/server/due-work-finding-bio-cutover.integration.test.ts",
         "src/lib/server/due-work-image-cutovers.integration.test.ts",
-        "src/lib/server/due-work-vendor-core-cutover.integration.test.ts",
+        "src/lib/server/catalogue-vendor-core-cutover.integration.test.ts",
       ]),
     );
     expect(

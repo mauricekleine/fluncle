@@ -3,17 +3,12 @@ import { type InValue, type Row } from "@libsql/client";
 import { parseArtistsJson } from "./artist-names";
 import { typedRows } from "./db";
 import {
-  CATALOGUE_RANK_MATERIAL_REVISION_INITIAL,
-  CATALOGUE_RANK_MATERIAL_REVISION_KEY,
   CATALOGUE_RANK_STATE_KEY,
-  QUALIFIED_ARTISTS_SQL,
   catalogueRankCorpusForTrack,
   parseCatalogueRankState,
-  qualifiedArtistsDigest,
-  rankCorpus,
-} from "./catalogue";
+  refreshCatalogueRankCorpus,
+} from "./catalogue-rank-state";
 import { dueWorkDefinitionVersion } from "./due-work-definition-version";
-import { readQualifiedArtistIds } from "./public-projection-cutover";
 import {
   DUE_WORK_KINDS,
   dueWorkEntitySourceVersion,
@@ -350,42 +345,6 @@ const VENDOR_SOURCE_SELECT = `select
 from tracks t
 left join findings f on f.track_id = t.track_id`;
 
-export async function refreshDueWorkCatalogueRankCorpus(client: DueWorkClient): Promise<string> {
-  const counts = await client.execute({
-    args: [CATALOGUE_RANK_MATERIAL_REVISION_KEY],
-    sql: `select
-    (select count(*) from findings) as findings,
-    (select count(*) from findings cross join tracks ft on ft.track_id = findings.track_id
-      where ft.has_embedding = 1) as embedded,
-    coalesce((select value from settings where key = ?),
-      '${CATALOGUE_RANK_MATERIAL_REVISION_INITIAL}') as material_revision`,
-  });
-  const countRow = counts.rows[0] as
-    | { embedded: bigint | number; findings: bigint | number; material_revision: string }
-    | undefined;
-  const artistIds = await readQualifiedArtistIds(client, QUALIFIED_ARTISTS_SQL);
-  const corpus = rankCorpus(
-    Number(countRow?.findings ?? 0),
-    Number(countRow?.embedded ?? 0),
-    artistIds.length,
-    qualifiedArtistsDigest(artistIds),
-    countRow?.material_revision ?? CATALOGUE_RANK_MATERIAL_REVISION_INITIAL,
-  );
-  await client.execute({
-    args: [
-      CATALOGUE_RANK_STATE_KEY,
-      JSON.stringify({
-        corpus,
-        embeddedFindings: Number(countRow?.embedded ?? 0),
-        findings: Number(countRow?.findings ?? 0),
-      }),
-    ],
-    sql: `insert into settings (key, value) values (?, ?)
-      on conflict(key) do update set value = excluded.value`,
-  });
-  return corpus;
-}
-
 async function readCatalogueRankCorpus(client: DueWorkClient): Promise<string> {
   const cached = await client.execute({
     args: [CATALOGUE_RANK_STATE_KEY],
@@ -393,7 +352,7 @@ async function readCatalogueRankCorpus(client: DueWorkClient): Promise<string> {
   });
   const value = cached.rows[0]?.value;
   const corpus = parseCatalogueRankState(typeof value === "string" ? value : undefined)?.corpus;
-  return corpus ?? (await refreshDueWorkCatalogueRankCorpus(client));
+  return corpus ?? (await refreshCatalogueRankCorpus(client));
 }
 
 function discogsUrl(releaseId: bigint | null | number): null | string {
@@ -556,7 +515,7 @@ function vendorBackfillDefinition(
     readSourceChunk: ({ after, client, generation, limit }) =>
       readVendorDueWorkSourceChunk(client, entry.workKind, { after, generation, limit }),
     ...(entry.workKind === "catalogue-rank"
-      ? { resolveGeneration: refreshDueWorkCatalogueRankCorpus }
+      ? { resolveGeneration: refreshCatalogueRankCorpus }
       : {}),
     subjectType: "track",
     workKind: entry.workKind,
@@ -648,7 +607,7 @@ const CATALOGUE_RANK_BACKFILL: DueWorkRebuildDefinition<string, CatalogueRankSou
       },
       generation,
     ),
-  resolveGeneration: refreshDueWorkCatalogueRankCorpus,
+  resolveGeneration: refreshCatalogueRankCorpus,
   subjectType: "track",
   workKind: "catalogue-rank",
 };

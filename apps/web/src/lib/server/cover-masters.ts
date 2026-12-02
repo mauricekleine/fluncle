@@ -1,7 +1,7 @@
 import { appleArtworkUrl } from "./apple-music";
 import { getDb, typedRows } from "./db";
 import { markDueWorkSourceMaintenanceFromSelectStatements } from "./due-work";
-import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
 import { textDueWorkContinuation } from "./due-work-order";
 import { logEvent } from "./log";
 import { albumCoverAtSize } from "../media";
@@ -680,7 +680,7 @@ export async function resolveCoverMasters(
     retryPositions = await requeueTerminalNone(kind, batchLimit, dryRun, cursor);
     requeued = retryPositions.map((position) => position.slug);
     rows = await loadCoverMasterRows(kind, requeued);
-  } else if (await isDueWorkCutoverEnabled()) {
+  } else if (await isTrackWorkDueCutoverEnabled()) {
     rows =
       kind === "album"
         ? await listProjectedAlbums(batchLimit, cursor)

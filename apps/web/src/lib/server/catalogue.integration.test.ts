@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { qualifiedArtistsDigest } from "./catalogue";
+import { qualifiedArtistsDigest } from "./catalogue-rank-state";
 import { LONG_FORM_MS } from "../catalogue-eligibility";
 import {
   createIntegrationDb,

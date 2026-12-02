@@ -22,7 +22,7 @@ vi.mock("./log", () => ({ logEvent: vi.fn() }));
 vi.mock("./musicbrainz", () => ({ mbFetch }));
 vi.mock("./artists", () => ({ adoptArtistMbid, mintArtistByMbid }));
 vi.mock("./due-work-cutover", () => ({
-  isDueWorkCutoverEnabled: async () => false,
+  isTrackWorkDueCutoverEnabled: async () => false,
   readPromotedDueWorkPage: vi.fn(),
 }));
 
