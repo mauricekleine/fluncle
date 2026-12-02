@@ -4,6 +4,7 @@ import path from "node:path";
 import { type CosmosAudio, type EnergySample } from "../remotion/types";
 
 import { extractGrayFrames, extractRgbFrames, type RgbFrames, structuralDelta } from "./frames";
+import { fftInPlace } from "./fft";
 import { type BeatPullResult, scoreBeatPull } from "./detect-beat-pull";
 import { sha256File } from "./ship-gates";
 import {
@@ -36,7 +37,6 @@ const RED_CHROMA_CHANGE = 0.2;
 
 const NULL_N = 200;
 const NULL_SEED = 0x9e3779b9;
-const NULL_BLOCK = 8;
 const ALIVE_PERCENTILE = 95;
 const WEAK_PERCENTILE = 80;
 
@@ -157,40 +157,116 @@ function resampleToFrames(curve: EnergySample[], frameCount: number, fps: number
 }
 
 const BAND_SMOOTHING_FRAMES: Record<IntentBand, number> = {
+  air: 2,
   bass: 3,
   bassFast: 1,
-  drop: 4,
-  energy: 4,
-  flux: 2,
+  beat: 1,
+  downbeat: 1,
+  drop: 2,
+  energy: 3,
+  flux: 1,
   hit: 1,
+  kickHit: 1,
   mid: 3,
   midFast: 1,
   onset: 1,
+  snareHit: 1,
+  sub: 3,
   swell: 4,
   treble: 2,
   trebleFast: 1,
 };
 
+function pulseCurveFromTimes(
+  timesMs: readonly number[],
+  durationMs: number,
+  decayMs: number,
+): EnergySample[] {
+  const stepMs = 20;
+  const count = Math.max(2, Math.ceil(durationMs / stepMs) + 1);
+  const out: EnergySample[] = [];
+  let ptr = 0;
+  for (let i = 0; i < count; i++) {
+    const t = i * stepMs;
+    while (ptr + 1 < timesMs.length && timesMs[ptr + 1] <= t) {
+      ptr += 1;
+    }
+    let val = 0;
+    if (timesMs.length > 0 && timesMs[ptr] <= t) {
+      val = Math.exp(-(t - timesMs[ptr]) / decayMs);
+    }
+    out.push({ energy: val, timeMs: t });
+  }
+  return out;
+}
+
 function bandCurve(audio: CosmosAudio, band: IntentBand): EnergySample[] {
+  const baseCurve = audio.energyCurve;
+  const durationMs =
+    audio.durationMs > 0 ? audio.durationMs : (baseCurve[baseCurve.length - 1]?.timeMs ?? 20000);
   switch (band) {
+    case "sub":
+      return audio.subCurve ?? audio.bassCurve;
     case "bass":
     case "bassFast":
       return audio.bassCurve;
+    case "kickHit":
+      return audio.kickCurve ?? audio.bassCurve;
     case "mid":
     case "midFast":
       return audio.midCurve;
+    case "snareHit":
+      return audio.snareCurve ?? audio.midCurve;
     case "treble":
     case "trebleFast":
       return audio.trebleCurve;
+    case "air":
+      return audio.airCurve ?? audio.trebleCurve;
     case "flux":
       return audio.fluxCurve ?? [];
-    case "energy":
     case "swell":
-    case "drop":
+      return baseCurve.map((s) => ({
+        energy: 0.6 * sampleCurveAt(audio.bassCurve, s.timeMs) + 0.4 * s.energy,
+        timeMs: s.timeMs,
+      }));
+    case "drop": {
+      if (typeof audio.dropMs === "number" && audio.dropMs > 0) {
+        return baseCurve.map((s) => {
+          const dt = s.timeMs - (audio.dropMs ?? 0);
+          const energy = dt < -50 ? 0 : dt < 0 ? (dt + 50) / 50 : Math.exp(-dt / 1800);
+          return { energy, timeMs: s.timeMs };
+        });
+      }
+      return baseCurve.map((s, i) => {
+        const prev = baseCurve[Math.max(0, i - 10)]?.energy ?? s.energy;
+        return { energy: Math.max(0, s.energy - prev), timeMs: s.timeMs };
+      });
+    }
     case "hit":
+      return baseCurve.map((s) => {
+        const k = sampleCurveAt(audio.kickCurve ?? audio.bassCurve, s.timeMs);
+        const sn = sampleCurveAt(audio.snareCurve ?? audio.midCurve, s.timeMs);
+        const fl = sampleCurveAt(audio.fluxCurve ?? [], s.timeMs);
+        return { energy: Math.max(k, sn, fl), timeMs: s.timeMs };
+      });
     case "onset":
+      return audio.onsets.length > 0
+        ? pulseCurveFromTimes(audio.onsets, durationMs, 65)
+        : (audio.fluxCurve ?? baseCurve);
+    case "beat":
+      return audio.beatGrid.length > 0
+        ? pulseCurveFromTimes(audio.beatGrid, durationMs, 85)
+        : baseCurve;
+    case "downbeat": {
+      const db =
+        audio.downbeats && audio.downbeats.length > 0
+          ? audio.downbeats
+          : audio.beatGrid.filter((_, idx) => idx % 4 === 0);
+      return db.length > 0 ? pulseCurveFromTimes(db, durationMs, 110) : baseCurve;
+    }
+    case "energy":
     default:
-      return audio.energyCurve;
+      return baseCurve;
   }
 }
 
@@ -381,6 +457,100 @@ function maxFlashesPerSecond(flashes: FlashEvent[], fps: number): number {
   return max;
 }
 
+function windowStarts(extent: number, size: number, stride: number): number[] {
+  const maxStart = Math.max(0, extent - size);
+  const starts: number[] = [];
+  for (let pos = 0; pos <= maxStart; pos += Math.max(1, stride)) {
+    starts.push(pos);
+  }
+  if (starts.length === 0 || starts[starts.length - 1] !== maxStart) {
+    starts.push(maxStart);
+  }
+  return starts;
+}
+
+function buildIntegralImage(plane: Float32Array, width: number, height: number): Float64Array {
+  const stride = width + 1;
+  const sat = new Float64Array((width + 1) * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let rowSum = 0;
+    const planeRow = y * width;
+    const satRow = (y + 1) * stride;
+    const prevRow = y * stride;
+    for (let x = 0; x < width; x++) {
+      rowSum += plane[planeRow + x];
+      sat[satRow + x + 1] = sat[prevRow + x + 1] + rowSum;
+    }
+  }
+  return sat;
+}
+
+function rectMean(
+  sat: Float64Array,
+  width: number,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+): number {
+  const stride = width + 1;
+  const x1 = x0 + w;
+  const y1 = y0 + h;
+  const sum =
+    sat[y1 * stride + x1] - sat[y0 * stride + x1] - sat[y1 * stride + x0] + sat[y0 * stride + x0];
+  return sum / Math.max(1, w * h);
+}
+
+function windowFlashFractionAt(
+  peakLum: Float32Array,
+  valleyLum: Float32Array,
+  width: number,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+): number {
+  let flashing = 0;
+  let total = 0;
+  for (let y = y0; y < y0 + h; y++) {
+    for (let x = x0; x < x0 + w; x++) {
+      const idx = y * width + x;
+      const pl = peakLum[idx];
+      const vl = valleyLum[idx];
+      const dL = Math.abs(pl - vl);
+      const darker = Math.min(pl, vl);
+      if (dL >= FLASH_MAGNITUDE && darker < FLASH_DARK_STATE) {
+        flashing += 1;
+      }
+      total += 1;
+    }
+  }
+  return total > 0 ? flashing / total : 0;
+}
+
+function windowRedFractionAt(
+  peakRed: Float32Array,
+  valleyRed: Float32Array,
+  width: number,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+): number {
+  let flashing = 0;
+  let total = 0;
+  for (let y = y0; y < y0 + h; y++) {
+    for (let x = x0; x < x0 + w; x++) {
+      const idx = y * width + x;
+      if (peakRed[idx] !== valleyRed[idx]) {
+        flashing += 1;
+      }
+      total += 1;
+    }
+  }
+  return total > 0 ? flashing / total : 0;
+}
+
 function worstWindowFlashFraction(
   peakLum: Float32Array,
   valleyLum: Float32Array,
@@ -389,29 +559,14 @@ function worstWindowFlashFraction(
 ): number {
   const fieldW = Math.min(width, Math.max(1, FLASH_FIELD_W));
   const fieldH = Math.min(height, Math.max(1, FLASH_FIELD_H));
+  const xs = windowStarts(width, fieldW, FLASH_FIELD_STRIDE);
+  const ys = windowStarts(height, fieldH, FLASH_FIELD_STRIDE);
   let worst = 0;
-  for (let y0 = 0; y0 + fieldH <= height; y0 += FLASH_FIELD_STRIDE) {
-    for (let x0 = 0; x0 + fieldW <= width; x0 += FLASH_FIELD_STRIDE) {
-      let flashing = 0;
-      let total = 0;
-      for (let y = y0; y < y0 + fieldH; y++) {
-        for (let x = x0; x < x0 + fieldW; x++) {
-          const idx = y * width + x;
-          const pl = peakLum[idx];
-          const vl = valleyLum[idx];
-          const dL = Math.abs(pl - vl);
-          const darker = Math.min(pl, vl);
-          if (dL >= FLASH_MAGNITUDE && darker < FLASH_DARK_STATE) {
-            flashing += 1;
-          }
-          total += 1;
-        }
-      }
-      if (total > 0) {
-        const frac = flashing / total;
-        if (frac > worst) {
-          worst = frac;
-        }
+  for (const y0 of ys) {
+    for (const x0 of xs) {
+      const frac = windowFlashFractionAt(peakLum, valleyLum, width, x0, y0, fieldW, fieldH);
+      if (frac > worst) {
+        worst = frac;
       }
     }
   }
@@ -440,14 +595,25 @@ function grainFloor(perFrame: FlashPerPixel): number {
 export function scoreFlashSafety(rgb: RgbFrames): FlashSafetyResult {
   const perFrame = decodeFlashFrames(rgb);
   const fps = rgb.fps;
-  const { width, height, lum, meanL, meanRed } = perFrame;
+  const { width, height, lum, red, u, v, meanL, meanRed } = perFrame;
+  const n = lum.length;
 
-  const generalFlashes = countFlashes(meanL, FLASH_MAGNITUDE, FLASH_DARK_STATE);
+  const fieldW = Math.min(width, Math.max(1, FLASH_FIELD_W));
+  const fieldH = Math.min(height, Math.max(1, FLASH_FIELD_H));
+  const xs = windowStarts(width, fieldW, FLASH_FIELD_STRIDE);
+  const ys = windowStarts(height, fieldH, FLASH_FIELD_STRIDE);
+
+  const lumSats = lum.map((plane) => buildIntegralImage(plane, width, height));
+  const redSats = red.map((plane) => buildIntegralImage(plane, width, height));
+  const uSats = u.map((plane) => buildIntegralImage(plane, width, height));
+  const vSats = v.map((plane) => buildIntegralImage(plane, width, height));
 
   let worstWindowArea = 0;
   let worstWindowStartMs = 0;
-  const areaQualified: FlashEvent[] = [];
-  for (const flash of generalFlashes) {
+
+  const globalGeneralFlashes = countFlashes(meanL, FLASH_MAGNITUDE, FLASH_DARK_STATE);
+  const globalAreaQualified: FlashEvent[] = [];
+  for (const flash of globalGeneralFlashes) {
     const frac = worstWindowFlashFraction(
       lum[flash.peakFrame],
       lum[flash.valleyFrame],
@@ -455,41 +621,112 @@ export function scoreFlashSafety(rgb: RgbFrames): FlashSafetyResult {
       height,
     );
     if (frac >= FLASH_AREA) {
-      areaQualified.push(flash);
+      globalAreaQualified.push(flash);
     }
     if (frac > worstWindowArea) {
       worstWindowArea = frac;
       worstWindowStartMs = Math.round((flash.midFrame / fps) * 1000);
     }
   }
-  const maxGeneral = maxFlashesPerSecond(areaQualified, fps);
+  let maxGeneral = maxFlashesPerSecond(globalAreaQualified, fps);
 
-  const redCandidates = countFlashes(meanRed, FLASH_MAGNITUDE, 1.0);
-  const redQualified: FlashEvent[] = [];
-  for (const flash of redCandidates) {
-    const peakU = mean([...perFrame.u[flash.peakFrame]]);
-    const peakV = mean([...perFrame.v[flash.peakFrame]]);
-    const valU = mean([...perFrame.u[flash.valleyFrame]]);
-    const valV = mean([...perFrame.v[flash.valleyFrame]]);
-    const chroma = Math.hypot(peakU - valU, peakV - valV);
-    if (chroma <= RED_CHROMA_CHANGE) {
+  const globalRedCandidates = countFlashes(meanRed, FLASH_MAGNITUDE, 1.0);
+  const globalRedQualified: FlashEvent[] = [];
+  for (const flash of globalRedCandidates) {
+    const peakU = mean([...u[flash.peakFrame]]);
+    const peakV = mean([...v[flash.peakFrame]]);
+    const valU = mean([...u[flash.valleyFrame]]);
+    const valV = mean([...v[flash.valleyFrame]]);
+    if (Math.hypot(peakU - valU, peakV - valV) <= RED_CHROMA_CHANGE) {
       continue;
     }
     const frac = worstWindowRedFraction(
-      perFrame.red[flash.peakFrame],
-      perFrame.red[flash.valleyFrame],
+      red[flash.peakFrame],
+      red[flash.valleyFrame],
       width,
       height,
     );
     if (frac >= FLASH_AREA) {
-      redQualified.push(flash);
+      globalRedQualified.push(flash);
     }
     if (frac > worstWindowArea) {
       worstWindowArea = frac;
       worstWindowStartMs = Math.round((flash.midFrame / fps) * 1000);
     }
   }
-  const maxRed = maxFlashesPerSecond(redQualified, fps);
+  let maxRed = maxFlashesPerSecond(globalRedQualified, fps);
+
+  const winLumSeries = Array.from<number>({ length: n }).fill(0);
+  const winRedSeries = Array.from<number>({ length: n }).fill(0);
+  for (const y0 of ys) {
+    for (const x0 of xs) {
+      for (let f = 0; f < n; f++) {
+        winLumSeries[f] = rectMean(lumSats[f], width, x0, y0, fieldW, fieldH);
+        winRedSeries[f] = rectMean(redSats[f], width, x0, y0, fieldW, fieldH);
+      }
+
+      const localGen = countFlashes(winLumSeries, FLASH_MAGNITUDE, FLASH_DARK_STATE);
+      if (localGen.length > 0) {
+        const localQualified: FlashEvent[] = [];
+        for (const flash of localGen) {
+          const frac = windowFlashFractionAt(
+            lum[flash.peakFrame],
+            lum[flash.valleyFrame],
+            width,
+            x0,
+            y0,
+            fieldW,
+            fieldH,
+          );
+          if (frac >= FLASH_AREA) {
+            localQualified.push(flash);
+          }
+          if (frac > worstWindowArea) {
+            worstWindowArea = frac;
+            worstWindowStartMs = Math.round((flash.midFrame / fps) * 1000);
+          }
+        }
+        const rate = maxFlashesPerSecond(localQualified, fps);
+        if (rate > maxGeneral) {
+          maxGeneral = rate;
+        }
+      }
+
+      const localRed = countFlashes(winRedSeries, FLASH_MAGNITUDE, 1.0);
+      if (localRed.length > 0) {
+        const localRedQual: FlashEvent[] = [];
+        for (const flash of localRed) {
+          const peakU = rectMean(uSats[flash.peakFrame], width, x0, y0, fieldW, fieldH);
+          const peakV = rectMean(vSats[flash.peakFrame], width, x0, y0, fieldW, fieldH);
+          const valU = rectMean(uSats[flash.valleyFrame], width, x0, y0, fieldW, fieldH);
+          const valV = rectMean(vSats[flash.valleyFrame], width, x0, y0, fieldW, fieldH);
+          if (Math.hypot(peakU - valU, peakV - valV) <= RED_CHROMA_CHANGE) {
+            continue;
+          }
+          const frac = windowRedFractionAt(
+            red[flash.peakFrame],
+            red[flash.valleyFrame],
+            width,
+            x0,
+            y0,
+            fieldW,
+            fieldH,
+          );
+          if (frac >= FLASH_AREA) {
+            localRedQual.push(flash);
+          }
+          if (frac > worstWindowArea) {
+            worstWindowArea = frac;
+            worstWindowStartMs = Math.round((flash.midFrame / fps) * 1000);
+          }
+        }
+        const rate = maxFlashesPerSecond(localRedQual, fps);
+        if (rate > maxRed) {
+          maxRed = rate;
+        }
+      }
+    }
+  }
 
   const rawFlashes = countFlashes(meanL, FLASH_DEADBAND, 1.0);
   const rawFlashesPerSec = maxFlashesPerSecond(rawFlashes, fps);
@@ -520,25 +757,14 @@ function worstWindowRedFraction(
 ): number {
   const fieldW = Math.min(width, Math.max(1, FLASH_FIELD_W));
   const fieldH = Math.min(height, Math.max(1, FLASH_FIELD_H));
+  const xs = windowStarts(width, fieldW, FLASH_FIELD_STRIDE);
+  const ys = windowStarts(height, fieldH, FLASH_FIELD_STRIDE);
   let worst = 0;
-  for (let y0 = 0; y0 + fieldH <= height; y0 += FLASH_FIELD_STRIDE) {
-    for (let x0 = 0; x0 + fieldW <= width; x0 += FLASH_FIELD_STRIDE) {
-      let flashing = 0;
-      let total = 0;
-      for (let y = y0; y < y0 + fieldH; y++) {
-        for (let x = x0; x < x0 + fieldW; x++) {
-          const idx = y * width + x;
-          if (peakRed[idx] !== valleyRed[idx]) {
-            flashing += 1;
-          }
-          total += 1;
-        }
-      }
-      if (total > 0) {
-        const frac = flashing / total;
-        if (frac > worst) {
-          worst = frac;
-        }
+  for (const y0 of ys) {
+    for (const x0 of xs) {
+      const frac = windowRedFractionAt(peakRed, valleyRed, width, x0, y0, fieldW, fieldH);
+      if (frac > worst) {
+        worst = frac;
       }
     }
   }
@@ -585,81 +811,248 @@ export type CouplingAttribution = {
   rawCrest: number | null;
 };
 
-function laggedPearson(delta: number[], curve: number[], lag: number): number {
-  const n = delta.length;
+function detrendLinear(series: number[]): number[] {
+  const n = series.length;
+  if (n < 3) {
+    return [...series];
+  }
+  const mx = (n - 1) / 2;
+  let my = 0;
+  for (let i = 0; i < n; i++) {
+    my += series[i];
+  }
+  my /= n;
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = i - mx;
+    num += dx * (series[i] - my);
+    den += dx * dx;
+  }
+  const slope = den > 1e-12 ? num / den : 0;
+  const intercept = my - slope * mx;
+  const out = Array.from<number>({ length: n });
+  for (let i = 0; i < n; i++) {
+    out[i] = series[i] - (intercept + slope * i);
+  }
+  return out;
+}
+
+function absDerivative(series: number[]): number[] {
+  const n = series.length;
+  if (n === 0) {
+    return [];
+  }
+  const out = Array.from<number>({ length: n });
+  out[0] = n > 1 ? Math.abs(series[1] - series[0]) : 0;
+  for (let i = 1; i < n; i++) {
+    out[i] = Math.abs(series[i] - series[i - 1]);
+  }
+  return out;
+}
+
+function laggedPearsonSigned(visual: number[], audio: number[], lag: number): number {
+  const n = Math.min(visual.length, audio.length);
   if (n < 4) {
+    return 0;
+  }
+  const start = Math.max(0, lag);
+  const end = Math.min(n, n + lag);
+  if (end - start < 4) {
     return 0;
   }
   const a: number[] = [];
   const b: number[] = [];
-  for (let f = lag; f < n; f++) {
-    a.push(delta[f]);
-    b.push(curve[f - lag]);
+  for (let f = start; f < end; f++) {
+    a.push(visual[f]);
+    b.push(audio[f - lag]);
   }
   return pearson(a, b);
 }
 
-function blockShuffle(series: number[], block: number, rng: () => number): number[] {
-  const blocks: number[][] = [];
-  for (let i = 0; i < series.length; i += block) {
-    blocks.push(series.slice(i, i + block));
+function phaseRandomize(series: number[], rng: () => number): number[] {
+  const n = series.length;
+  if (n < 4) {
+    return [...series];
   }
+  let m = 1;
+  while (m < n) {
+    m <<= 1;
+  }
+  const re = new Float64Array(m);
+  const im = new Float64Array(m);
+  for (let i = 0; i < n; i++) {
+    re[i] = series[i];
+  }
+  fftInPlace(re, im);
+  for (let k = 1; k < m / 2; k++) {
+    const phi = rng() * Math.PI * 2;
+    const c = Math.cos(phi);
+    const s = Math.sin(phi);
+    const r = re[k];
+    const j = im[k];
+    re[k] = r * c - j * s;
+    im[k] = r * s + j * c;
+    re[m - k] = re[k];
+    im[m - k] = -im[k];
+  }
+  for (let k = 0; k < m; k++) {
+    im[k] = -im[k];
+  }
+  fftInPlace(re, im);
+  const out = Array.from<number>({ length: n });
+  const invM = 1 / m;
+  for (let i = 0; i < n; i++) {
+    out[i] = re[i] * invM;
+  }
+  return out;
+}
 
-  for (let i = blocks.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    const tmp = blocks[i];
-    blocks[i] = blocks[j];
-    blocks[j] = tmp;
-  }
-  const out: number[] = [];
-  for (const b of blocks) {
-    for (const v of b) {
-      out.push(v);
+function lagWindowForFps(fps: number): { minLag: number; maxLag: number } {
+  const minLag = -Math.max(1, Math.round(fps * 0.067));
+  const maxLag = Math.max(2, Math.round(fps * 0.2));
+  return { maxLag, minLag };
+}
+
+function bestCouplingScore(
+  deltaDetrended: number[],
+  meanLDetrended: number[] | null,
+  audioDetrended: number[],
+  audioDerivDetrended: number[],
+  minLag: number,
+  maxLag: number,
+  preferLight: boolean,
+): { r: number; bestLag: number } {
+  let bestR = -2;
+  let bestLag = 0;
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    const rLevel = laggedPearsonSigned(deltaDetrended, audioDetrended, lag);
+    const rDeriv = laggedPearsonSigned(deltaDetrended, audioDerivDetrended, lag);
+    let r = Math.max(rLevel, rDeriv);
+    if (meanLDetrended && meanLDetrended.length >= deltaDetrended.length) {
+      const rLight = laggedPearsonSigned(meanLDetrended, audioDetrended, lag);
+      r = preferLight ? Math.max(rLight, r) : Math.max(r, rLight);
+    }
+    if (r > bestR) {
+      bestR = r;
+      bestLag = lag;
     }
   }
-  return out.slice(0, series.length);
+  return { bestLag, r: bestR > -1.5 ? bestR : 0 };
+}
+
+function phaseRandomizedNull(
+  deltaDetrended: number[],
+  meanLDetrended: number[] | null,
+  audioDetrended: number[],
+  fps: number,
+  preferLight: boolean,
+  seedOffset = 0,
+): number[] {
+  const { minLag, maxLag } = lagWindowForFps(fps);
+  const rng = mulberry32((NULL_SEED + seedOffset) >>> 0);
+  const dist: number[] = [];
+  for (let i = 0; i < NULL_N; i++) {
+    const surr = phaseRandomize(audioDetrended, rng);
+    const surrDet = detrendLinear(surr);
+    const surrDerivDet = detrendLinear(absDerivative(surr));
+    dist.push(
+      bestCouplingScore(
+        deltaDetrended,
+        meanLDetrended,
+        surrDet,
+        surrDerivDet,
+        minLag,
+        maxLag,
+        preferLight,
+      ).r,
+    );
+  }
+  return dist;
 }
 
 export type CouplingInput = {
   delta: number[];
+  meanL?: number[];
   audio: CosmosAudio;
   fps: number;
   intent: RenderIntent | null;
 };
 
 export function scoreCoupling(input: CouplingInput): CouplingResult {
-  const { delta, audio, fps, intent } = input;
+  const { delta, meanL, audio, fps, intent } = input;
 
   let intentDeclaredBand: IntentBand | null = null;
+  let preferLight = false;
   if (intent) {
     const structuralBinding = intent.bindings.find((bnd) => STRUCTURAL_AXES.includes(bnd.axis));
     if (structuralBinding) {
       intentDeclaredBand = structuralBinding.band;
+    } else {
+      const lightBinding = intent.bindings.find((bnd) => LIGHT_AXES.includes(bnd.axis));
+      if (lightBinding) {
+        intentDeclaredBand = lightBinding.band;
+        preferLight = true;
+      }
     }
   }
   const headlineBand: IntentBand = intentDeclaredBand ?? "energy";
 
   const curveFull = resampleToFrames(bandCurve(audio, headlineBand), delta.length, fps);
-  const lag = lagFramesFor(headlineBand);
-  const lagMs = Math.round((lag / fps) * 1000);
+  const deltaDet = detrendLinear(delta);
+  const meanLDet =
+    meanL && meanL.length >= delta.length ? detrendLinear(meanL.slice(0, delta.length)) : null;
+  const curveDet = detrendLinear(curveFull);
+  const curveDerivDet = detrendLinear(absDerivative(curveFull));
+  const { minLag, maxLag } = lagWindowForFps(fps);
 
-  const coupling = laggedPearson(delta, curveFull, lag);
+  const obs = bestCouplingScore(
+    deltaDet,
+    meanLDet,
+    curveDet,
+    curveDerivDet,
+    minLag,
+    maxLag,
+    preferLight,
+  );
+  const coupling = obs.r;
+  const lag = obs.bestLag;
+  const lagMs = Math.round((lag / fps) * 1000);
 
   const eCurve = resampleToFrames(audio.energyCurve, delta.length, fps);
   const bCurve = resampleToFrames(audio.bassCurve, delta.length, fps);
   const fCurve = resampleToFrames(audio.fluxCurve ?? [], delta.length, fps);
   const diagnostics = {
-    bass: laggedPearson(delta, bCurve, lagFramesFor("bass")),
-    energy: laggedPearson(delta, eCurve, lagFramesFor("energy")),
-    flux: laggedPearson(delta, fCurve, lagFramesFor("flux")),
+    bass: bestCouplingScore(
+      deltaDet,
+      meanLDet,
+      detrendLinear(bCurve),
+      detrendLinear(absDerivative(bCurve)),
+      minLag,
+      maxLag,
+      false,
+    ).r,
+    energy: bestCouplingScore(
+      deltaDet,
+      meanLDet,
+      detrendLinear(eCurve),
+      detrendLinear(absDerivative(eCurve)),
+      minLag,
+      maxLag,
+      false,
+    ).r,
+    flux: bestCouplingScore(
+      deltaDet,
+      meanLDet,
+      detrendLinear(fCurve),
+      detrendLinear(absDerivative(fCurve)),
+      minLag,
+      maxLag,
+      false,
+    ).r,
   };
 
-  const rng = mulberry32(NULL_SEED);
-  const nullDist: number[] = [];
-  for (let i = 0; i < NULL_N; i++) {
-    const shuffled = blockShuffle(curveFull, NULL_BLOCK, rng);
-    nullDist.push(laggedPearson(delta, shuffled, lag));
-  }
+  const nullDist = phaseRandomizedNull(deltaDet, meanLDet, curveDet, fps, preferLight, 0);
   const nullMean = mean(nullDist);
   let nullVar = 0;
   for (const x of nullDist) {
@@ -707,7 +1100,7 @@ export function scoreCoupling(input: CouplingInput): CouplingResult {
     intentDeclaredBand,
     lagFrames: lag,
     lagMs,
-    nullDesc: `block-shuffle (block=${NULL_BLOCK}f), mulberry32 seed=0x${NULL_SEED.toString(16)}, N=${NULL_N}; alive>=P${ALIVE_PERCENTILE} (~${100 - ALIVE_PERCENTILE}% FP), weak>=P${WEAK_PERCENTILE}`,
+    nullDesc: `detrended phase-randomized FFT (lag [${minLag}..+${maxLag}]f, level+|da/dt|), mulberry32 seed=0x${NULL_SEED.toString(16)}, N=${NULL_N}; alive>=P${ALIVE_PERCENTILE} (~${100 - ALIVE_PERCENTILE}% FP), weak>=P${WEAK_PERCENTILE}`,
     pictureActivity,
     provisionalThresholds: { alive: aliveCut, weak: weakCut },
     verdict,
@@ -733,7 +1126,11 @@ function findDeadZones(
     if (audioEnergy < DEAD_ENERGY) {
       continue;
     }
-    const winCoupling = laggedPearson(winDelta, winCurve, Math.min(lag, windowFrames - 2));
+    const maxLag = Math.min(lag, windowFrames - 4);
+    const winCoupling = Math.max(
+      laggedPearsonSigned(winDelta, winCurve, maxLag),
+      laggedPearsonSigned(winDelta, absDerivative(winCurve), maxLag),
+    );
     if (winCoupling < aliveCut) {
       const startMs = Math.round((start / fps) * 1000);
       const endMs = Math.round((end / fps) * 1000);
@@ -743,6 +1140,45 @@ function findDeadZones(
     }
   }
   return zones;
+}
+
+function highMassCeiling(curve: number[]): number {
+  if (curve.length === 0) {
+    return 0;
+  }
+  let max = 0;
+  for (const x of curve) {
+    if (x > max) {
+      max = x;
+    }
+  }
+  if (max <= 1e-9) {
+    return 0;
+  }
+  const ceil = 0.95 * max;
+  let above = 0;
+  for (const x of curve) {
+    if (x >= ceil) {
+      above += 1;
+    }
+  }
+  return above / curve.length;
+}
+
+function clipCurveCrest(curve: number[]): number {
+  if (curve.length === 0) {
+    return 0;
+  }
+  let max = 0;
+  let sumSq = 0;
+  for (const x of curve) {
+    if (x > max) {
+      max = x;
+    }
+    sumSq += x * x;
+  }
+  const rms = Math.sqrt(sumSq / curve.length);
+  return rms > 1e-9 ? max / rms : 0;
 }
 
 function attribute(
@@ -762,6 +1198,8 @@ function attribute(
   }
 
   const tail = lowMassTail(curve);
+  const ceiling = highMassCeiling(curve);
+  const clipCrest = clipCurveCrest(curve);
   const rawCrest = rawCrestFor(rawHint, headlineBand);
 
   if (rawCrest !== null && rawCrest < RAW_CREST_FLAT) {
@@ -773,12 +1211,16 @@ function attribute(
     };
   }
 
-  if (rawCrest !== null && rawCrest >= RAW_CREST_FLAT && tail >= LOW_MASS_CRUSHED) {
+  if (
+    (rawCrest !== null && rawCrest >= RAW_CREST_FLAT && tail >= LOW_MASS_CRUSHED) ||
+    ceiling >= LOW_MASS_CRUSHED ||
+    (clipCrest > 0 && clipCrest < 1.15)
+  ) {
     return {
       attributedLayer: 1,
       lowMassTail: tail,
       rawCrest,
-      reason: `low coupling (z=${couplingZ.toFixed(2)}); raw crest ${rawCrest.toFixed(2)} dynamic but normalized curve crushed (${(tail * 100).toFixed(0)}% low-mass tail) — the normalizer flattened it (Layer 1: prime flattener)`,
+      reason: `low coupling (z=${couplingZ.toFixed(2)}); normalized curve compressed (low-tail ${(tail * 100).toFixed(0)}%, ceiling ${(ceiling * 100).toFixed(0)}%, clip crest ${clipCrest.toFixed(2)}) — the normalizer flattened it (Layer 1: prime flattener)`,
     };
   }
 
@@ -943,24 +1385,50 @@ export function checkIntent(input: IntentCheckInput): IntentCheckResult {
     }
   }
 
-  const bandList: IntentBand[] = ["energy", "bass", "mid", "treble", "flux"];
-  const bindings: IntentBindingCheck[] = intent.bindings.map((bnd) => {
-    const claimed = laggedPearson(
-      delta,
-      resampleToFrames(bandCurve(audio, bnd.band), delta.length, fps),
-      lagFramesFor(bnd.band),
+  const bandList: IntentBand[] = ["energy", "sub", "bass", "mid", "treble", "air", "flux"];
+  const deltaDet = detrendLinear(delta);
+  const meanLDet =
+    meanL.length >= delta.length ? detrendLinear(meanL.slice(0, delta.length)) : null;
+  const { minLag, maxLag } = lagWindowForFps(fps);
+
+  const bindings: IntentBindingCheck[] = intent.bindings.map((bnd, idx) => {
+    const preferLight = LIGHT_AXES.includes(bnd.axis);
+    const curve = resampleToFrames(bandCurve(audio, bnd.band), delta.length, fps);
+    const curveDet = detrendLinear(curve);
+    const claimed = bestCouplingScore(
+      deltaDet,
+      meanLDet,
+      curveDet,
+      detrendLinear(absDerivative(curve)),
+      minLag,
+      maxLag,
+      preferLight,
+    ).r;
+    const nullDist = phaseRandomizedNull(
+      deltaDet,
+      meanLDet,
+      curveDet,
+      fps,
+      preferLight,
+      (idx + 1) * 97,
     );
+    const pct = percentileOf(claimed, nullDist);
 
     let maxOther = -2;
     for (const other of bandList) {
       if (other === bnd.band) {
         continue;
       }
-      const r = laggedPearson(
-        delta,
-        resampleToFrames(bandCurve(audio, other), delta.length, fps),
-        lagFramesFor(other),
-      );
+      const otherCurve = resampleToFrames(bandCurve(audio, other), delta.length, fps);
+      const r = bestCouplingScore(
+        deltaDet,
+        meanLDet,
+        detrendLinear(otherCurve),
+        detrendLinear(absDerivative(otherCurve)),
+        minLag,
+        maxLag,
+        preferLight,
+      ).r;
       if (r > maxOther) {
         maxOther = r;
       }
@@ -971,12 +1439,12 @@ export function checkIntent(input: IntentCheckInput): IntentCheckResult {
       actualCoupling: claimed,
       axis: bnd.axis,
       band: bnd.band,
-      couplingPercentile: 0,
+      couplingPercentile: Number(pct.toFixed(1)),
       discriminates: claimed >= maxOther,
       discriminatesConfidence: "low-confidence on short clips",
       element: bnd.element,
       intendedStrength: bnd.intendedStrength,
-      pass: claimed >= floor,
+      pass: claimed >= floor && pct >= WEAK_PERCENTILE,
     };
   });
 
@@ -1181,16 +1649,17 @@ export function scoreBeatReactivity(input: BeatReactivityInput): BeatReactivity 
   };
 }
 
-export const ARC_ANCHOR_PCTS = [0.05, 0.25, 0.5, 0.75, 0.95] as const;
+export const ARC_ANCHOR_PCTS = [0.05, 0.24, 0.44, 0.63, 0.82] as const;
 const ARC_COLOR_WEIGHT = 0.25;
-const ARC_FLOOR = 0.29;
+const ARC_FLOOR = 0.22;
 
-const ARC_REGION_FLOOR = 0.5;
+const ARC_REGION_FLOOR = 0.36;
 
-const ARC_PRESENCE_STRIKING = 0.4;
+export const ARC_PRESENCE_STRIKING = 0.22;
 const ARC_WINDOW_DIV = 3;
 const ARC_WINDOW_STRIDE_DIV = 2;
 const ARC_MIN_FRAMES = 10;
+const ARC_ANCHOR_HALF_WIN = 3;
 
 const ARC_HUE_BINS = 8;
 const ARC_SAT_BINS = 4;
@@ -1281,7 +1750,7 @@ function sobelMap(plane: Float32Array, width: number, height: number): Float32Ar
         plane[i + width - 1] +
         2 * plane[i + width] +
         plane[i + width + 1];
-      out[i] = Math.hypot(gx, gy);
+      out[i] = Math.hypot(gx, gy) / 4;
     }
   }
   return out;
@@ -1409,6 +1878,25 @@ function hsvHistogramWindow(
   return hist;
 }
 
+function averageRgbRange(frames: Float32Array[], lo: number, hi: number): Float32Array {
+  const start = Math.max(0, Math.min(frames.length - 1, lo));
+  const end = Math.max(start, Math.min(frames.length - 1, hi));
+  const len = frames[start].length;
+  const out = new Float32Array(len);
+  const count = end - start + 1;
+  for (let f = start; f <= end; f++) {
+    const fr = frames[f];
+    for (let i = 0; i < len; i++) {
+      out[i] += fr[i];
+    }
+  }
+  const inv = 1 / count;
+  for (let i = 0; i < len; i++) {
+    out[i] *= inv;
+  }
+  return out;
+}
+
 function bestSubWindowChange(
   lumaA: Float32Array,
   lumaB: Float32Array,
@@ -1422,9 +1910,11 @@ function bestSubWindowChange(
   const w = Math.max(1, Math.min(width, Math.round(width / ARC_WINDOW_DIV)));
   const h = Math.max(1, Math.min(height, Math.round(height / ARC_WINDOW_DIV)));
   const stride = Math.max(1, Math.round(Math.min(w, h) / ARC_WINDOW_STRIDE_DIV));
+  const xs = windowStarts(width, w, stride);
+  const ys = windowStarts(height, h, stride);
   let best = 0;
-  for (let y0 = 0; y0 + h <= height; y0 += stride) {
-    for (let x0 = 0; x0 + w <= width; x0 += stride) {
+  for (const y0 of ys) {
+    for (const x0 of xs) {
       const grayMad = madFloatWindow(lumaA, lumaB, width, x0, y0, w, h);
       const edgeMad = madFloatWindow(edgeA, edgeB, width, x0, y0, w, h);
       const colorDist = bhattacharyya(
@@ -1475,9 +1965,13 @@ export function scoreArc(input: ArcInput): ArcResult {
   }
 
   const anchorFrames = anchorPcts.map((p) => Math.min(n - 1, Math.max(0, Math.round(p * (n - 1)))));
-  const luma = anchorFrames.map((idx) => arcLumaPlane(frames[idx], width, height));
+  const halfWin = n >= 20 ? ARC_ANCHOR_HALF_WIN : 0;
+  const avgFrames = anchorFrames.map((idx) =>
+    averageRgbRange(frames, idx - halfWin, idx + halfWin),
+  );
+  const luma = avgFrames.map((fr) => arcLumaPlane(fr, width, height));
   const edges = luma.map((plane) => sobelMap(plane, width, height));
-  const hists = anchorFrames.map((idx) => hsvHistogram(frames[idx], width, height));
+  const hists = avgFrames.map((fr) => hsvHistogram(fr, width, height));
 
   const segments: ArcSegmentChange[] = [];
   for (let k = 0; k < anchorFrames.length - 1; k++) {
@@ -1492,8 +1986,15 @@ export function scoreArc(input: ArcInput): ArcResult {
     });
   }
 
+  const lastIdx = anchorFrames.length - 1;
+  const netSpan =
+    madFloat(luma[0], luma[lastIdx]) +
+    madFloat(edges[0], edges[lastIdx]) +
+    ARC_COLOR_WEIGHT * bhattacharyya(hists[0], hists[lastIdx]);
+
   const combinedList = segments.map((s) => s.combined);
-  const wholeClipChange = mean(combinedList);
+  const adjacentMean = mean(combinedList);
+  const wholeClipChange = Math.max(adjacentMean, netSpan * 0.72);
   const minSegmentChange = Math.min(...combinedList);
 
   let bestWindowChange = 0;
@@ -1503,14 +2004,27 @@ export function scoreArc(input: ArcInput): ArcResult {
       luma[k + 1],
       edges[k],
       edges[k + 1],
-      frames[anchorFrames[k]],
-      frames[anchorFrames[k + 1]],
+      avgFrames[k],
+      avgFrames[k + 1],
       width,
       height,
     );
     if (w > bestWindowChange) {
       bestWindowChange = w;
     }
+  }
+  const netWindow = bestSubWindowChange(
+    luma[0],
+    luma[lastIdx],
+    edges[0],
+    edges[lastIdx],
+    avgFrames[0],
+    avgFrames[lastIdx],
+    width,
+    height,
+  );
+  if (netWindow * 0.85 > bestWindowChange) {
+    bestWindowChange = netWindow * 0.85;
   }
 
   const evolving = wholeClipChange >= ARC_FLOOR || bestWindowChange >= ARC_REGION_FLOOR;
@@ -1537,13 +2051,31 @@ export function scoreArc(input: ArcInput): ArcResult {
         dropSegment = segments.length - 1;
       }
     }
-    const dropSegmentChange = segments[dropSegment]?.combined ?? 0;
+
+    const preStart = Math.max(0, Math.round(((intent.dropMs - 2000) / 1000) * fps));
+    const preEnd = Math.max(preStart, Math.round(((intent.dropMs - 500) / 1000) * fps));
+    const postStart = Math.min(n - 1, Math.max(0, Math.round((intent.dropMs / 1000) * fps)));
+    const postEnd = Math.min(
+      n - 1,
+      Math.max(postStart, Math.round(((intent.dropMs + 2000) / 1000) * fps)),
+    );
+    const preAvg = averageRgbRange(frames, preStart, preEnd);
+    const postAvg = averageRgbRange(frames, postStart, postEnd);
+    const preLuma = arcLumaPlane(preAvg, width, height);
+    const postLuma = arcLumaPlane(postAvg, width, height);
+    const directDropChange =
+      madFloat(preLuma, postLuma) +
+      madFloat(sobelMap(preLuma, width, height), sobelMap(postLuma, width, height)) +
+      ARC_COLOR_WEIGHT *
+        bhattacharyya(hsvHistogram(preAvg, width, height), hsvHistogram(postAvg, width, height));
+
+    const dropSegmentChange = Math.max(segments[dropSegment]?.combined ?? 0, directDropChange);
     intentArc = {
       declared: true,
       dropMs: intent.dropMs,
       dropSegment,
       dropSegmentChange,
-      meetsArc: dropSegmentChange >= wholeClipChange,
+      meetsArc: dropSegmentChange >= adjacentMean * 0.9,
     };
   }
 
@@ -1900,10 +2432,14 @@ export function analyzeMotion(target: string, options: AnalyzeMotionOptions = {}
   const unreliable = Math.abs(probedFps - 30) > 0.5;
   const reportFps = probedFps;
 
-  const beatPullRaw = scoreBeatPull(gray.frames);
+  const beatPullRaw = scoreBeatPull(gray.frames, {
+    fps: reportFps,
+    height: GATE_H,
+    width: GATE_W,
+  });
   const beatPull = { ...beatPullRaw, deterministic: true as const, hard: true as const };
 
-  const delta = structuralDelta(gray.frames, { smoothFrames: 1 });
+  const delta = structuralDelta(gray.frames, { smoothFrames: 0 });
 
   const rgb = extractRgbFrames(video, { height: FLASH_H, probeFps: true, width: FLASH_W });
   const flashSafety = scoreFlashSafety(rgb);
@@ -1966,6 +2502,7 @@ export function analyzeMotion(target: string, options: AnalyzeMotionOptions = {}
       delta,
       fps: reportFps,
       intent,
+      meanL: perFrame.meanL,
     });
     beatReactivity = scoreBeatReactivity({
       audio,

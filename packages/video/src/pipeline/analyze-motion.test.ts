@@ -5,6 +5,7 @@ import { type CosmosAudio, type EnergySample } from "../remotion/types";
 import { type RgbFrames } from "./frames";
 import { type RenderIntent, RENDER_INTENT_SCHEMA } from "./intent";
 import {
+  ARC_PRESENCE_STRIKING,
   checkIntent,
   scoreArc,
   scoreBeatReactivity,
@@ -557,8 +558,9 @@ assert.ok(
   `presence-quiet: whole-frame mean must sit below the floor (got ${quietBare.wholeClipChange.toFixed(3)})`,
 );
 assert.ok(
-  quietBare.bestWindowChange >= 0.4 && quietBare.bestWindowChange < quietBare.regionFloor,
-  `presence-quiet: region read must land in the striking band [0.4, ${quietBare.regionFloor}) (got ${quietBare.bestWindowChange.toFixed(3)})`,
+  quietBare.bestWindowChange >= ARC_PRESENCE_STRIKING &&
+    quietBare.bestWindowChange < quietBare.regionFloor,
+  `presence-quiet: region read must land in the striking band [${ARC_PRESENCE_STRIKING}, ${quietBare.regionFloor}) (got ${quietBare.bestWindowChange.toFixed(3)})`,
 );
 
 assert.equal(
@@ -743,3 +745,101 @@ console.log(
 console.log(
   "✓ spatial seam: a hard row/column discontinuity (incl. a half-width negative-x-ray cut) warns at the right position, a smooth grained field does NOT, and a 2-frame transient never trips the persistence guard",
 );
+
+const smallPatchFrame = (vHot: number, vRest: number): Float32Array => {
+  const f = new Float32Array(PIX * 3);
+  for (let y = 0; y < FH; y++) {
+    for (let x = 0; x < FW; x++) {
+      const inPatch = x >= 20 && x < 40 && y >= 40 && y < 56;
+      const v = inPatch ? vHot : vRest;
+      const idx = (y * FW + x) * 3;
+      f[idx] = v;
+      f[idx + 1] = v;
+      f[idx + 2] = v;
+    }
+  }
+  return f;
+};
+const localizedStrobe = wrapRgb(
+  Array.from({ length: FRAMES }, (_, t) =>
+    Math.floor(t / 3) % 2 === 0 ? smallPatchFrame(HOT, 25) : smallPatchFrame(COLD, 25),
+  ),
+);
+const localizedR = scoreFlashSafety(localizedStrobe);
+assert.equal(
+  localizedR.unsafe,
+  true,
+  "a localized 10-degree patch strobe (~4.4% frame area) must be caught as UNSAFE",
+);
+
+const stepperCurve = makeCurve(clipMs, (ms) => 0.5 + 0.45 * Math.sin((2 * Math.PI * ms) / 345));
+const stepperSamples = Array.from(
+  { length: DELTA_LEN },
+  (_, f) => 0.5 + 0.45 * Math.sin((2 * Math.PI * ((f / FPS) * 1000)) / 345),
+);
+const materialDelta = stepperSamples.map((v, i) =>
+  i === 0 ? Math.abs(stepperSamples[1] - v) : Math.abs(v - stepperSamples[i - 1]),
+);
+const materialCoupling = scoreCoupling({
+  audio: audioFrom(stepperCurve, { raw: { bass: 3, mid: 3, treble: 3 } }),
+  delta: materialDelta,
+  fps: FPS,
+  intent: null,
+});
+assert.equal(
+  materialCoupling.verdict,
+  "alive",
+  "Doctrine-7 periodic material pulse (delta=|da/dt|) must score ALIVE",
+);
+
+const breakdownCurve = makeCurve(clipMs, (ms) =>
+  ms < clipMs / 2
+    ? 0.1 + 0.03 * Math.sin(ms / 60)
+    : 0.85 + 0.08 * Math.sin((2 * Math.PI * ms) / 345),
+);
+const linearRampDelta = Array.from({ length: DELTA_LEN }, (_, f) => 0.02 + 0.2 * (f / DELTA_LEN));
+const rampCoupling = scoreCoupling({
+  audio: audioFrom(breakdownCurve, { raw: { bass: 4, mid: 3, treble: 3 } }),
+  delta: linearRampDelta,
+  fps: FPS,
+  intent: null,
+});
+assert.equal(
+  rampCoupling.verdict,
+  "dead",
+  "audio-deaf linear ramp against breakdown->drop must read DEAD, not P100",
+);
+
+const intentWithLiveBinding = checkIntent({
+  audio: audioFrom(pulsingCurve, { raw: { bass: 3, mid: 3, treble: 3 } }),
+  delta: aliveDelta,
+  fps: FPS,
+  intent: intentAt(DROP_MS),
+  meanL: meanLBurst,
+});
+assert.ok(
+  intentWithLiveBinding.bindings[0].couplingPercentile >= 95,
+  "checkIntent must populate real couplingPercentile for reactive bindings",
+);
+
+const slowCrescendo = wrapRgb(
+  Array.from({ length: ARC_FRAMES }, (_, t) => grayFrame(25 + Math.round((t / ARC_FRAMES) * 145))),
+);
+const crescendoArc = scoreArc({ fps: FPS, intent: null, rgb: slowCrescendo });
+assert.equal(
+  crescendoArc.verdict,
+  "evolving",
+  "a slow atmospheric crescendo without hard edges must read EVOLVING via net span",
+);
+
+const deadWithCloseCard = wrapRgb(
+  Array.from({ length: ARC_FRAMES }, (_, t) => {
+    const prog = t / ARC_FRAMES;
+    if (prog >= 0.88) {
+      return arcBandFrame(Math.floor(ARC_FRAMES * 0.5));
+    }
+    return arcStaticBars(t);
+  }),
+);
+const closeCardArc = scoreArc({ fps: FPS, intent: null, rgb: deadWithCloseCard });
+assert.equal(closeCardArc.verdict, "dead", "CloseCard at 88..100% must never rescue a dead shader");

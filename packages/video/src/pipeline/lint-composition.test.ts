@@ -77,3 +77,38 @@ console.log(
 console.log(
   "✓ motion-lint: flags no-constant-base + audio-exceeds-clock + laundered audio-tainted-phase (uniform-bag rename); passes the audio-free clock, the dominant-base bend, and a dominated laundered phase",
 );
+
+const zeroClockLocal = lintComposition(
+  ["void main() {", "  float off = u_bass * 2.0;", "  uv += off;", "}"].join("\n"),
+);
+assert.ok(zeroClockLocal.length >= 1, "zero-clock audio local feeding uv += off must be flagged");
+
+const twoHopTaint = lintComposition(
+  [
+    "void main() {",
+    "  float a = u_kickHit * 1.5;",
+    "  float b = a * 0.8;",
+    "  p.x -= b;",
+    "}",
+  ].join("\n"),
+);
+assert.ok(twoHopTaint.length >= 1, "2-hop transitive audio taint into p.x -= b must be flagged");
+
+const multilineStmt = lintComposition(
+  ["void main() {", "  uv", "    +=", "    vec2(u_bass * 0.5, 0.0);", "}"].join("\n"),
+);
+assert.ok(multilineStmt.length >= 1, "Prettier-wrapped multi-line translation must be flagged");
+
+const blockCommented = lintComposition("/* float drift = u_audioSwell * 2.0; */\nfloat x = 1.0;");
+assert.equal(blockCommented.length, 0, "block-commented audio drift must be ignored");
+
+const inlineSampling = lintComposition("void main() { float n = fbm(p + u_bass * 0.5, 4); }");
+assert.ok(inlineSampling.length >= 1, "inline audio offset in fbm(p + u_bass) must be flagged");
+
+const flowBendNotClock = lintComposition(
+  "void main() { float drift = u_flowBend * 1.0 + u_bass * 0.5; }",
+);
+assert.ok(
+  flowBendNotClock.some((f) => f.reason === "no-constant-base"),
+  "u_flowBend must not be whitelisted as a constant clock",
+);
