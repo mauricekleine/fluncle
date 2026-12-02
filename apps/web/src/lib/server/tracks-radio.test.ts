@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type RadioScheduleEntry, resolveRadioSlot } from "../radio-schedule";
-import { getRadioScheduleAnchor, getRandomRadioTrack } from "./tracks";
+import {
+  type RadioScheduleEntry,
+  radioScheduleFingerprint,
+  resolveRadioSlot,
+} from "../radio-schedule";
+import { getRadioEligibleTracks, getRadioScheduleAnchor, getRandomRadioTrack } from "./tracks";
 
 const execute = vi.hoisted(() => vi.fn());
 
@@ -164,16 +168,19 @@ describe("getRadioScheduleAnchor", () => {
   const TRACK_A: RadioScheduleEntry = {
     logId: "001.1.1A",
     observationDurationMs: 50_000,
+    observationGeneratedAt: "2026-06-08T00:00:00.000Z",
     trackId: "track-a",
   };
   const TRACK_B: RadioScheduleEntry = {
     logId: "002.1.1B",
     observationDurationMs: 50_000,
+    observationGeneratedAt: "2026-06-09T00:00:00.000Z",
     trackId: "track-b",
   };
   const TRACK_C: RadioScheduleEntry = {
     logId: "003.1.1C",
     observationDurationMs: 25_000,
+    observationGeneratedAt: "2026-06-10T00:00:00.000Z",
     trackId: "track-c",
   };
 
@@ -201,9 +208,9 @@ describe("getRadioScheduleAnchor", () => {
     });
 
     const grown = [TRACK_A, TRACK_B, TRACK_C];
-    const nextVersion = "3:2026-06-10T00:00:00.000Z";
+    const nextVersion = radioScheduleFingerprint(grown);
 
-    const atGrowth = await getRadioScheduleAnchor(nextVersion, grown, 1_040_000);
+    const atGrowth = await getRadioScheduleAnchor(grown, 1_040_000);
     expect(atGrowth.epochMs).toBe(1_000_000);
     expect(atGrowth.version).toBe("2:2026-06-09T00:00:00.000Z");
     expect(atGrowth.cutoverEpochMs).toBe(1_100_000);
@@ -214,7 +221,7 @@ describe("getRadioScheduleAnchor", () => {
     expect(slotAtGrowth?.offsetMs).toBe(40_000);
     expect(slotAtGrowth?.next.trackId).toBe("track-b");
 
-    const beforeCutover = await getRadioScheduleAnchor(nextVersion, grown, 1_099_999);
+    const beforeCutover = await getRadioScheduleAnchor(grown, 1_099_999);
     expect(beforeCutover.epochMs).toBe(1_000_000);
     expect(beforeCutover.version).toBe("2:2026-06-09T00:00:00.000Z");
     expect(beforeCutover.cutoverEpochMs).toBe(1_100_000);
@@ -228,7 +235,7 @@ describe("getRadioScheduleAnchor", () => {
     expect(slotBeforeCutover?.offsetMs).toBe(49_999);
     expect(slotBeforeCutover?.next.trackId).toBe("track-a");
 
-    const atCutover = await getRadioScheduleAnchor(nextVersion, grown, 1_100_000);
+    const atCutover = await getRadioScheduleAnchor(grown, 1_100_000);
     expect(atCutover.epochMs).toBe(1_100_000);
     expect(atCutover.version).toBe(nextVersion);
     expect(atCutover.cutoverEpochMs).toBeUndefined();
@@ -259,15 +266,15 @@ describe("getRadioScheduleAnchor", () => {
     });
 
     const initial = [TRACK_A, TRACK_B];
-    const matched = await getRadioScheduleAnchor("2:2026-06-09T00:00:00.000Z", initial, 1_010_000);
+    const matched = await getRadioScheduleAnchor(initial, 1_010_000);
     expect(matched.epochMs).toBe(1_000_000);
     expect(matched.version).toBe("2:2026-06-09T00:00:00.000Z");
     expect(readStored()?.version).not.toBe("2:2026-06-09T00:00:00.000Z");
 
     const grown = [TRACK_A, TRACK_B, TRACK_C];
-    const nextVersion = "3:2026-06-10T00:00:00.000Z";
+    const nextVersion = radioScheduleFingerprint(grown);
 
-    const atGrowth = await getRadioScheduleAnchor(nextVersion, grown, 1_040_000);
+    const atGrowth = await getRadioScheduleAnchor(grown, 1_040_000);
     expect(atGrowth.epochMs).toBe(1_000_000);
     expect(atGrowth.version).toBe("2:2026-06-09T00:00:00.000Z");
     expect(atGrowth.cutoverEpochMs).toBe(1_100_000);
@@ -280,7 +287,7 @@ describe("getRadioScheduleAnchor", () => {
     expect(slotBeforeCutover?.current.trackId).toBe("track-b");
     expect(slotBeforeCutover?.offsetMs).toBe(49_999);
 
-    const atCutover = await getRadioScheduleAnchor(nextVersion, grown, 1_100_000);
+    const atCutover = await getRadioScheduleAnchor(grown, 1_100_000);
     expect(atCutover.epochMs).toBe(1_100_000);
     expect(atCutover.version).toBe(nextVersion);
     const slotAtCutover = resolveRadioSlot(
@@ -290,5 +297,113 @@ describe("getRadioScheduleAnchor", () => {
     );
     expect(slotAtCutover?.current.trackId).toBe("track-a");
     expect(slotAtCutover?.offsetMs).toBe(0);
+  });
+
+  it("derives the persisted fingerprint from the single catalogue read so interleaved eligibility never drops C after cutover", async () => {
+    const catalogueRows = [
+      {
+        log_id: TRACK_A.logId,
+        observation_duration_ms: TRACK_A.observationDurationMs,
+        observation_generated_at: TRACK_A.observationGeneratedAt,
+        track_id: TRACK_A.trackId,
+      },
+      {
+        log_id: TRACK_B.logId,
+        observation_duration_ms: TRACK_B.observationDurationMs,
+        observation_generated_at: TRACK_B.observationGeneratedAt,
+        track_id: TRACK_B.trackId,
+      },
+    ];
+    let scheduleRow: { epoch_ms: number; version: string } | undefined;
+
+    execute.mockReset();
+    execute.mockImplementation(async (query: { args?: unknown[]; sql: string }) => {
+      if (query.sql.includes("from findings")) {
+        return { rows: [...catalogueRows] };
+      }
+      if (query.sql.includes("select epoch_ms, version from radio_schedule")) {
+        return { rows: scheduleRow ? [scheduleRow] : [] };
+      }
+      if (query.sql.includes("insert into radio_schedule")) {
+        const [epochMs, , version] = query.args ?? [];
+        scheduleRow = { epoch_ms: Number(epochMs), version: String(version) };
+        return { rows: [] };
+      }
+      return { rows: [] };
+    });
+
+    const initialEntries = await getRadioEligibleTracks();
+    const initialAnchor = await getRadioScheduleAnchor(initialEntries, 1_000_000);
+    expect(initialAnchor.entries).toEqual([TRACK_A, TRACK_B]);
+
+    const preInsertRead = await getRadioEligibleTracks();
+    catalogueRows.push({
+      log_id: TRACK_C.logId,
+      observation_duration_ms: TRACK_C.observationDurationMs,
+      observation_generated_at: TRACK_C.observationGeneratedAt,
+      track_id: TRACK_C.trackId,
+    });
+
+    const interleavedAnchor = await getRadioScheduleAnchor(preInsertRead, 1_040_000);
+    expect(interleavedAnchor.version).toBe("2:2026-06-09T00:00:00.000Z");
+    expect(interleavedAnchor.entries).toEqual([TRACK_A, TRACK_B]);
+    expect(interleavedAnchor.cutoverEpochMs).toBeUndefined();
+
+    const afterInsertRead = await getRadioEligibleTracks();
+    const stagedAnchor = await getRadioScheduleAnchor(afterInsertRead, 1_050_000);
+    expect(stagedAnchor.cutoverEpochMs).toBe(1_100_000);
+    expect(stagedAnchor.entries).toEqual([TRACK_A, TRACK_B]);
+
+    const afterCutoverRead = await getRadioEligibleTracks();
+    const promotedAnchor = await getRadioScheduleAnchor(afterCutoverRead, 1_100_000);
+    expect(promotedAnchor.version).toBe("3:2026-06-10T00:00:00.000Z");
+    expect(promotedAnchor.entries).toEqual([TRACK_A, TRACK_B, TRACK_C]);
+  });
+
+  it("recovers even if a stored pending snapshot had a stale queue under the matching fingerprint", async () => {
+    wireRadioScheduleStore({
+      epoch_ms: 1_000_000,
+      version: JSON.stringify({
+        active: {
+          entries: [TRACK_A, TRACK_B],
+          epochMs: 1_000_000,
+          loopDurationMs: 100_000,
+          version: "2:2026-06-09T00:00:00.000Z",
+        },
+        pending: {
+          entries: [TRACK_A, TRACK_B],
+          epochMs: 1_100_000,
+          loopDurationMs: 100_000,
+          version: "3:2026-06-10T00:00:00.000Z",
+        },
+      }),
+    });
+
+    const grown = [TRACK_A, TRACK_B, TRACK_C];
+    const atCutover = await getRadioScheduleAnchor(grown, 1_100_000);
+    expect(atCutover.version).toBe("3:2026-06-10T00:00:00.000Z");
+    expect(atCutover.entries).toEqual(grown);
+    expect(atCutover.epochMs).toBe(1_100_000);
+  });
+
+  it("activates fresh immediately when an active observation is shortened instead of keeping the old duration until cutover", async () => {
+    wireRadioScheduleStore();
+
+    const initial = [TRACK_A, TRACK_B];
+    const initialAnchor = await getRadioScheduleAnchor(initial, 1_000_000);
+    expect(initialAnchor.epochMs).toBe(1_000_000);
+
+    const shortenedA: RadioScheduleEntry = {
+      ...TRACK_A,
+      observationDurationMs: 30_000,
+      observationGeneratedAt: "2026-06-11T00:00:00.000Z",
+    };
+    const shortened = [shortenedA, TRACK_B];
+
+    const anchor = await getRadioScheduleAnchor(shortened, 1_045_000);
+    expect(anchor.epochMs).toBe(1_045_000);
+    expect(anchor.cutoverEpochMs).toBeUndefined();
+    expect(anchor.entries).toEqual(shortened);
+    expect(anchor.version).toBe("2:2026-06-11T00:00:00.000Z");
   });
 });

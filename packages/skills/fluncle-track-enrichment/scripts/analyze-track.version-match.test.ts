@@ -49,6 +49,19 @@ describe("versionMatches (enrichment preview gate)", () => {
     );
   });
 
+  test("preserves remixer credit following a bare Remix marker", () => {
+    expect(versionMatches("Signal - Remix (Calibre)", "Signal - Remix (Noisia)")).toBe(false);
+    expect(versionMatches("Signal - Remix (Calibre)", "Signal - Remix (Calibre)")).toBe(true);
+    expect(versionMatches("Signal - Remix (Calibre)", "Signal (Calibre Remix)")).toBe(true);
+    expect(versionMatches("Signal (Calibre Remix)", "Signal - Remix (Calibre)")).toBe(true);
+    expect(versionMatches("Signal - Remix (Calibre) [Radio Edit]", "Signal (Calibre Remix)")).toBe(
+      true,
+    );
+    expect(versionMatches("Signal (Calibre Remix)", "Signal - Remix (Noisia) [Calibre Edit]")).toBe(
+      false,
+    );
+  });
+
   test("titleMatches rejects unrelated tracks by the same artist", () => {
     expect(titleMatches("Quadra", "Quadra (Original Mix)")).toBe(true);
     expect(titleMatches("In And Out Of Phase", "In And Out Of Phase - Calyx & TeeBee Remix")).toBe(

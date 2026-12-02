@@ -11,8 +11,23 @@ export {
 export type RadioScheduleEntry = {
   logId: string;
   observationDurationMs: number;
+  observationGeneratedAt?: string | null;
   trackId: string;
 };
+
+export function radioScheduleFingerprint(entries: readonly RadioScheduleEntry[]): string {
+  let latest = "";
+
+  for (const entry of entries) {
+    const generatedAt = entry.observationGeneratedAt ?? "";
+
+    if (generatedAt > latest) {
+      latest = generatedAt;
+    }
+  }
+
+  return `${entries.length}:${latest}`;
+}
 
 export const OFFSET_SNAP_GRID_MS = 10_000;
 

@@ -79,13 +79,28 @@ export function titleMatches(findingTitle: string, candidateTitle: string): bool
   return jaccard >= 0.6 || (containment >= 0.8 && shared >= 2);
 }
 
+const FEAT_MARKER = /^\s*(?:feat\.?|ft\.?)\b/i;
+
 function remixTokenGroups(value: string): Set<string>[] {
   const groups: Set<string>[] = [];
   const parts = value.split(/\s+-\s+/);
   const tail = parts.length > 1 ? (parts[parts.length - 1] ?? "") : "";
   const bareTail = tail.replace(/[([][^)\]]*[)\]]/g, " ").trim();
   if (parts.length > 1 && REMIX_MARKER.test(bareTail)) {
-    groups.push(new Set(titleTokens(bareTail)));
+    const bareTokens = titleTokens(bareTail);
+    const group = new Set(bareTokens);
+    const isBareMarker = bareTokens.every((t) => VERSION_STOPWORDS.has(t) || REMIX_MARKER.test(t));
+    if (isBareMarker) {
+      for (const match of tail.matchAll(/[([]([^)\]]*?)[)\]]/g)) {
+        const inner = match[1] ?? "";
+        if (!VERSION_MARKER.test(inner) && !FEAT_MARKER.test(inner)) {
+          for (const token of titleTokens(inner)) {
+            group.add(token);
+          }
+        }
+      }
+    }
+    groups.push(group);
   }
   for (const match of value.matchAll(/[([]([^)\]]*?)[)\]]/g)) {
     const inner = match[1] ?? "";
