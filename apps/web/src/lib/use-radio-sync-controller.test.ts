@@ -3,20 +3,23 @@ import {
   bothReadyToStart,
   canPlayThrough,
   HAVE_ENOUGH_DATA,
+  HAVE_FUTURE_DATA,
   radioPhaseOnReady,
 } from "./use-radio-sync-controller";
 
-const ready = { readyState: HAVE_ENOUGH_DATA };
+const ready = { readyState: HAVE_FUTURE_DATA };
+const readyFull = { readyState: HAVE_ENOUGH_DATA };
 const buffering = { readyState: 2 };
 const empty = { readyState: 0 };
 
 describe("canPlayThrough", () => {
-  it("is true only at HAVE_ENOUGH_DATA or above", () => {
+  it("is true at HAVE_FUTURE_DATA (3) or above so iOS Safari does not stall waiting for 4", () => {
     expect(canPlayThrough(ready)).toBe(true);
+    expect(canPlayThrough(readyFull)).toBe(true);
     expect(canPlayThrough({ readyState: HAVE_ENOUGH_DATA + 1 })).toBe(true);
   });
 
-  it("is false below HAVE_ENOUGH_DATA (a playable frame is not enough to start)", () => {
+  it("is false below HAVE_FUTURE_DATA (a single current frame is not enough to start)", () => {
     expect(canPlayThrough(buffering)).toBe(false);
     expect(canPlayThrough(empty)).toBe(false);
   });

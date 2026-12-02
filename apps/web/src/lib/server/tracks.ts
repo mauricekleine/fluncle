@@ -1310,9 +1310,22 @@ type RadioScheduleRow = {
   version: string;
 };
 
+function encodeScheduleVersion(version: string, loopDurationMs: number): string {
+  return `${version}#loop=${Math.max(0, Math.round(loopDurationMs))}`;
+}
+
+function parseStoredLoopDurationMs(storedVersion: string): number | null {
+  const match = /#loop=(\d+)$/.exec(storedVersion);
+  if (!match?.[1]) {
+    return null;
+  }
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
 export async function getRadioScheduleAnchor(
   version: string,
-  oldLoopDurationMs: number,
+  currentLoopDurationMs: number,
   nowMs: number = Date.now(),
 ): Promise<{ epochMs: number; version: string }> {
   const db = await getDb();
@@ -1325,15 +1338,19 @@ export async function getRadioScheduleAnchor(
     ).rows,
   );
 
-  if (stored && stored.version === version) {
+  const encodedVersion = encodeScheduleVersion(version, currentLoopDurationMs);
+  if (stored && (stored.version === encodedVersion || stored.version === version)) {
     return { epochMs: stored.epoch_ms, version };
   }
 
-  const epochMs = stored ? nextBoundaryEpochMs(stored.epoch_ms, oldLoopDurationMs, nowMs) : nowMs;
+  const prevLoopMs = stored
+    ? (parseStoredLoopDurationMs(stored.version) ?? currentLoopDurationMs)
+    : currentLoopDurationMs;
+  const epochMs = stored ? nextBoundaryEpochMs(stored.epoch_ms, prevLoopMs, nowMs) : nowMs;
   const generatedAt = new Date(nowMs).toISOString();
 
   await db.execute({
-    args: [epochMs, generatedAt, version],
+    args: [epochMs, generatedAt, encodedVersion],
     sql: `insert into radio_schedule (service, epoch_ms, generated_at, version)
           values ('radio', ?, ?, ?)
           on conflict(service) do update set

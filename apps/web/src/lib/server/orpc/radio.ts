@@ -69,6 +69,8 @@ export function radioHandlers(os: Implementer) {
       }
 
       const fullyNamed = await isGalaxyMapFullyNamed();
+      const responseEpochMs = Date.now();
+      const elapsedSinceResolveMs = Math.max(0, responseEpochMs - nowMs);
 
       return {
         nowPlaying: {
@@ -78,9 +80,9 @@ export function radioHandlers(os: Implementer) {
             nextTrack && nextTrack.trackId !== currentTrack.trackId
               ? gateGalaxy(nextTrack, fullyNamed)
               : undefined,
-          offsetMs: slot.offsetMs,
+          offsetMs: slot.offsetMs + elapsedSinceResolveMs,
           scheduleVersion: anchor.version,
-          serverEpochMs: nowMs,
+          serverEpochMs: responseEpochMs,
           totalLoopDurationMs: loopMs,
           trackCount: entries.length,
         },

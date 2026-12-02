@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getRandomRadioTrack } from "./tracks";
+import { getRadioScheduleAnchor, getRandomRadioTrack } from "./tracks";
 
 const execute = vi.hoisted(() => vi.fn());
 
@@ -156,5 +156,21 @@ describe("getRandomRadioTrack", () => {
     execute.mockResolvedValueOnce({ rows: [] });
 
     expect(await getRandomRadioTrack()).toBeUndefined();
+  });
+});
+
+describe("getRadioScheduleAnchor", () => {
+  it("uses the stored previous loop duration when the schedule version grows", async () => {
+    execute.mockReset();
+    execute
+      .mockResolvedValueOnce({
+        rows: [{ epoch_ms: 1_000_000, version: "5:2026-06-09T00:00:00.000Z#loop=100000" }],
+      })
+      .mockResolvedValueOnce({ rows: [] });
+
+    const anchor = await getRadioScheduleAnchor("6:2026-06-10T00:00:00.000Z", 125_000, 1_040_000);
+
+    expect(anchor.epochMs).toBe(1_100_000);
+    expect(anchor.version).toBe("6:2026-06-10T00:00:00.000Z");
   });
 });

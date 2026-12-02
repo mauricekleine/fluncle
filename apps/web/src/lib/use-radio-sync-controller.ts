@@ -1,11 +1,12 @@
 import { useEffect, useRef } from "react";
 
+export const HAVE_FUTURE_DATA = 3;
 export const HAVE_ENOUGH_DATA = 4;
 
 export type MediaReadiness = Pick<HTMLMediaElement, "readyState"> | null;
 
 export function canPlayThrough(element: MediaReadiness): boolean {
-  return element !== null && element.readyState >= HAVE_ENOUGH_DATA;
+  return element !== null && element.readyState >= HAVE_FUTURE_DATA;
 }
 
 export function bothReadyToStart({

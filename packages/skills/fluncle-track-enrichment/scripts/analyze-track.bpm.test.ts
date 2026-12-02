@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, test } from "bun:test";
 
-import { decodeToSamples, estimateBpm } from "./analyze-track.ts";
+import { decodeToSamples, decodeWav, estimateBpm, spectral } from "./analyze-track.ts";
 
 const SR = 44_100;
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status === 0;
@@ -116,6 +116,43 @@ describe.skipIf(!hasFfmpeg)("estimateBpm (tempo comb)", () => {
 
     expect(bpmConfidence).toBeLessThan(0.15);
   });
+
+  test("130.5 BPM and 135 BPM do not 4/3-alias onto 174/180 BPM", () => {
+    const r1305 = bpmOf(130.5, 30);
+    expect(r1305.bpm).toBeNull();
+    expect(r1305.bpmConfidence).toBeLessThan(0.15);
+
+    const r135 = bpmOf(135, 30);
+    expect(r135.bpm).toBeNull();
+    expect(r135.bpmConfidence).toBeLessThan(0.15);
+  });
+
+  test("155 BPM jungle is accepted inside [150, 190]", () => {
+    const { bpm } = bpmOf(155, 30);
+    expect(bpm).not.toBeNull();
+    expect(Math.abs((bpm ?? 0) - 155)).toBeLessThanOrEqual(0.15);
+  });
+});
+
+test("spectral() samples the strongest 20s body window rather than a quiet 25s intro", () => {
+  const sr = 22_050;
+  const n = sr * 50;
+  const samples = new Float32Array(n);
+  for (let i = 0; i < sr * 25; i++) {
+    samples[i] = 0.05 * Math.sin((2 * Math.PI * 100 * i) / sr);
+  }
+  for (let i = sr * 25; i < n; i++) {
+    const t = i / sr;
+    const pulse = 0.5 + 0.5 * Math.sin(2 * Math.PI * 3 * t);
+    samples[i] =
+      0.5 * pulse * Math.sin(2 * Math.PI * 80 * t) + 0.5 * pulse * Math.sin(2 * Math.PI * 2400 * t);
+  }
+  const spec = spectral(samples);
+  expect(spec.centroidHz).toBeGreaterThan(800);
+});
+
+test("decodeWav rejects invalid non-RIFF headers", () => {
+  expect(() => decodeWav(Buffer.from("not a wav file"))).toThrow(/invalid wav header/);
 });
 
 test("empty audio has no BPM and finite zero confidence", () => {

@@ -8,7 +8,7 @@ import {
   SpeakerSimpleSlashIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { siSpotify } from "simple-icons";
 import { BrandIcon } from "@/components/brand-icon";
 import { Button } from "@fluncle/ui/components/button";
@@ -17,7 +17,7 @@ import { Switch } from "@fluncle/ui/components/switch";
 import { fluncleEntityRef, siteUrl } from "@/lib/fluncle-links";
 import { jsonLdScript } from "@/lib/json-ld";
 import { formatDateLong } from "@/lib/format";
-import { activeSliceForOffset } from "@/lib/observation-slices";
+import { type ObservationSlice, sliceObservationWords } from "@/lib/observation-slices";
 import { videoClipCrop, videoCrop, videoCropPoster, videoVersion } from "@/lib/media";
 import {
   breatherDimAt,
@@ -55,12 +55,73 @@ const COPY = {
 const TUNING_MAX_WAIT_MS = 6_000;
 
 const RIDE_MS = 250;
+const RIDE_EXIT_MS = 120;
 const HARD_SEEK_MS = 2000;
 const SOFT_CORRECT_RATE = 1.03;
 
 const SKEW_POLL_MS = 45_000;
 
 const CONTROLLER_TICK_MS = 200;
+
+function isNotAllowedError(error: unknown): boolean {
+  return error instanceof Error && error.name === "NotAllowedError";
+}
+
+function targetVideoSeconds(
+  expectedMs: number,
+  joinSnapSeconds: number,
+  videoDuration: number,
+): number {
+  const raw = Math.max(0, expectedMs / 1000 - joinSnapSeconds);
+  if (Number.isFinite(videoDuration) && videoDuration > 0.1) {
+    return raw % videoDuration;
+  }
+  return raw;
+}
+
+function syncVideoToOffset(
+  video: HTMLVideoElement | null,
+  expectedMs: number,
+  joinSnapSeconds: number,
+): void {
+  if (!video || video.readyState < 1 || video.seeking) {
+    return;
+  }
+  const target = targetVideoSeconds(expectedMs, joinSnapSeconds, video.duration);
+  if (Math.abs(video.currentTime - target) > 0.4) {
+    try {
+      video.currentTime = target;
+    } catch {}
+  }
+}
+
+function activeCaptionPos(
+  words: { endMs: number; startMs: number; text: string }[],
+  slices: ObservationSlice[],
+  offsetMs: number,
+): { activeWordInSlice: number; sliceIndex: number } {
+  if (slices.length === 0) {
+    return { activeWordInSlice: -1, sliceIndex: 0 };
+  }
+  let flatActive = -1;
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
+    if (!word || offsetMs < word.startMs) {
+      break;
+    }
+    flatActive = i;
+  }
+  if (flatActive < 0) {
+    return { activeWordInSlice: -1, sliceIndex: 0 };
+  }
+  for (let s = slices.length - 1; s >= 0; s -= 1) {
+    const slice = slices[s];
+    if (slice && flatActive >= slice.start) {
+      return { activeWordInSlice: flatActive - slice.start, sliceIndex: s };
+    }
+  }
+  return { activeWordInSlice: 0, sliceIndex: 0 };
+}
 
 export const Route = createFileRoute("/radio")({
   component: RadioPage,
@@ -154,7 +215,8 @@ function RadioCaptions({
   serverNow: () => number;
   words: { endMs: number; startMs: number; text: string }[];
 }) {
-  const [view, setView] = useState(() => activeSliceForOffset(words, -1));
+  const slices = useMemo(() => sliceObservationWords(words), [words]);
+  const [pos, setPos] = useState(() => activeCaptionPos(words, slices, -1));
 
   useEffect(() => {
     if (words.length === 0) {
@@ -164,20 +226,25 @@ function RadioCaptions({
     let frame = 0;
 
     const tick = () => {
-      setView(activeSliceForOffset(words, serverNow() - segmentStartServerMs));
+      const next = activeCaptionPos(words, slices, serverNow() - segmentStartServerMs);
+      setPos((prev) =>
+        prev.sliceIndex === next.sliceIndex && prev.activeWordInSlice === next.activeWordInSlice
+          ? prev
+          : next,
+      );
       frame = requestAnimationFrame(tick);
     };
 
     frame = requestAnimationFrame(tick);
 
     return () => cancelAnimationFrame(frame);
-  }, [words, segmentStartServerMs, serverNow]);
+  }, [words, slices, segmentStartServerMs, serverNow]);
 
   if (words.length === 0) {
     return undefined;
   }
 
-  const slice = view.slices[view.sliceIndex];
+  const slice = slices[pos.sliceIndex];
 
   if (!slice) {
     return undefined;
@@ -187,15 +254,14 @@ function RadioCaptions({
     <div className="radio-narration">
       <p className="sr-only">{words.map((word) => word.text).join(" ")}</p>
 
-      <p aria-hidden="true" className="radio-narration-line" key={view.sliceIndex}>
+      <p aria-hidden="true" className="radio-narration-line" key={pos.sliceIndex}>
         {slice.words.map((word, i) => (
           <span
             className={
-              i === view.activeWordInSlice
+              i === pos.activeWordInSlice
                 ? "radio-narration-word is-active"
                 : "radio-narration-word"
             }
-
             key={i}
           >
             {word.text}{" "}
@@ -315,6 +381,8 @@ function RadioPage() {
 
   const [exhausted, setExhausted] = useState(false);
 
+  const [needsResume, setNeedsResume] = useState(false);
+
   const [muted, setMuted] = useState(false);
   const [showCaptions, setShowCaptions] = useState(true);
   const [showMeta, setShowMeta] = useState(true);
@@ -328,7 +396,7 @@ function RadioPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  const skewMsRef = useRef<number>(0);
+  const serverOffsetPerfMsRef = useRef<number | null>(null);
 
   const nextRef = useRef<Track | undefined>(undefined);
   nextRef.current = next;
@@ -336,21 +404,40 @@ function RadioPage() {
   const playheadRef = useRef<Playhead | undefined>(undefined);
   playheadRef.current = playhead;
 
+  const needsResumeRef = useRef(false);
+  needsResumeRef.current = needsResume;
+
   const breatherRef = useRef<HTMLDivElement | null>(null);
 
   const avStartedRef = useRef(false);
 
-  const serverNow = useCallback(() => Date.now() + skewMsRef.current, []);
+  const serverNow = useCallback(() => {
+    const perf = performance.now();
+    if (serverOffsetPerfMsRef.current === null) {
+      return Date.now();
+    }
+    return perf + serverOffsetPerfMsRef.current;
+  }, []);
+
+  const updateSkewFromSample = useCallback(
+    (serverEpochMs: number, sentPerf: number, receivedPerf: number) => {
+      const rtt = Math.max(0, receivedPerf - sentPerf);
+      const sampleOffset = serverEpochMs + rtt / 2 - receivedPerf;
+      serverOffsetPerfMsRef.current =
+        serverOffsetPerfMsRef.current === null
+          ? sampleOffset
+          : serverOffsetPerfMsRef.current * 0.7 + sampleOffset * 0.3;
+    },
+    [],
+  );
 
   const resolveSlot = useCallback(
     async (fromHead = false): Promise<RadioNowPlaying | undefined> => {
-      const sentAt = Date.now();
+      const sentPerf = performance.now();
       const slot = await fetchRadioNowPlaying();
-      const receivedAt = Date.now();
+      const receivedPerf = performance.now();
 
-      const sample = slot.serverEpochMs + (receivedAt - sentAt) / 2 - receivedAt;
-
-      skewMsRef.current = skewMsRef.current === 0 ? sample : skewMsRef.current * 0.7 + sample * 0.3;
+      updateSkewFromSample(slot.serverEpochMs, sentPerf, receivedPerf);
 
       const offsetMs = fromHead ? 0 : slot.offsetMs;
 
@@ -358,16 +445,40 @@ function RadioPage() {
       setPlayhead({
         joinedMidSegment: !fromHead && slot.offsetMs > 0,
         offsetMs,
-
-        segmentStartServerMs: Date.now() + skewMsRef.current - offsetMs,
+        segmentStartServerMs:
+          receivedPerf + (serverOffsetPerfMsRef.current ?? Date.now() - receivedPerf) - offsetMs,
         track: slot.currentTrack,
       });
       setNext(slot.nextTrack);
 
       return slot;
     },
-    [],
+    [updateSkewFromSample],
   );
+
+  const refreshNextAndSkew = useCallback(async (): Promise<void> => {
+    const sentPerf = performance.now();
+    const slot = await fetchRadioNowPlaying();
+    const receivedPerf = performance.now();
+
+    updateSkewFromSample(slot.serverEpochMs, sentPerf, receivedPerf);
+
+    const head = playheadRef.current;
+    if (!head || slot.currentTrack.trackId === head.track.trackId) {
+      setNext(slot.nextTrack);
+      return;
+    }
+
+    setExhausted(false);
+    setPlayhead({
+      joinedMidSegment: slot.offsetMs > 0,
+      offsetMs: slot.offsetMs,
+      segmentStartServerMs:
+        receivedPerf + (serverOffsetPerfMsRef.current ?? Date.now() - receivedPerf) - slot.offsetMs,
+      track: slot.currentTrack,
+    });
+    setNext(slot.nextTrack);
+  }, [updateSkewFromSample]);
 
   const advance = useCallback(async () => {
     const current = playheadRef.current;
@@ -386,7 +497,7 @@ function RadioPage() {
         track: preloaded,
       });
 
-      void resolveSlot(true).catch(() => {});
+      void refreshNextAndSkew().catch(() => {});
 
       return;
     }
@@ -396,12 +507,60 @@ function RadioPage() {
     } catch {
       setExhausted(true);
     }
-  }, [resolveSlot]);
+  }, [refreshNextAndSkew, resolveSlot]);
 
   const begin = useCallback(() => {
+    setNeedsResume(false);
+    const existingAudio = audioRef.current;
+    if (existingAudio) {
+      existingAudio.muted = muted;
+      const unlock = existingAudio.play();
+      if (unlock) {
+        void unlock
+          .then(() => {
+            if (!avStartedRef.current) {
+              existingAudio.pause();
+            }
+          })
+          .catch(() => {});
+      }
+    }
     setPhase("tuning");
     void resolveSlot().catch(() => setExhausted(true));
-  }, [resolveSlot]);
+  }, [muted, resolveSlot]);
+
+  const resumePlayback = useCallback(() => {
+    const audio = audioRef.current;
+    const video = videoRef.current;
+    const head = playheadRef.current;
+    const reducedMotion = prefersReducedMotion();
+
+    setNeedsResume(false);
+
+    if (head && audio) {
+      const segMs = trackSegmentMs(head.track);
+      const expected = Math.max(0, Math.min(serverNow() - head.segmentStartServerMs, segMs));
+      const maxSec =
+        Number.isFinite(audio.duration) && audio.duration > 0.1
+          ? Math.max(0, audio.duration - 0.1)
+          : segMs / 1000;
+      audio.playbackRate = 1;
+      audio.currentTime = Math.min(expected / 1000, maxSec);
+      const snapSec = head.joinedMidSegment
+        ? snapOffsetMs(head.offsetMs, OFFSET_SNAP_GRID_MS) / 1000
+        : 0;
+      syncVideoToOffset(video, expected, snapSec);
+    }
+
+    if (!reducedMotion) {
+      video?.play().catch(() => {});
+    }
+    audio?.play().catch((error: unknown) => {
+      if (isNotAllowedError(error)) {
+        setNeedsResume(true);
+      }
+    });
+  }, [serverNow]);
 
   const markPlaying = useCallback(() => {
     setPhase(radioPhaseOnReady);
@@ -412,7 +571,25 @@ function RadioPage() {
       return;
     }
 
-    const id = window.setTimeout(markPlaying, TUNING_MAX_WAIT_MS);
+    const id = window.setTimeout(() => {
+      if (!avStartedRef.current) {
+        const audio = audioRef.current;
+        const video = videoRef.current;
+        const reducedMotion = prefersReducedMotion();
+        if (audio) {
+          avStartedRef.current = true;
+          if (!reducedMotion) {
+            video?.play().catch(() => {});
+          }
+          audio.play().catch((error: unknown) => {
+            if (isNotAllowedError(error)) {
+              setNeedsResume(true);
+            }
+          });
+        }
+      }
+      markPlaying();
+    }, TUNING_MAX_WAIT_MS);
 
     return () => window.clearTimeout(id);
   }, [phase, markPlaying]);
@@ -472,15 +649,16 @@ function RadioPage() {
   }, [started, playhead, advance, resolveSlot, serverNow]);
 
   useEffect(() => {
-    if (!started || !playhead) {
+    if (!started) {
       return;
     }
 
     const id = window.setInterval(() => {
+      const sentPerf = performance.now();
       void fetchRadioNowPlaying()
         .then((slot) => {
-          const sample = slot.serverEpochMs - Date.now();
-          skewMsRef.current = skewMsRef.current * 0.7 + sample * 0.3;
+          const receivedPerf = performance.now();
+          updateSkewFromSample(slot.serverEpochMs, sentPerf, receivedPerf);
 
           const head = playheadRef.current;
           const expectedNext = nextRef.current;
@@ -502,7 +680,7 @@ function RadioPage() {
     }, SKEW_POLL_MS);
 
     return () => window.clearInterval(id);
-  }, [started, playhead, resolveSlot]);
+  }, [started, resolveSlot, updateSkewFromSample]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -544,17 +722,28 @@ function RadioPage() {
     const segMs = trackSegmentMs(playhead.track);
 
     const segmentStartServerMs = playhead.segmentStartServerMs;
+    const snapSec = playhead.joinedMidSegment
+      ? snapOffsetMs(playhead.offsetMs, OFFSET_SNAP_GRID_MS) / 1000
+      : 0;
     const expectedOffsetMs = () => serverNow() - segmentStartServerMs;
 
-    audio.currentTime = Math.max(0, Math.min(playhead.offsetMs, segMs)) / 1000;
+    const clampedAudioTargetSec = (targetMs: number) => {
+      const maxSec =
+        Number.isFinite(audio.duration) && audio.duration > 0.1
+          ? Math.max(0, audio.duration - 0.1)
+          : segMs / 1000;
+      return Math.max(0, Math.min(targetMs / 1000, maxSec));
+    };
+
+    audio.currentTime = clampedAudioTargetSec(playhead.offsetMs);
     audio.playbackRate = 1;
 
-    let started = false;
+    let hasStarted = false;
 
     avStartedRef.current = false;
 
     const startBoth = () => {
-      if (started) {
+      if (hasStarted) {
         return;
       }
 
@@ -562,8 +751,12 @@ function RadioPage() {
         return;
       }
 
-      started = true;
+      hasStarted = true;
       avStartedRef.current = true;
+
+      const expectedNow = Math.max(0, expectedOffsetMs());
+      audio.currentTime = clampedAudioTargetSec(expectedNow);
+      syncVideoToOffset(video, expectedNow, snapSec);
 
       markPlaying();
 
@@ -573,7 +766,11 @@ function RadioPage() {
         video?.play().catch(() => {});
       }
 
-      audio.play().catch(() => {
+      audio.play().catch((error: unknown) => {
+        if (isNotAllowedError(error)) {
+          setNeedsResume(true);
+          return;
+        }
         void resolveSlot().catch(() => setExhausted(true));
       });
     };
@@ -583,7 +780,7 @@ function RadioPage() {
     };
 
     const onTimeUpdate = () => {
-      if (!started) {
+      if (!hasStarted || audio.seeking) {
         return;
       }
 
@@ -595,26 +792,31 @@ function RadioPage() {
 
       const drift = audio.currentTime * 1000 - expected;
       const abs = Math.abs(drift);
+      const rideThreshold = audio.playbackRate !== 1 ? RIDE_EXIT_MS : RIDE_MS;
 
-      if (abs <= RIDE_MS) {
+      if (abs <= rideThreshold) {
         if (audio.playbackRate !== 1) {
           audio.playbackRate = 1;
         }
-
-        return;
-      }
-
-      if (abs <= HARD_SEEK_MS) {
+      } else if (abs <= HARD_SEEK_MS) {
         audio.playbackRate = drift < 0 ? SOFT_CORRECT_RATE : 1 / SOFT_CORRECT_RATE;
-
-        return;
+      } else {
+        audio.playbackRate = 1;
+        audio.currentTime = clampedAudioTargetSec(expected);
       }
 
-      audio.playbackRate = 1;
-      const target = Math.min(expected, segMs) / 1000;
-
-      if (target >= 0) {
-        audio.currentTime = target;
+      if (video && !reducedMotion && video.readyState >= 2 && !video.seeking) {
+        const expectedVidSec = targetVideoSeconds(expected, snapSec, video.duration);
+        const vidDriftMs = (video.currentTime - expectedVidSec) * 1000;
+        const vidAbs = Math.abs(vidDriftMs);
+        if (vidAbs > HARD_SEEK_MS) {
+          video.playbackRate = 1;
+          syncVideoToOffset(video, expected, snapSec);
+        } else if (vidAbs > RIDE_MS) {
+          video.playbackRate = vidDriftMs < 0 ? SOFT_CORRECT_RATE : 1 / SOFT_CORRECT_RATE;
+        } else if (video.playbackRate !== 1) {
+          video.playbackRate = 1;
+        }
       }
     };
 
@@ -623,7 +825,7 @@ function RadioPage() {
         return;
       }
 
-      if (!started) {
+      if (!hasStarted) {
         startBoth();
 
         return;
@@ -636,7 +838,19 @@ function RadioPage() {
       }
 
       audio.playbackRate = 1;
-      audio.currentTime = Math.max(0, target) / 1000;
+      audio.currentTime = clampedAudioTargetSec(target);
+      syncVideoToOffset(video, target, snapSec);
+
+      if (!reducedMotion && video?.paused) {
+        video.play().catch(() => {});
+      }
+      if (audio.paused && !needsResumeRef.current) {
+        audio.play().catch((error: unknown) => {
+          if (isNotAllowedError(error)) {
+            setNeedsResume(true);
+          }
+        });
+      }
     };
 
     audio.addEventListener("error", onError);
@@ -693,6 +907,17 @@ function RadioPage() {
     if (!videoStalledRef.current && video) {
       videoStalledRef.current = true;
       video.load();
+      const head = playheadRef.current;
+      if (head) {
+        const expected = Math.max(0, serverNow() - head.segmentStartServerMs);
+        const snapSec = head.joinedMidSegment
+          ? snapOffsetMs(head.offsetMs, OFFSET_SNAP_GRID_MS) / 1000
+          : 0;
+        const onLoaded = () => {
+          syncVideoToOffset(video, expected, snapSec);
+        };
+        video.addEventListener("loadedmetadata", onLoaded, { once: true });
+      }
       video.play().catch(() => {});
 
       return;
@@ -700,7 +925,7 @@ function RadioPage() {
 
     videoStalledRef.current = false;
     void resolveSlot().catch(() => setExhausted(true));
-  }, [resolveSlot]);
+  }, [resolveSlot, serverNow]);
 
   useEffect(() => {
     videoStalledRef.current = false;
@@ -716,23 +941,44 @@ function RadioPage() {
   useScreenWakeLock(started && !exhausted && Boolean(playhead));
 
   const tuning = phase === "tuning";
+  const observationUrl = playhead?.track.observationAudioUrl;
+
+  const persistentAudio = (
+    <audio preload="auto" ref={audioRef} src={observationUrl}>
+      <track kind="captions" />
+    </audio>
+  );
 
   if (phase === "idle") {
-    return <BeginGate onBegin={begin} />;
+    return (
+      <>
+        <BeginGate onBegin={begin} />
+        {persistentAudio}
+      </>
+    );
   }
 
   if (exhausted) {
-    return <RadioMessage wayBack>{COPY.empty}</RadioMessage>;
+    return (
+      <>
+        <RadioMessage wayBack>{COPY.empty}</RadioMessage>
+        {persistentAudio}
+      </>
+    );
   }
 
   if (!playhead) {
-    return <BeginGate loading onBegin={begin} />;
+    return (
+      <>
+        <BeginGate loading onBegin={begin} />
+        {persistentAudio}
+      </>
+    );
   }
 
   const current = playhead.track;
 
   const posterUrl = silentPosterUrl(current, isDesktop, joinSnapSeconds);
-  const observationUrl = current.observationAudioUrl;
 
   const nextVideoUrl = next ? silentVideoUrl(next, isDesktop) : undefined;
 
@@ -842,13 +1088,17 @@ function RadioPage() {
             {COPY.tuning}
           </Button>
         </div>
+      ) : needsResume ? (
+        <div className="radio-gate">
+          <p className="radio-gate-title">{title}</p>
+          <p className="radio-gate-subtitle">{COPY.beginSubtitle}</p>
+          <Button onClick={resumePlayback} size="lg">
+            Tap to resume
+          </Button>
+        </div>
       ) : undefined}
 
-      {observationUrl ? (
-        <audio key={observationUrl} preload="auto" ref={audioRef} src={observationUrl}>
-          <track kind="captions" />
-        </audio>
-      ) : undefined}
+      {persistentAudio}
 
       <div aria-hidden="true" className="sr-only">
         {nextVideoUrl ? <video muted playsInline preload="auto" src={nextVideoUrl} /> : undefined}
