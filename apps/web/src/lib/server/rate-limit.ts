@@ -1,7 +1,7 @@
+import { createHash } from "node:crypto";
 import { waitUntil } from "cloudflare:workers";
 import { jsonError } from "./env";
 import { logEvent } from "./log";
-import { hashRequestPart } from "./public-auth";
 import { ApiError } from "./api-error";
 import { bumpRateLimitCounter } from "./rate-limit-counters";
 
@@ -10,6 +10,12 @@ export {
   readRateLimitCount,
   pruneRateLimitCounters,
 } from "./rate-limit-counters";
+
+export function hashRequestPart(value: string | null | undefined): string | undefined {
+  const normalized = value?.trim();
+
+  return normalized ? createHash("sha256").update(normalized).digest("hex") : undefined;
+}
 
 export function rateLimitBucket(request: Request, userId?: string): string {
   if (userId) {
