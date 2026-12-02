@@ -1078,12 +1078,13 @@ fi
     "reports one admission skip through a live rebake lock and releases a late grant",
     PROCESS_TEST_OPTIONS,
     async () => {
-      fakeCurl(`sleep 0.01
+      const clock = fakeVirtualClock(100_000);
+      fakeCurl(`${setVirtualClock(clock, 101_001)}
 ${ACQUIRED_RESPONSE}`);
       const payloadMarker = join(directory, "payload-started");
       const result = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {
         home: liveRebakeHome(),
-        maxWaitSecs: 0,
+        maxWaitSecs: 1,
       });
 
       expect(result.status).toBe(0);
@@ -1124,11 +1125,12 @@ ${ACQUIRED_RESPONSE}`);
     "releases a grant that arrives after the absolute acquisition deadline",
     PROCESS_TEST_OPTIONS,
     async () => {
-      fakeCurl(`sleep 0.01
+      const clock = fakeVirtualClock(100_000);
+      fakeCurl(`${setVirtualClock(clock, 101_001)}
 ${ACQUIRED_RESPONSE}`);
       const payloadMarker = join(directory, "payload-started");
       const result = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {
-        maxWaitSecs: 0,
+        maxWaitSecs: 1,
       });
 
       expect(result.status).toBe(0);
