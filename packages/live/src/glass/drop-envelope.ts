@@ -26,8 +26,27 @@ export const CANONICAL_ARC_SHAPE: DropShape = { fallMs: 13000, holdMs: 1500, ris
 
 export const REVEAL_SHAPE: DropShape = { fallMs: 8000, holdMs: 700, riseMs: 300 };
 
+export const BUILD_RELEASE_MS = 140;
+
+export const DROP_STATE_PRE_MS = 40;
+
+export const DROP_STATE_POST_MS = 160;
+
+function buildPulse(nowMs: number, startMs: number, peakMs: number, amplitude: number): number {
+  if (nowMs <= startMs || nowMs >= peakMs + BUILD_RELEASE_MS) {
+    return 0;
+  }
+  if (nowMs <= peakMs) {
+    const t = clamp01((nowMs - startMs) / Math.max(1, peakMs - startMs));
+    return clamp01(t * t * amplitude);
+  }
+  return clamp01((1 - smoothstep(peakMs, peakMs + BUILD_RELEASE_MS, nowMs)) * amplitude);
+}
+
 export class DropEnvelope {
   private arcOn = false;
+  private hasArc = false;
+  private arcStartMs = 0;
   private arcPeakMs = 0;
   private arcEndMs = 0;
   private arcShape: DropShape = CANONICAL_ARC_SHAPE;
@@ -35,23 +54,43 @@ export class DropEnvelope {
   private revealOn = false;
   private revealPeakMs = 0;
   private revealEndMs = 0;
+  private revealOpenStartMs: number | null = null;
+  private revealOpenEndMs: number | null = null;
 
   triggerArc(nowMs: number, spanMs?: number, shape?: DropShape): void {
     const span = spanMs !== undefined && spanMs > 0 ? Math.min(spanMs, ARC_SPAN_MS) : ARC_SPAN_MS;
     this.arcShape = shape ?? CANONICAL_ARC_SHAPE;
+    this.arcStartMs = nowMs;
     this.arcPeakMs = nowMs + span * ARC_CREST_FRACTION;
     this.arcEndMs = this.arcPeakMs + this.arcShape.holdMs + this.arcShape.fallMs;
     this.arcOn = true;
+    this.hasArc = true;
+    this.revealOn = false;
+    this.revealOpenStartMs = null;
+    this.revealOpenEndMs = null;
   }
 
   clearArc(): void {
     this.arcOn = false;
+    this.hasArc = false;
+  }
+
+  reset(): void {
+    this.arcOn = false;
+    this.hasArc = false;
+    this.revealOn = false;
+    this.revealOpenStartMs = null;
+    this.revealOpenEndMs = null;
   }
 
   fireReveal(nowMs: number): void {
     this.revealPeakMs = nowMs + REVEAL_SHAPE.riseMs;
     this.revealEndMs = this.revealPeakMs + REVEAL_SHAPE.holdMs + REVEAL_SHAPE.fallMs;
     this.revealOn = true;
+    if (this.revealOpenStartMs === null && !(this.hasArc && nowMs >= this.arcPeakMs)) {
+      this.revealOpenStartMs = nowMs;
+      this.revealOpenEndMs = this.revealPeakMs;
+    }
   }
 
   get arcActive(): boolean {
@@ -84,6 +123,47 @@ export class DropEnvelope {
       }
     }
     return clamp01(v);
+  }
+
+  build(nowMs: number, flux: number): number {
+    const amplitude = 0.72 + 0.28 * clamp01(flux);
+    let v = 0;
+    const revealedBefore = this.revealOpenEndMs !== null && nowMs > this.revealOpenEndMs;
+    if (this.hasArc && !revealedBefore) {
+      const leadMs = Math.min(this.arcShape.riseMs, Math.max(1, this.arcPeakMs - this.arcStartMs));
+      const arcBuild = buildPulse(nowMs, this.arcPeakMs - leadMs, this.arcPeakMs, amplitude);
+      if (arcBuild > v) {
+        v = arcBuild;
+      }
+    }
+    if (this.revealOpenStartMs !== null && this.revealOpenEndMs !== null) {
+      const revealBuild = buildPulse(
+        nowMs,
+        this.revealOpenStartMs,
+        this.revealOpenEndMs,
+        amplitude,
+      );
+      if (revealBuild > v) {
+        v = revealBuild;
+      }
+    }
+    return clamp01(v);
+  }
+
+  dropState(nowMs: number, bass: number, energy: number): number {
+    const arcOpen = this.hasArc
+      ? smoothstep(this.arcPeakMs - DROP_STATE_PRE_MS, this.arcPeakMs + DROP_STATE_POST_MS, nowMs)
+      : 0;
+    const revealOpen =
+      this.revealOpenStartMs !== null && this.revealOpenEndMs !== null
+        ? smoothstep(this.revealOpenStartMs, this.revealOpenEndMs, nowMs)
+        : 0;
+    const open = Math.max(arcOpen, revealOpen);
+    if (open <= 0) {
+      return 0;
+    }
+    const body = clamp01(0.6 * clamp01(bass) + 0.4 * clamp01(energy));
+    return clamp01(open * (0.72 + 0.28 * body));
   }
 }
 

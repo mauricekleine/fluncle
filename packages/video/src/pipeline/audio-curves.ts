@@ -4,11 +4,13 @@ export const HOP_MS = 20;
 export const BASS_CUTOFF_HZ = 150;
 export const MID_CUTOFF_HZ = 2000;
 
-export const SUB_CUTOFF_HZ = 60;
-export const SNARE_MIN_HZ = 2000;
+export const SUB_CUTOFF_HZ = 65;
+export const SNARE_BODY_MIN_HZ = 170;
+export const SNARE_BODY_MAX_HZ = 280;
+export const SNARE_MIN_HZ = 1800;
 export const SNARE_MAX_HZ = 5000;
 
-const SUPERFLUX_LOG_GAIN = 50;
+const SUPERFLUX_LOG_GAIN = 20;
 
 export type DecodedWav = {
   samples: Float32Array;
@@ -31,11 +33,13 @@ export type Bands = {
 
   superflux: Float32Array;
   hopCount: number;
+  hopMs: number;
 };
 
 export function computeBands(decoded: DecodedWav): Bands {
   const { samples, sampleRate } = decoded;
   const hopSamples = Math.max(1, Math.round((HOP_MS / 1000) * sampleRate));
+  const hopMs = (hopSamples / sampleRate) * 1000;
   const hopCount = Math.floor(samples.length / hopSamples);
 
   const fftSize = nextPow2(Math.round(sampleRate * 0.046));
@@ -44,13 +48,24 @@ export function computeBands(decoded: DecodedWav): Bands {
   const binHz = sampleRate / fftSize;
   const bassMaxBin = Math.max(1, Math.floor(BASS_CUTOFF_HZ / binHz));
   const midMaxBin = Math.max(bassMaxBin + 1, Math.floor(MID_CUTOFF_HZ / binHz));
-
-  const subMaxBin = Math.max(1, Math.floor(SUB_CUTOFF_HZ / binHz));
-  const snareMinBin = Math.max(midMaxBin, Math.floor(SNARE_MIN_HZ / binHz));
+  const snareBodyMinBin = Math.max(bassMaxBin + 1, Math.floor(SNARE_BODY_MIN_HZ / binHz));
+  const snareBodyMaxBin = Math.max(snareBodyMinBin, Math.ceil(SNARE_BODY_MAX_HZ / binHz));
+  const snareMinBin = Math.max(snareBodyMaxBin + 1, Math.floor(SNARE_MIN_HZ / binHz));
   const snareMaxBin = Math.max(snareMinBin + 1, Math.floor(SNARE_MAX_HZ / binHz));
+  const invCoherentGain = 4 / fftSize;
+
+  const lowFftSize = fftSize * 2;
+  const lowHalf = lowFftSize >> 1;
+  const lowWin = hannWindow(lowFftSize);
+  const lowBinHz = sampleRate / lowFftSize;
+  const lowSubMaxBin = Math.max(1, Math.round(SUB_CUTOFF_HZ / lowBinHz));
+  const lowBassMaxBin = Math.max(lowSubMaxBin + 1, Math.round(BASS_CUTOFF_HZ / lowBinHz));
+  const lowScale = fftSize / lowFftSize;
 
   const re = new Float64Array(fftSize);
   const im = new Float64Array(fftSize);
+  const lowRe = new Float64Array(lowFftSize);
+  const lowIm = new Float64Array(lowFftSize);
 
   const full = new Float32Array(hopCount);
   const bass = new Float32Array(hopCount);
@@ -75,7 +90,8 @@ export function computeBands(decoded: DecodedWav): Bands {
     }
     full[h] = Math.sqrt(sFull / hopSamples);
 
-    const frameStart = start + (hopSamples >> 1) - half;
+    const center = start + (hopSamples >> 1);
+    const frameStart = center - half;
     for (let i = 0; i < fftSize; i++) {
       const s = frameStart + i;
       re[i] = (s >= 0 && s < samples.length ? samples[s] : 0) * win[i];
@@ -83,49 +99,53 @@ export function computeBands(decoded: DecodedWav): Bands {
     }
     fftInPlace(re, im);
 
-    let pBass = 0;
-    let pMid = 0;
-    let pHigh = 0;
+    const lowFrameStart = center - lowHalf;
+    for (let i = 0; i < lowFftSize; i++) {
+      const s = lowFrameStart + i;
+      lowRe[i] = (s >= 0 && s < samples.length ? samples[s] : 0) * lowWin[i];
+      lowIm[i] = 0;
+    }
+    fftInPlace(lowRe, lowIm);
+
     let pSub = 0;
     let pKick = 0;
-    let pSnare = 0;
+    let pBass = 0;
+    const lowScaleSq = lowScale * lowScale;
+    for (let k = 1; k <= lowBassMaxBin && k <= lowHalf; k++) {
+      const p = (lowRe[k] * lowRe[k] + lowIm[k] * lowIm[k]) * lowScaleSq;
+      pBass += p;
+      if (k <= lowSubMaxBin) {
+        pSub += p;
+      } else {
+        pKick += p;
+      }
+    }
+
+    let pMid = 0;
+    let pHigh = 0;
+    let pSnareBody = 0;
+    let pSnareSnap = 0;
     let pAir = 0;
     let sf = 0;
     for (let k = 1; k <= half; k++) {
       const p = re[k] * re[k] + im[k] * im[k];
-      if (k <= bassMaxBin) {
-        if (p > pBass) {
-          pBass = p;
-        }
-      } else if (k <= midMaxBin) {
-        if (p > pMid) {
-          pMid = p;
-        }
-      } else {
-        if (p > pHigh) {
-          pHigh = p;
-        }
+      if (k > bassMaxBin && k <= midMaxBin) {
+        pMid += p;
+      } else if (k > midMaxBin) {
+        pHigh += p;
       }
 
-      if (k <= subMaxBin) {
-        if (p > pSub) {
-          pSub = p;
-        }
-      } else if (k <= bassMaxBin) {
-        if (p > pKick) {
-          pKick = p;
-        }
-      } else if (k > snareMinBin && k <= snareMaxBin) {
-        if (p > pSnare) {
-          pSnare = p;
-        }
+      if (k >= snareBodyMinBin && k <= snareBodyMaxBin) {
+        pSnareBody += p;
+      }
+      if (k >= snareMinBin && k <= snareMaxBin) {
+        pSnareSnap += p;
       } else if (k > snareMaxBin) {
-        if (p > pAir) {
-          pAir = p;
-        }
+        pAir += p;
       }
 
-      currLog[k] = Math.log1p(SUPERFLUX_LOG_GAIN * Math.sqrt(p));
+      const normMag = Math.sqrt(p) * invCoherentGain;
+      currLog[k] = Math.log1p(SUPERFLUX_LOG_GAIN * normMag);
       if (h > 0) {
         const prevMax = Math.max(prevLog[k - 1], prevLog[k], prevLog[Math.min(half, k + 1)]);
         const d = currLog[k] - prevMax;
@@ -139,13 +159,13 @@ export function computeBands(decoded: DecodedWav): Bands {
     high[h] = Math.sqrt(pHigh);
     sub[h] = Math.sqrt(pSub);
     kick[h] = Math.sqrt(pKick);
-    snare[h] = Math.sqrt(pSnare);
+    snare[h] = Math.sqrt(0.35 * pSnareBody + pSnareSnap);
     air[h] = Math.sqrt(pAir);
     superflux[h] = h > 0 ? sf : 0;
     prevLog.set(currLog);
   }
 
-  return { air, bass, full, high, hopCount, kick, mid, snare, sub, superflux };
+  return { air, bass, full, high, hopCount, hopMs, kick, mid, snare, sub, superflux };
 }
 
 export function emphasizeTransients(band: Float32Array, amount = 1.5): Float32Array {
@@ -226,13 +246,53 @@ export function percentile(values: Float32Array, p: number): number {
   return sorted[idx] ?? 0;
 }
 
+export function normalizePercentileSoft(
+  band: Float32Array,
+  opts: { percentile: number; gamma: number; minRef?: number } = { gamma: 0.75, percentile: 0.97 },
+): void {
+  let max = 0;
+  for (let i = 0; i < band.length; i++) {
+    if (band[i] > max) {
+      max = band[i];
+    }
+  }
+  if (max <= 0) {
+    band.fill(0);
+    return;
+  }
+  const pct = percentile(band, opts.percentile);
+  const baseRef = pct > 0 ? pct : max;
+  const ref = Math.max(baseRef, opts.minRef ?? 0);
+  if (ref <= 0) {
+    return;
+  }
+  for (let i = 0; i < band.length; i++) {
+    const raw = band[i] / ref;
+    const knee = raw <= 0.85 ? raw : 0.85 + 0.15 * Math.tanh((raw - 0.85) / 0.35);
+    const v = Math.min(1, Math.max(0, knee));
+    band[i] = opts.gamma === 1 ? v : Math.pow(v, opts.gamma);
+  }
+}
+
 export function normalizeBandsShared(
   bands: Float32Array[],
   opts: { percentile: number; gamma: number } = { gamma: 0.7, percentile: 0.97 },
 ): void {
   let total = 0;
+  let max = 0;
   for (const b of bands) {
     total += b.length;
+    for (let i = 0; i < b.length; i++) {
+      if (b[i] > max) {
+        max = b[i];
+      }
+    }
+  }
+  if (max <= 0) {
+    for (const b of bands) {
+      b.fill(0);
+    }
+    return;
   }
   const pool = new Float32Array(total);
   let o = 0;
@@ -240,13 +300,11 @@ export function normalizeBandsShared(
     pool.set(b, o);
     o += b.length;
   }
-  const ref = percentile(pool, opts.percentile);
-  if (ref <= 0) {
-    return;
-  }
+  const pct = percentile(pool, opts.percentile);
+  const ref = pct > 0 ? pct : max;
   for (const b of bands) {
     for (let i = 0; i < b.length; i++) {
-      const v = Math.min(1, b[i] / ref);
+      const v = Math.min(1, Math.max(0, b[i] / ref));
       b[i] = opts.gamma === 1 ? v : Math.pow(v, opts.gamma);
     }
   }

@@ -54,6 +54,7 @@ export const SceneHost: FC<SceneHostProps> = ({
   dropMs,
   opacity = 1,
 }) => {
+  const effectiveDropMs = dropMs ?? audio.dropMs;
   const textures = resolveSceneTextures(scene, { artworkUrl, plateBackgroundUrl, plateUrl });
 
   return (
@@ -77,9 +78,9 @@ export const SceneHost: FC<SceneHostProps> = ({
         snareCurve={audio.snareCurve}
         subCurve={audio.subCurve}
         airCurve={audio.airCurve}
-        dropMs={dropMs}
+        dropMs={effectiveDropMs}
         bloom={scene.bloom}
-        reactivity={toReactivity(scene, dropMs)}
+        reactivity={toReactivity(scene, effectiveDropMs)}
         textures={textures}
       />
     </AbsoluteFill>

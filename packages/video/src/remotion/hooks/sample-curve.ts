@@ -36,6 +36,36 @@ export const sampleCurve = (curve: EnergySample[], timeMs: number): number => {
   return prev.energy + (next.energy - prev.energy) * t;
 };
 
+export const sampleCurvePeak = (
+  curve: EnergySample[],
+  windowStartMs: number,
+  windowEndMs: number,
+): number => {
+  if (curve.length === 0) {
+    return 0;
+  }
+  const loMs = Math.min(windowStartMs, windowEndMs);
+  const hiMs = Math.max(windowStartMs, windowEndMs);
+  let best = Math.max(sampleCurve(curve, loMs), sampleCurve(curve, hiMs));
+
+  let lo = 0;
+  let hi = curve.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (curve[mid].timeMs >= loMs) {
+      hi = mid;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  for (let i = lo; i < curve.length && curve[i].timeMs <= hiMs; i++) {
+    if (curve[i].energy > best) {
+      best = curve[i].energy;
+    }
+  }
+  return best;
+};
+
 export const smoothCurveAtFrame = (
   curve: EnergySample[],
   frame: number,
@@ -52,7 +82,7 @@ export const smoothCurveAtFrame = (
   }
 
   const alpha = 1 - Math.exp(-1 / smoothingFrames);
-  const lookback = Math.ceil(smoothingFrames * 3);
+  const lookback = Math.ceil(smoothingFrames * 5);
   const fromFrame = Math.max(0, frame - lookback);
 
   let value = sampleCurve(curve, startMs + (fromFrame / fps) * 1000);
@@ -61,6 +91,43 @@ export const smoothCurveAtFrame = (
     value = value + (target - value) * alpha;
   }
 
+  return value;
+};
+
+export const smoothCurveAsymmetricAtFrame = (
+  curve: EnergySample[],
+  frame: number,
+  fps: number,
+  startMs: number,
+  attackMs: number,
+  releaseMs: number,
+  peakHold = false,
+): number => {
+  if (curve.length === 0) {
+    return 0;
+  }
+  const frameMs = 1000 / Math.max(1, fps);
+  const sampleAtFrame = (f: number): number => {
+    const nowMs = startMs + f * frameMs;
+    return peakHold ? sampleCurvePeak(curve, nowMs - frameMs, nowMs) : sampleCurve(curve, nowMs);
+  };
+
+  if (attackMs <= 0 && releaseMs <= 0) {
+    return sampleAtFrame(frame);
+  }
+
+  const aAttack = attackMs <= 0 ? 1 : 1 - Math.exp(-frameMs / attackMs);
+  const aRelease = releaseMs <= 0 ? 1 : 1 - Math.exp(-frameMs / releaseMs);
+  const maxTauMs = Math.max(attackMs, releaseMs, frameMs);
+  const lookback = Math.max(1, Math.ceil((maxTauMs * 5) / frameMs));
+  const fromFrame = Math.max(0, frame - lookback);
+
+  let value = sampleAtFrame(fromFrame);
+  for (let f = fromFrame + 1; f <= frame; f++) {
+    const target = sampleAtFrame(f);
+    const alpha = target >= value ? aAttack : aRelease;
+    value = value + (target - value) * alpha;
+  }
   return value;
 };
 
@@ -81,8 +148,8 @@ export const accumulateCurveAtFrame = (
   }
   const lookback = Math.ceil(6 / (1 - k));
   const fromFrame = Math.max(0, frame - lookback);
-  let h = 0;
-  for (let f = fromFrame; f <= frame; f++) {
+  let h = at(fromFrame);
+  for (let f = fromFrame + 1; f <= frame; f++) {
     h = h * k + at(f) * (1 - k);
   }
   return h;

@@ -9,12 +9,15 @@ import {
   computeBands,
   estimateBpm,
   estimateBpmDetailed,
+  normalizeBandsShared,
+  normalizePercentileSoft,
   onsetEnvelope,
   pickClipDrops,
   pickDownbeats,
   pickOnsets,
 } from "./analyze-audio";
 import { HOP_MS } from "./audio-curves";
+import { buildEnvelope, dropStateEnvelope } from "../remotion/hooks/use-audio-reactivity";
 
 const SR = 22050;
 
@@ -215,6 +218,77 @@ test("pickClipDrops: a slam inside the final 2s tail guard is not a candidate", 
   expect(pickClipDrops(bass, flux)).toEqual([]);
 });
 
+test("pickClipDrops: t=0 non-zero bass does not poison scoreMax on dense neurofunk switches", () => {
+  const n = 1000;
+  const bass = new Float32Array(n);
+  const flux = new Float32Array(n);
+  for (let h = 0; h < n; h++) {
+    bass[h] = h < 400 ? 0.6 : 0.92;
+    flux[h] = h >= 399 && h <= 406 ? 0.95 : 0.15;
+  }
+  const drops = pickClipDrops(bass, flux);
+  expect(drops.length).toBeGreaterThanOrEqual(1);
+  expect(Math.abs(drops[0].timeMs - 8000)).toBeLessThanOrEqual(300);
+});
+
+test("pickClipDrops: flat steady roller with tiny noise emits no fake drop", () => {
+  const n = 1000;
+  const bass = new Float32Array(n);
+  const flux = new Float32Array(n);
+  for (let h = 0; h < n; h++) {
+    bass[h] = 0.78 + 0.02 * Math.sin(h * 0.3);
+    flux[h] = 0.25 + 0.05 * Math.cos(h * 0.7);
+  }
+  expect(pickClipDrops(bass, flux)).toEqual([]);
+});
+
+test("pickClipDrops: 6s riser into drop at 10s lands within ±250ms (no early smear)", () => {
+  const n = 1000;
+  const bass = new Float32Array(n);
+  const flux = new Float32Array(n);
+  for (let h = 0; h < n; h++) {
+    if (h < 200) {
+      bass[h] = 0.12;
+      flux[h] = 0.1;
+    } else if (h < 500) {
+      const t = (h - 200) / 300;
+      bass[h] = 0.12 + 0.08 * t;
+      flux[h] = 0.15 + 0.75 * t * t;
+    } else {
+      bass[h] = 0.9;
+      flux[h] = h < 506 ? 1.0 : 0.35;
+    }
+  }
+  const drops = pickClipDrops(bass, flux);
+  expect(drops.length).toBeGreaterThanOrEqual(1);
+  expect(Math.abs(drops[0].timeMs - 10_000)).toBeLessThanOrEqual(250);
+});
+
+test("analyzeAudio: preserves an early drop at 5.2s inside a 30s preview (does not slice it off)", async () => {
+  const seconds = 30;
+  const n = Math.round(SR * seconds);
+  const samples = new Float32Array(n);
+  const beatSec = 60 / 174;
+  for (let beat = 0; beat * beatSec < seconds; beat++) {
+    const sec = beat * beatSec;
+    const amp = sec < 5.2 ? 0.08 : 0.65;
+    writeClick(samples, Math.round(sec * SR), amp);
+  }
+  for (let i = 0; i < n; i++) {
+    const sec = i / SR;
+    if (sec >= 5.2) {
+      samples[i] += 0.45 * Math.sin(2 * Math.PI * 55 * sec);
+    }
+  }
+  const earlyPath = join(tmpdir(), "fluncle-analyze-audio-early-drop.wav");
+  writeFileSync(earlyPath, encodeWav(samples));
+  const audio = await analyzeAudio(earlyPath, "early.wav", 20_000);
+  expect(audio.startMs).toBeLessThan(3_500);
+  expect(audio.dropMs).toBeDefined();
+  const expectedRel = 5_200 - audio.startMs;
+  expect(Math.abs((audio.dropMs ?? 0) - expectedRel)).toBeLessThanOrEqual(450);
+});
+
 const buildDropTrack = (): Float32Array => {
   const seconds = 26;
   const n = Math.round(SR * seconds);
@@ -380,4 +454,117 @@ test("analyzeAudio: curves are normalized WITHIN the clip window (in-clip peak r
     maxEnergy >= 0.999,
     `the clip's own energy peak must read 1.0 under window normalization (got ${maxEnergy})`,
   );
+});
+
+test("analyzeAudio: carries selected full-preview drop when downbeat snap leaves <1.5s lead-in", async () => {
+  const seconds = 30;
+  const n = Math.round(SR * seconds);
+  const samples = new Float32Array(n);
+  const beatSec = 60 / 87;
+  for (let beat = 0; beat * beatSec < seconds; beat++) {
+    const sec = beat * beatSec;
+    const accent = beat % 4 === 2 ? 1.5 : 0.7;
+    writeClick(samples, Math.round(sec * SR), 0.45 * accent);
+  }
+  for (let i = 0; i < n; i++) {
+    const sec = i / SR;
+    if (sec >= 1.65) {
+      samples[i] += 0.45 * Math.sin(2 * Math.PI * 55 * sec);
+    }
+  }
+  const path = join(tmpdir(), "fluncle-analyze-audio-short-leadin-87bpm.wav");
+  writeFileSync(path, encodeWav(samples));
+  const audio = await analyzeAudio(path, "short-leadin.wav", 20_000);
+
+  expect(audio.startMs).toBeGreaterThan(1_000);
+  expect(audio.dropMs).toBeDefined();
+  const dropMs = audio.dropMs ?? -1;
+  expect(dropMs).toBeGreaterThanOrEqual(0);
+  expect(dropMs).toBeLessThan(1_500);
+  const expectedRel = 1_650 - audio.startMs;
+  expect(Math.abs(dropMs - expectedRel)).toBeLessThanOrEqual(300);
+  expect(audio.dropCandidates?.[0]?.timeMs).toBe(dropMs);
+  expect(buildEnvelope(Math.max(0, dropMs - 50), audio.dropMs, 0.5)).toBeGreaterThan(0);
+  expect(dropStateEnvelope(dropMs + 1_000, audio.dropMs, 0.7, 0.7)).toBeGreaterThan(0.7);
+});
+
+test("analyzeAudio: sparse 100ms kick burst stays bounded in [0,1] across every curve", async () => {
+  const seconds = 20;
+  const n = Math.round(SR * seconds);
+  const samples = new Float32Array(n);
+  const start = Math.round(5 * SR);
+  const burstLen = Math.round(0.1 * SR);
+  for (let i = 0; i < burstLen; i++) {
+    const env = Math.exp(-i / (burstLen * 0.3));
+    samples[start + i] = 0.8 * env * Math.sin((2 * Math.PI * 80 * i) / SR);
+  }
+  const path = join(tmpdir(), "fluncle-analyze-audio-sparse-kick-burst.wav");
+  writeFileSync(path, encodeWav(samples));
+  const audio = await analyzeAudio(path, "sparse-burst.wav", 20_000);
+
+  const allCurves = {
+    airCurve: audio.airCurve ?? [],
+    bassCurve: audio.bassCurve,
+    energyCurve: audio.energyCurve,
+    fluxCurve: audio.fluxCurve ?? [],
+    kickCurve: audio.kickCurve ?? [],
+    midCurve: audio.midCurve,
+    snareCurve: audio.snareCurve ?? [],
+    subCurve: audio.subCurve ?? [],
+    trebleCurve: audio.trebleCurve,
+  };
+  for (const [name, curve] of Object.entries(allCurves)) {
+    assert.ok(curve.length > 0, `${name} must be non-empty`);
+    for (const sample of curve) {
+      assert.ok(
+        sample.energy >= 0 && sample.energy <= 1,
+        `${name} sample must stay in [0,1] (got ${sample.energy})`,
+      );
+    }
+  }
+  const fluxPeak = Math.max(...allCurves.fluxCurve.map((s) => s.energy));
+  expect(fluxPeak).toBeGreaterThan(0.5);
+  expect(fluxPeak).toBeLessThanOrEqual(1);
+});
+
+test("analyzeAudio: steady 55Hz tone keeps sub strong without amplifying snare/air leakage", async () => {
+  const seconds = 20;
+  const n = Math.round(SR * seconds);
+  const samples = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    samples[i] = 0.5 * Math.sin((2 * Math.PI * 55 * i) / SR);
+  }
+  const path = join(tmpdir(), "fluncle-analyze-audio-steady-55hz.wav");
+  writeFileSync(path, encodeWav(samples));
+  const audio = await analyzeAudio(path, "steady-55hz.wav", 20_000);
+
+  const midIdx = Math.floor(audio.energyCurve.length / 2);
+  expect(audio.subCurve?.[midIdx]?.energy ?? 0).toBeGreaterThan(0.7);
+  expect(audio.snareCurve?.[midIdx]?.energy ?? 1).toBeLessThan(0.15);
+  expect(audio.airCurve?.[midIdx]?.energy ?? 1).toBeLessThan(0.05);
+});
+
+test("normalizePercentileSoft & normalizeBandsShared: bounded sparse fallback and minRef floor", () => {
+  const sparse = new Float32Array(200);
+  sparse[50] = 8.5;
+  sparse[51] = 4.25;
+  normalizePercentileSoft(sparse, { gamma: 0.85, percentile: 0.98 });
+  expect(sparse[50]).toBeGreaterThan(0.8);
+  expect(sparse[50]).toBeLessThanOrEqual(1);
+  expect(sparse[51]).toBeGreaterThan(0);
+  expect(sparse[51]).toBeLessThan(sparse[50]);
+  expect(sparse[0]).toBe(0);
+
+  const leakage = new Float32Array(100).fill(0.02);
+  normalizePercentileSoft(leakage, { gamma: 0.75, minRef: 1.0, percentile: 0.97 });
+  expect(leakage[50]).toBeLessThan(0.1);
+
+  const b1 = new Float32Array(200);
+  const b2 = new Float32Array(200);
+  b1[10] = 120;
+  b2[10] = 30;
+  normalizeBandsShared([b1, b2]);
+  expect(b1[10]).toBeCloseTo(1, 5);
+  expect(b2[10]).toBeGreaterThan(0);
+  expect(b2[10]).toBeLessThan(1);
 });

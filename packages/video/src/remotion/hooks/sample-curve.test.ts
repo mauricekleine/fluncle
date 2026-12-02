@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 
 import { type EnergySample } from "../types";
-import { accumulateCurveAtFrame, sampleCurve, smoothCurveAtFrame } from "./sample-curve";
+import {
+  accumulateCurveAtFrame,
+  sampleCurve,
+  sampleCurvePeak,
+  smoothCurveAsymmetricAtFrame,
+  smoothCurveAtFrame,
+} from "./sample-curve";
 
 const curve: EnergySample[] = [
   { energy: 0.0, timeMs: 0 },
@@ -217,4 +223,41 @@ test("sampleCurve: binary search is bit-identical to the linear-scan oracle (ran
       expect(sampleCurve(curve, timeMs)).toBe(sampleCurveLinearOracle(curve, timeMs));
     }
   }
+});
+
+test("sampleCurvePeak: captures narrow 20ms transient peaks falling between 30fps frames", () => {
+  const spike: EnergySample[] = [
+    { energy: 0, timeMs: 0 },
+    { energy: 0.95, timeMs: 20 },
+    { energy: 0, timeMs: 40 },
+    { energy: 0, timeMs: 60 },
+  ];
+  expect(sampleCurve(spike, 33.33)).toBeLessThan(0.35);
+  expect(sampleCurvePeak(spike, 0, 33.33)).toBeCloseTo(0.95, 6);
+});
+
+test("smoothCurveAsymmetricAtFrame: fast attack hits promptly while slow release trails smoothly", () => {
+  const pulse: EnergySample[] = [
+    { energy: 0, timeMs: 0 },
+    { energy: 0, timeMs: 280 },
+    { energy: 1, timeMs: 300 },
+    { energy: 0, timeMs: 340 },
+    { energy: 0, timeMs: 1000 },
+  ];
+  const hitFrame = 9;
+  const atHit = smoothCurveAsymmetricAtFrame(pulse, hitFrame, 30, 0, 15, 140, true);
+  const after2 = smoothCurveAsymmetricAtFrame(pulse, hitFrame + 2, 30, 0, 15, 140, true);
+  const after10 = smoothCurveAsymmetricAtFrame(pulse, hitFrame + 10, 30, 0, 15, 140, true);
+  expect(atHit).toBeGreaterThan(0.85);
+  expect(after2).toBeGreaterThan(0.45);
+  expect(after2).toBeLessThan(atHit);
+  expect(after10).toBeLessThan(0.2);
+});
+
+test("accumulateCurveAtFrame: starts cleanly at non-zero initial level with no cold-start zero dip", () => {
+  const highStart: EnergySample[] = [
+    { energy: 0.7, timeMs: 0 },
+    { energy: 0.7, timeMs: 2000 },
+  ];
+  expect(accumulateCurveAtFrame(highStart, 0, 30, 0, 0.92)).toBeCloseTo(0.7, 5);
 });

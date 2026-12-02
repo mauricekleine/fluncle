@@ -13,6 +13,8 @@ export const HEADER_UNIFORMS = new Set([
   "u_audioHit",
   "u_audioSwell",
   "u_audioDrop",
+  "u_audioBuild",
+  "u_audioDropState",
   "u_audioDisturbance",
   "u_energyFast",
   "u_bassFast",
@@ -40,6 +42,8 @@ uniform float u_onsetPulse;
 uniform float u_audioHit;
 uniform float u_audioSwell;
 uniform float u_audioDrop;
+uniform float u_audioBuild;
+uniform float u_audioDropState;
 uniform float u_audioDisturbance;
 uniform float u_energyFast;
 uniform float u_bassFast;

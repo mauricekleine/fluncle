@@ -59,8 +59,14 @@ export type Scene = {
 
 function audioFieldOf(name: string, driver: string | null): string {
   const s = (name + " " + (driver ?? "")).toLowerCase();
+  if (/dropstate/.test(s)) {
+    return "dropState";
+  }
   if (/ignite|gold|\bdrop\b/.test(s)) {
     return "drop";
+  }
+  if (/\.build\b/.test((driver ?? "").toLowerCase())) {
+    return "build";
   }
   if (/bass|kick|sub|thick|low/.test(s)) {
     return "bass";
@@ -392,12 +398,16 @@ const NOT_REPLAYABLE = (reason: string): Scene => ({
 });
 
 function layerUsesDrop(layer: SceneLayer): boolean {
-  if (/\bu_audioDrop\b/.test(layer.body)) {
+  if (/\b(u_audioDrop|u_audioBuild|u_audioDropState)\b/.test(layer.body)) {
     return true;
   }
-  return layer.customUniforms.some(
-    (c) => c.class === "audioAlias" && (c.params?.field as string) === "drop",
-  );
+  return layer.customUniforms.some((c) => {
+    if (c.class !== "audioAlias") {
+      return false;
+    }
+    const field = c.params?.field as string | undefined;
+    return field === "drop" || field === "build" || field === "dropState";
+  });
 }
 
 export function extractScene(src: string): Scene {
