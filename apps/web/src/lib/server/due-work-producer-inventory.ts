@@ -269,6 +269,17 @@ export const DUE_WORK_PRODUCER_INVENTORY = [
   },
 ] as const satisfies readonly DueWorkProducerInventoryEntry[];
 
+const anchorWorklistFixtureWriter = {
+  disposition: "test-fixture",
+  file: "scripts/db-performance/anchor-worklist.ts",
+  rationale: "Copies synthetic rows into migration-defined tables inside the benchmark fixture.",
+  sites: [
+    "scripts/db-performance/anchor-worklist.ts:insert:labels:f8d4304d",
+    "scripts/db-performance/anchor-worklist.ts:insert:tracks:5efa9412",
+    "scripts/db-performance/anchor-worklist.ts:insert:findings:ed2d5fc4",
+  ],
+} as const;
+
 export const DUE_WORK_REVIEWED_NONPRODUCER_WRITERS = [
   {
     disposition: "non-eligibility",
@@ -656,6 +667,7 @@ export const DUE_WORK_REVIEWED_NONPRODUCER_WRITERS = [
       "Builds insert statements for an isolated device database, not the application database.",
     sites: ["scripts/lib/device-db-derivation.ts:insert:dynamic:0540082e"],
   },
+  anchorWorklistFixtureWriter,
   {
     disposition: "test-fixture",
     file: "scripts/db-performance/device-resources.ts",
@@ -959,6 +971,7 @@ export const GOAL_D_REVIEWED_NONPROJECTION_WRITERS = [
       "scripts/bench-frontier-novelty.ts:insert:findings:354cf5e9",
     ],
   },
+  anchorWorklistFixtureWriter,
   {
     disposition: "test-fixture",
     file: "scripts/db-performance/device-resources.ts",

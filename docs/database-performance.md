@@ -391,6 +391,10 @@ Register a stable lowercase ID in [`contracts.ts`](../apps/web/scripts/db-perfor
 
 If the contract needs new fixture state, extend the one manifest/generator rather than adding a bespoke seed script. Preserve stable synthetic identifiers, exact distributions, chunking, and the 1×/2×/4× multiplication law. Do not add a production index, rewrite product SQL, or copy a row from any live database as part of a harness change.
 
+## Anchor worklist index evidence
+
+The anchor-order contract captures the bound catalogue selector from `listTrackWork` with the due-work cutover disabled. The fixture copies its synthetic tracks, labels, and findings into the corresponding migration-defined tables with their competing indexes. The comparison removes only `INDEXED BY tracks_anchor_order_idx` for the unforced replay and checks both plans and the ordered results. The locked plan must use the named index and avoid a temporary sort. These local plans and results do not establish hosted latency or plan choice.
+
 ## Hot public-page plan contracts
 
 [`hot-page-plans.ts`](../apps/web/scripts/db-performance/hot-page-plans.ts) registers the real track destination, both artist-band branches, record band, all four related-findings scopes, artist/label catalogue sorts, entity findings/upcoming reads, artist chips, album label/cover, and entity detail reads through the same `PerformanceRegistry`, `sqlContract`, `runPerformanceContracts`, and plan analyser. The full-schema integration test captures bound SQL from the application read functions through an inert database client, then explains each captured statement against `createIntegrationDb`'s complete current migration schema. Every competing production index remains present. These contracts are plan-only: the measured operation is EXPLAIN, and its timing is neither query latency nor hosted performance evidence. The ordinary `perf_*` throughput fixture remains separate from this full-schema plan fixture.
