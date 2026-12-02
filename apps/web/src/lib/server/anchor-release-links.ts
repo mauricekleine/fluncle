@@ -3,7 +3,7 @@ import { logEvent } from "./log";
 import { mbFetch } from "./musicbrainz";
 import { anchorSpotifySearchAllowed } from "./anchor-spotify-search";
 import { fetchSpotifyAlbumTracks, type SpotifyAlbumTrack } from "./spotify";
-import { ANCHOR_RULED_OUT_LABEL_CLAUSE, anchorEligibilityClause } from "./track-work";
+import { ANCHOR_RULED_OUT_LABEL_CLAUSE, anchorEligibilityClause } from "./anchor-eligibility";
 
 const CACHE_SECONDS = 30 * 24 * 60 * 60;
 const MISS_BACKOFF_MS = CACHE_SECONDS * 1000;

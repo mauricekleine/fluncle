@@ -19,7 +19,8 @@ import {
   readIdentity,
 } from "./identity-envelope";
 import { spotifyHop } from "../../routes/out.spotify.$trackId";
-import { anchorRefusalReason, kindClause, scopeClause } from "./track-work";
+import { anchorRefusalReason } from "./anchor-eligibility";
+import { kindClause, scopeClause } from "./track-work";
 import { createIntegrationDb } from "./integration-db";
 import { LONG_FORM_MS } from "../catalogue-eligibility";
 import { takeWaitUntilPromises } from "../../test/cloudflare-workers-stub";

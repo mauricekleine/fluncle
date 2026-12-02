@@ -1,4 +1,8 @@
-import { type AnchorRefusalReason, anchorRefusalReason, ANCHOR_MAX_ATTEMPTS } from "./track-work";
+import {
+  type AnchorRefusalReason,
+  anchorRefusalReason,
+  ANCHOR_MAX_ATTEMPTS,
+} from "./anchor-eligibility";
 import { getDb, typedRows } from "./db";
 import { parseArtistsJson } from "./artists";
 import { siteUrl } from "../fluncle-links";

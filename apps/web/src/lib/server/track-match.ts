@@ -124,6 +124,10 @@ export function canonicalizeSearchTitle(title: string): string {
   );
 }
 
+export function anchorSearchQuery(artists: string[], title: string): string {
+  return [...artists, canonicalizeSearchTitle(title)].join(" ").trim();
+}
+
 export function splitTitle(title: string): { base: string; descriptor: string } {
   let working = title;
   let descriptor = "";
