@@ -86,7 +86,9 @@ function runFallow(root) {
 
 export function runArchitectureGate(
   root = repositoryRoot(),
-  write = (text) => process.stdout.write(text),
+  write = (text) => {
+    process.stdout.write(text);
+  },
 ) {
   const baseline = readCycleBaseline(root);
   const result = evaluateArchitecture(runFallow(root), baseline);
