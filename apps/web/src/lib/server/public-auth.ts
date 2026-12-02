@@ -150,11 +150,16 @@ function isUniqueViolation(error: unknown): boolean {
   return message.toUpperCase().includes("UNIQUE CONSTRAINT");
 }
 
-async function autoSubscribeAtSignup(email: string, userId: string, ctx: unknown): Promise<void> {
+async function autoSubscribeAtSignup(email: string, ctx: unknown): Promise<void> {
   try {
     const { subscribeToNewsletter } = await import("./newsletter");
+    const request = requestFromHookContext(ctx);
 
-    await subscribeToNewsletter({ email }, requestFromHookContext(ctx), userId);
+    await subscribeToNewsletter(
+      { email },
+      request,
+      async () => (await getPublicSession(request))?.id,
+    );
   } catch (error) {
     console.error("auto-subscribe at sign-up failed", error);
   }
@@ -243,7 +248,7 @@ export function createPublicAuthOptions(
             }
 
             await Promise.all([
-              autoSubscribeAtSignup(createdUser.email, createdUser.id, hookContext),
+              autoSubscribeAtSignup(createdUser.email, hookContext),
               notifyDiscordSignup({ crewNumber }).catch((error: unknown) => {
                 console.error("Discord signup alert failed", error);
               }),
