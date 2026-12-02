@@ -2,6 +2,7 @@ import { createClient } from "@libsql/client";
 import { expect, test, type Page } from "@playwright/test";
 import { blockExternalRequests } from "./browser";
 import { routePreviews } from "./player";
+import { LOCAL_DB_CONCURRENCY } from "../../src/lib/database-concurrency";
 import { LIBSQL_URL } from "./stack";
 
 async function hydrate(page: Page, path: string): Promise<void> {
@@ -93,7 +94,11 @@ test.describe("hubs — desktop", () => {
     test(`${hub.path}: the monthly strip appears on the unfiltered first page`, async ({
       page,
     }) => {
-      const db = createClient({ authToken: "e2e-local", url: LIBSQL_URL });
+      const db = createClient({
+        authToken: "e2e-local",
+        concurrency: LOCAL_DB_CONCURRENCY,
+        url: LIBSQL_URL,
+      });
       const table = hub.path.slice(1);
       const date = await db.execute({
         args: [hub.slug],
@@ -146,7 +151,11 @@ test.describe("hubs — desktop", () => {
   test("/albums: unavailable Recent serves Most tracks with the requested sort's SEO policy", async ({
     page,
   }) => {
-    const db = createClient({ authToken: "e2e-local", url: LIBSQL_URL });
+    const db = createClient({
+      authToken: "e2e-local",
+      concurrency: LOCAL_DB_CONCURRENCY,
+      url: LIBSQL_URL,
+    });
     const dates = await db.execute(
       "select id, latest_release_date from albums where latest_release_date is not null",
     );
@@ -181,7 +190,11 @@ test.describe("hubs — desktop", () => {
   });
 
   test("/albums: a deep unfiltered page keeps its canonical and JSON-LD", async ({ page }) => {
-    const db = createClient({ authToken: "e2e-local", url: LIBSQL_URL });
+    const db = createClient({
+      authToken: "e2e-local",
+      concurrency: LOCAL_DB_CONCURRENCY,
+      url: LIBSQL_URL,
+    });
 
     try {
       await db.execute(`with recursive numbers(n) as (
