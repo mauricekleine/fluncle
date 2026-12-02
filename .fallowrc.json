@@ -1,4 +1,25 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
-  "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"]
+  "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"],
+  "boundaries": {
+    "zones": [
+      {
+        "name": "newsletter-and-rate-limit",
+        "patterns": [
+          "apps/web/src/lib/server/newsletter.ts",
+          "apps/web/src/lib/server/rate-limit.ts"
+        ]
+      },
+      {
+        "name": "public-auth",
+        "patterns": ["apps/web/src/lib/server/public-auth.ts"]
+      }
+    ],
+    "rules": [
+      {
+        "from": "newsletter-and-rate-limit",
+        "allow": []
+      }
+    ]
+  }
 }

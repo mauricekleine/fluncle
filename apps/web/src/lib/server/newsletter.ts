@@ -1,5 +1,4 @@
 import { type NewsletterBody } from "@fluncle/contracts/orpc";
-import { getPublicSession } from "./public-auth";
 import { assertRateLimit } from "./rate-limit";
 import { addContactToSegment } from "./resend";
 import { ApiError } from "./api-error";
@@ -13,17 +12,18 @@ export type NewsletterInput = NewsletterBody;
 export async function subscribeToNewsletter(
   body: NewsletterInput,
   request: Request,
+  identity: string | (() => Promise<string | undefined>),
 ): Promise<void> {
   const email = validateInput(body);
 
-  const publicUser = await getPublicSession(request);
+  const userId = typeof identity === "function" ? await identity() : identity;
 
   await assertRateLimit({
     action: "subscribe_newsletter",
     limit: rateLimitMaxAttempts,
     message: "Too many tries from this connection. Try again later.",
     request,
-    userId: publicUser?.id,
+    userId,
     windowMs: rateLimitWindowMs,
   });
 
