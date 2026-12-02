@@ -3,7 +3,13 @@ import { fnv1a64 } from "@fluncle/contracts/util/hash";
 import { encodeDueWorkOrder, type DueWorkOrderComponent } from "./due-work-order";
 import { dueWorkNowIso } from "./due-work-time";
 
-export { LONG_FORM_MS };
+import {
+  ANCHOR_MAX_ATTEMPTS,
+  ANCHOR_REASK_AFTER_DAYS,
+  isAnchorableArtistCredit,
+} from "./anchor-eligibility";
+
+export { ANCHOR_MAX_ATTEMPTS, ANCHOR_REASK_AFTER_DAYS, LONG_FORM_MS };
 
 export type DueWorkKind =
   | "analyze"
@@ -188,17 +194,9 @@ type _EveryInventoriedColumnExistsOnSource = AssertNever<
 export const CAPTURE_FAILED_COOLDOWN_MS = 60 * 60 * 1000;
 export const CAPTURE_MAX_FAILURES = 8;
 export const MIN_TRACK_MS = 60_000;
-export const ANCHOR_REASK_AFTER_DAYS = 14;
-export const ANCHOR_MAX_ATTEMPTS = 6;
 export const ISRC_RECOVERY_REASK_AFTER_DAYS = 21;
 export const YOUTUBE_PROVENANCE_REASK_AFTER_DAYS = 90;
 export const YOUTUBE_PROVENANCE_MAX_FAILURES = 5;
-
-const UNANCHORABLE_ARTISTS_JSON = new Set(
-  ["Unknown Artist", "Various Artists", "VA", "Unknown", "[unknown]", "traditional"].map((artist) =>
-    JSON.stringify([artist]).toLowerCase(),
-  ),
-);
 
 export type DueWorkTrackRow = {
   kind: DueWorkKind;
@@ -290,10 +288,6 @@ export function dueWorkTrackSourceVersion(source: DueWorkTrackSource): string {
   return `dw1-${hash.toString(16).padStart(16, "0")}`;
 }
 
-function isAnchorableArtist(source: DueWorkTrackSource): boolean {
-  return !UNANCHORABLE_ARTISTS_JSON.has(source.artistsJson.toLowerCase());
-}
-
 function isEnabledForLabelSpend(source: DueWorkTrackSource): boolean {
   return source.labelSeedState !== "disabled";
 }
@@ -351,7 +345,7 @@ function isAnchorEligible(source: DueWorkTrackSource): boolean {
     source.dismissedAt === null &&
     source.duplicateOfTrackId === null &&
     (source.spotifyAnchorAttempts ?? 0) < ANCHOR_MAX_ATTEMPTS &&
-    isAnchorableArtist(source) &&
+    isAnchorableArtistCredit(source.artistsJson) &&
     isEnabledForLabelSpend(source)
   );
 }

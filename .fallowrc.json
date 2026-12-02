@@ -1,4 +1,11 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "boundaries": {
+    "zones": [
+      { "name": "track-work", "patterns": ["apps/web/src/lib/server/track-work.ts"] },
+      { "name": "anchor-resolver", "patterns": ["apps/web/src/lib/server/anchor.ts"] }
+    ],
+    "rules": [{ "from": "track-work", "allow": [] }]
+  },
   "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"]
 }

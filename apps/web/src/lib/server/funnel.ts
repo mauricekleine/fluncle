@@ -6,7 +6,8 @@ import { getFrontierCounts } from "./crawl";
 import { getDb, typedRow, typedRows } from "./db";
 import { countIndexableLabels } from "./labels";
 import { clampSnapshotWindow } from "./snapshot-window";
-import { ANCHOR_REASK_AFTER_DAYS, countTrackWork, kindClause, workHalfClause } from "./track-work";
+import { ANCHOR_REASK_AFTER_DAYS } from "./anchor-eligibility";
+import { countTrackWork, kindClause, workHalfClause } from "./track-work";
 import { readDefaultTracksHubTotal } from "./tracks-hub";
 
 export type FunnelStages = {

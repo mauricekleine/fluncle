@@ -597,7 +597,7 @@ describe("the anchor worklist (track-work.ts kind: anchor)", () => {
 
   it("re-offers a row attempted longer ago than the backoff window", async () => {
     const { listTrackWork } = await import("./track-work");
-    const { ANCHOR_REASK_AFTER_DAYS } = await import("./track-work");
+    const { ANCHOR_REASK_AFTER_DAYS } = await import("./anchor-eligibility");
 
     await seedUnanchored({ trackId: "mb_stale" });
     await db.execute(
@@ -611,7 +611,8 @@ describe("the anchor worklist (track-work.ts kind: anchor)", () => {
   });
 
   it("RETIRES a row at the retry cap and still offers the one below it", async () => {
-    const { ANCHOR_MAX_ATTEMPTS, listTrackWork } = await import("./track-work");
+    const { ANCHOR_MAX_ATTEMPTS } = await import("./anchor-eligibility");
+    const { listTrackWork } = await import("./track-work");
 
     await seedUnanchored({ title: "Spent", trackId: "mb_capped" });
     await db.execute("update tracks set spotify_anchor_attempts = ? where track_id = 'mb_capped'", [

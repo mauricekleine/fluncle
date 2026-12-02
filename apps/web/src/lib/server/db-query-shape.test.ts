@@ -238,7 +238,10 @@ function enclosingRegion(scanned: ScannedSource, index: number): string {
   return best;
 }
 
-function findOccurrences(source: string): readonly Occurrence[] {
+function findOccurrences(
+  source: string,
+  trackFragmentAliases: readonly string[] = [],
+): readonly Occurrence[] {
   const scanned = scanSource(source);
   const { code } = scanned;
   const found: Occurrence[] = [];
@@ -270,6 +273,7 @@ function findOccurrences(source: string): readonly Occurrence[] {
   const trackTables = [
     ...tableAliases(scanned, "tracks"),
     ...tableAliases(scanned, "track_artists"),
+    ...trackFragmentAliases,
   ];
 
   for (const alias of trackTables) {
@@ -433,10 +437,10 @@ const ALLOWLIST: readonly AllowlistEntry[] = [
   },
   {
     count: 1,
-    file: "lib/server/track-work.ts",
+    file: "lib/server/anchor-eligibility.ts",
     pattern: "fn-wrapped:lower-tracks",
     reason:
-      "The anchor worklist's unanchorable-credit filter (`lower(t.artists_json) not in (…)`) — a residual on a worklist the surrounding clauses already narrowed, and an exclusion list rather than a lookup key, so no btree could serve it in any spelling.",
+      "The shared anchor eligibility clause's unanchorable-credit filter (`lower(t.artists_json) not in (…)`) — a residual on a worklist the surrounding clauses already narrowed, and an exclusion list rather than a lookup key, so no btree could serve it in any spelling.",
   },
   {
     count: 3,
@@ -494,6 +498,9 @@ const SRC_DIR = fileURLToPath(new URL("../..", import.meta.url));
 const SCAN_ROOTS = ["lib/server", "db"];
 
 const SCAN_FILES = ["lib/catalogue-eligibility.ts"];
+const TRACK_SQL_FRAGMENT_ALIASES: Record<string, readonly string[]> = {
+  "lib/server/anchor-eligibility.ts": ["t"],
+};
 
 function listSourceFiles(root: string, prefix = root): string[] {
   const out: string[] = [];
@@ -521,7 +528,10 @@ type FileScan = { readonly file: string; readonly occurrences: readonly Occurren
 function scanSurface(): readonly FileScan[] {
   return [...SCAN_ROOTS.flatMap((root) => listSourceFiles(root)), ...SCAN_FILES].map((file) => ({
     file,
-    occurrences: findOccurrences(readFileSync(`${SRC_DIR}/${file}`, "utf8")),
+    occurrences: findOccurrences(
+      readFileSync(`${SRC_DIR}/${file}`, "utf8"),
+      TRACK_SQL_FRAGMENT_ALIASES[file],
+    ),
   }));
 }
 
