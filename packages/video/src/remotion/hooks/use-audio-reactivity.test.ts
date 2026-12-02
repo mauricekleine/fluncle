@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 
 import { type EnergySample } from "../types";
 import {
+  buildEnvelope,
   computeDisturbance,
   computeHit,
   computeSwell,
   dropEnvelope,
+  dropStateEnvelope,
   findPeakTimeMs,
   resolveDropPeakTimeMs,
 } from "./use-audio-reactivity";
@@ -90,4 +92,35 @@ test("computeDisturbance: hit+swell+drop weighting, clamped", () => {
   expect(computeDisturbance(0, 1, 0)).toBeCloseTo(0.45, 6);
   expect(computeDisturbance(0, 0, 1)).toBeCloseTo(0.25, 6);
   expect(computeDisturbance(1, 1, 1)).toBe(1);
+});
+
+test("buildEnvelope: ramps across pre-drop crescendo window and releases after impact", () => {
+  expect(buildEnvelope(5000, undefined, 0.8)).toBe(0);
+  expect(buildEnvelope(3000, 8000, 0.5)).toBe(0);
+  const early = buildEnvelope(5500, 8000, 0.5);
+  const late = buildEnvelope(7500, 8000, 0.8);
+  expect(early).toBeGreaterThan(0);
+  expect(late).toBeGreaterThan(early);
+  expect(buildEnvelope(8200, 8000, 0.8)).toBe(0);
+});
+
+test("dropStateEnvelope: 0 before drop, latches high post-drop modulated by bass+energy", () => {
+  expect(dropStateEnvelope(9000, undefined, 0.8, 0.8)).toBe(0);
+  expect(dropStateEnvelope(7000, 8000, 0.8, 0.8)).toBe(0);
+  const quiet = dropStateEnvelope(12_000, 8000, 0.2, 0.2);
+  const loud = dropStateEnvelope(12_000, 8000, 0.9, 0.9);
+  expect(quiet).toBeGreaterThan(0.7);
+  expect(loud).toBeGreaterThan(quiet);
+  expect(loud).toBeLessThanOrEqual(1);
+});
+
+test("resolveDropPeakTimeMs: ignores late tail spikes in the final 2s CloseCard zone on 20s clips", () => {
+  const tailSpike: EnergySample[] = [
+    { energy: 0.5, timeMs: 0 },
+    { energy: 0.85, timeMs: 8000 },
+    { energy: 0.6, timeMs: 15_000 },
+    { energy: 1.0, timeMs: 19_260 },
+    { energy: 0.7, timeMs: 20_000 },
+  ];
+  expect(resolveDropPeakTimeMs(undefined, tailSpike)).toBe(8000);
 });

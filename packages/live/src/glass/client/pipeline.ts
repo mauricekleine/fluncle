@@ -608,6 +608,11 @@ export class GlassPipeline {
     gl.uniform1f(this.u(p, "u_audioHit"), inp.kick);
     gl.uniform1f(this.u(p, "u_audioSwell"), inp.swell);
     gl.uniform1f(this.u(p, "u_audioDrop"), inp.drop);
+    gl.uniform1f(this.u(p, "u_audioBuild"), Math.min(1, Math.max(0, inp.swell * (1 - inp.drop))));
+    gl.uniform1f(
+      this.u(p, "u_audioDropState"),
+      Math.min(1, Math.max(0, inp.drop * 0.75 + inp.swell * 0.25)),
+    );
     gl.uniform1f(
       this.u(p, "u_audioDisturbance"),
       Math.min(inp.kick * 0.5 + inp.swell * 0.3 + inp.drop * 0.5, 1.2),

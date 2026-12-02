@@ -7,9 +7,9 @@ import {
   computeBands,
   emphasizeTransients,
   meanRange,
-  movingAverage,
   normalizeBandsShared,
   normalizeInPlace,
+  normalizePercentileSoft,
   onsetEnvelope,
   percentile,
 } from "./audio-curves";
@@ -19,6 +19,7 @@ export {
   type DecodedWav,
   computeBands,
   normalizeBandsShared,
+  normalizePercentileSoft,
   onsetEnvelope,
   percentile,
 } from "./audio-curves";
@@ -121,19 +122,34 @@ export type BpmEstimate = {
 
 const clamp01 = (n: number): number => Math.min(1, Math.max(0, n));
 
-export function estimateBpmDetailed(env: Float32Array): BpmEstimate {
-  let mean = 0;
-  for (let i = 0; i < env.length; i++) {
-    mean += env[i];
+function smoothOnset3(env: Float32Array): Float32Array {
+  const n = env.length;
+  if (n < 3) {
+    return env;
   }
-  mean /= Math.max(1, env.length);
-  const centered = new Float32Array(env.length);
-  for (let i = 0; i < env.length; i++) {
-    centered[i] = env[i] - mean;
+  const out = new Float32Array(n);
+  out[0] = 0.75 * env[0] + 0.25 * env[1];
+  for (let i = 1; i < n - 1; i++) {
+    out[i] = 0.25 * env[i - 1] + 0.5 * env[i] + 0.25 * env[i + 1];
+  }
+  out[n - 1] = 0.25 * env[n - 2] + 0.75 * env[n - 1];
+  return out;
+}
+
+export function estimateBpmDetailed(env: Float32Array, hopMs: number = HOP_MS): BpmEstimate {
+  const smoothed = smoothOnset3(env);
+  let mean = 0;
+  for (let i = 0; i < smoothed.length; i++) {
+    mean += smoothed[i];
+  }
+  mean /= Math.max(1, smoothed.length);
+  const centered = new Float32Array(smoothed.length);
+  for (let i = 0; i < smoothed.length; i++) {
+    centered[i] = smoothed[i] - mean;
   }
 
-  const bpmToLag = (bpm: number): number => (60 / bpm) * (1000 / HOP_MS);
-  const lagToBpm = (lag: number): number => (60 * (1000 / HOP_MS)) / lag;
+  const bpmToLag = (bpm: number): number => (60 / bpm) * (1000 / hopMs);
+  const lagToBpm = (lag: number): number => (60 * (1000 / hopMs)) / lag;
 
   const lagMin = Math.max(1, Math.floor(bpmToLag(BPM_SEARCH_MAX)));
   const lagMax = Math.ceil(bpmToLag(BPM_SEARCH_MIN));
@@ -152,7 +168,7 @@ export function estimateBpmDetailed(env: Float32Array): BpmEstimate {
     return acc;
   };
   const r0 = autocorr(0);
-  if (r0 <= 1e-12 || env.length <= lagMin + 1) {
+  if (r0 <= 1e-12 || smoothed.length <= lagMin + 1) {
     return { bpm: lagToBpm(Math.max(1, lagMin)), confidence: 0 };
   }
 
@@ -160,7 +176,7 @@ export function estimateBpmDetailed(env: Float32Array): BpmEstimate {
     lag >= centered.length || lag < 0 ? 0 : Math.max(0, autocorr(lag) / r0);
 
   const nrAt = (lag: number): number => Math.max(nr(Math.floor(lag)), nr(Math.ceil(lag)));
-  const comb = (lag: number): number => nr(lag) + 0.5 * nrAt(2 * lag) + (1 / 3) * nrAt(3 * lag);
+  const comb = (lag: number): number => nrAt(lag) + 0.5 * nrAt(2 * lag) + (1 / 3) * nrAt(3 * lag);
 
   let bestLag = lagMin;
   let bestScore = -Infinity;
@@ -173,13 +189,19 @@ export function estimateBpmDetailed(env: Float32Array): BpmEstimate {
   }
 
   let bestDiv = 1;
-  for (const d of [1.5, 2, 3, 4]) {
+  let bestDivScore = -Infinity;
+  for (const d of [1.5, 2, 2.5, 3, 4]) {
     const subLag = bestLag / d;
     if (subLag < 2 || lagToBpm(subLag) > BPM_SEARCH_MAX) {
       continue;
     }
-    if (nrAt(subLag) >= 0.4 * nr(bestLag) && nrAt(subLag) > 0.05) {
-      bestDiv = d;
+    const subStrength = nrAt(subLag);
+    if (subStrength >= 0.38 * nr(bestLag) && subStrength > 0.05) {
+      const subScore = comb(subLag);
+      if (subScore > bestDivScore) {
+        bestDivScore = subScore;
+        bestDiv = d;
+      }
     }
   }
   const resolvedLag = bestLag / bestDiv;
@@ -228,7 +250,7 @@ export function estimateBpmDetailed(env: Float32Array): BpmEstimate {
   let folded = false;
   if (bpm >= HALF_TIME_MIN && bpm <= HALF_TIME_MAX) {
     const halfLag = refinedLag / 2;
-    if (halfLag >= 1 && nrAt(halfLag) >= 0.4 * nr(intLag) && nrAt(halfLag) > 0.05) {
+    if (halfLag >= 1 && nrAt(halfLag) >= 0.28 * nr(intLag) && nrAt(halfLag) > 0.05) {
       bpm *= 2;
       folded = true;
     }
@@ -243,30 +265,49 @@ export function estimateBpmDetailed(env: Float32Array): BpmEstimate {
   return { bpm, confidence: Number(confidence.toFixed(3)) };
 }
 
-export function estimateBpm(env: Float32Array): number {
-  return estimateBpmDetailed(env).bpm;
+export function estimateBpm(env: Float32Array, hopMs: number = HOP_MS): number {
+  return estimateBpmDetailed(env, hopMs).bpm;
 }
 
-export function bestPhaseGrid(env: Float32Array, bpm: number, totalMs: number): number[] {
+export function bestPhaseGrid(
+  env: Float32Array,
+  bpm: number,
+  totalMs: number,
+  hopMs: number = HOP_MS,
+): number[] {
   const beatMs = 60000 / bpm;
-  const phaseSteps = Math.max(1, Math.round(beatMs / HOP_MS));
+  const stepMs = Math.min(4, hopMs / 4);
+  const phaseSteps = Math.max(1, Math.round(beatMs / stepMs));
 
-  let bestPhase = 0;
+  const envAtMs = (ms: number): number => {
+    const pos = ms / hopMs - 0.5;
+    if (pos <= 0) {
+      return env[0] ?? 0;
+    }
+    const i0 = Math.floor(pos);
+    if (i0 >= env.length - 1) {
+      return env[env.length - 1] ?? 0;
+    }
+    const frac = pos - i0;
+    return env[i0] + (env[i0 + 1] - env[i0]) * frac;
+  };
+
+  let bestPhaseMs = 0;
   let bestScore = -Infinity;
   for (let p = 0; p < phaseSteps; p++) {
+    const phaseMs = p * stepMs;
     let acc = 0;
-    for (let t = p * HOP_MS; t < totalMs; t += beatMs) {
-      acc += env[Math.round(t / HOP_MS)] ?? 0;
+    for (let t = phaseMs; t < totalMs; t += beatMs) {
+      acc += envAtMs(t);
     }
     if (acc > bestScore) {
       bestScore = acc;
-      bestPhase = p;
+      bestPhaseMs = phaseMs;
     }
   }
 
   const grid: number[] = [];
-  const phaseMs = bestPhase * HOP_MS;
-  for (let t = phaseMs; t < totalMs; t += beatMs) {
+  for (let t = bestPhaseMs; t < totalMs; t += beatMs) {
     grid.push(Math.round(t));
   }
   return grid;
@@ -287,14 +328,14 @@ function medianRange(arr: Float32Array, lo: number, hi: number): number {
   return slice[slice.length >> 1] ?? 0;
 }
 
-export function pickOnsets(env: Float32Array): number[] {
+export function pickOnsets(env: Float32Array, hopMs: number = HOP_MS): number[] {
   const n = env.length;
   if (n < 3) {
     return [];
   }
 
   const delta = ONSET_DELTA_FRACTION * percentile(env, 0.95);
-  const halfHops = Math.max(1, Math.round(ONSET_MEDIAN_HALF_MS / HOP_MS));
+  const halfHops = Math.max(1, Math.round(ONSET_MEDIAN_HALF_MS / hopMs));
 
   const stride = ONSET_MEDIAN_STRIDE_HOPS;
   const centers: number[] = [];
@@ -310,7 +351,7 @@ export function pickOnsets(env: Float32Array): number[] {
   };
 
   const onsets: number[] = [];
-  const minGapHops = Math.max(1, Math.round(80 / HOP_MS));
+  const minGapHops = Math.max(1, Math.round(80 / hopMs));
   let lastHop = -minGapHops;
   for (let h = 1; h < n - 1; h++) {
     if (
@@ -319,32 +360,93 @@ export function pickOnsets(env: Float32Array): number[] {
       env[h] >= env[h + 1] &&
       h - lastHop >= minGapHops
     ) {
-      onsets.push(h * HOP_MS);
+      onsets.push(Math.round((h + 0.5) * hopMs));
       lastHop = h;
     }
   }
   return onsets;
 }
 
-export function pickDownbeats(gridMs: number[], strength: Float32Array): number[] {
+export function pickDownbeats(
+  gridMs: number[],
+  strength: Float32Array,
+  snareStrength?: Float32Array,
+  dropMs?: number,
+  hopMs: number = HOP_MS,
+): number[] {
   if (gridMs.length < 4) {
     return [];
   }
+
+  const peakNear = (arr: Float32Array, timeMs: number): number => {
+    const h = Math.round(timeMs / hopMs - 0.5);
+    return Math.max(arr[h - 1] ?? 0, arr[h] ?? 0, arr[h + 1] ?? 0);
+  };
+
+  const beatKick = gridMs.map((t) => peakNear(strength, t));
+  const beatSnare =
+    snareStrength && snareStrength.length > 0
+      ? gridMs.map((t) => peakNear(snareStrength, t))
+      : null;
+
+  let snareScale = 0;
+  if (beatSnare) {
+    const kMed = percentile(Float32Array.from(beatKick), 0.75);
+    const sMed = percentile(Float32Array.from(beatSnare), 0.75);
+    if (kMed > 1e-9 && sMed > 1e-9) {
+      snareScale = kMed / sMed;
+    }
+  }
+
+  const phaseScores: number[] = [];
+  for (let p = 0; p < 4; p++) {
+    let kAcc = 0;
+    let sOnAcc = 0;
+    let sOffAcc = 0;
+    let count = 0;
+    for (let i = p; i < gridMs.length; i += 4) {
+      kAcc += beatKick[i];
+      if (beatSnare && snareScale > 0) {
+        sOnAcc += beatSnare[i] * snareScale;
+        const s1 = i + 1 < gridMs.length ? beatSnare[i + 1] * snareScale : 0;
+        const s3 = i + 3 < gridMs.length ? beatSnare[i + 3] * snareScale : 0;
+        sOffAcc += 0.5 * (s1 + s3);
+      }
+      count++;
+    }
+    const meanK = kAcc / Math.max(1, count);
+    const meanSOn = sOnAcc / Math.max(1, count);
+    const meanSOff = sOffAcc / Math.max(1, count);
+    const snareBonus = beatSnare && meanSOff > meanSOn * 1.25 ? 0.35 * (meanSOff - meanSOn) : 0;
+    phaseScores.push(meanK + snareBonus);
+  }
+
   let bestPhase = 0;
   let bestScore = -Infinity;
   for (let p = 0; p < 4; p++) {
-    let acc = 0;
-    let count = 0;
-    for (let i = p; i < gridMs.length; i += 4) {
-      const h = Math.round(gridMs[i] / HOP_MS);
-
-      acc += Math.max(strength[h - 1] ?? 0, strength[h] ?? 0, strength[h + 1] ?? 0);
-      count++;
-    }
-    const score = acc / Math.max(1, count);
-    if (score > bestScore) {
-      bestScore = score;
+    if (phaseScores[p] > bestScore) {
+      bestScore = phaseScores[p];
       bestPhase = p;
+    }
+  }
+
+  if (dropMs !== undefined && bestScore > 0) {
+    let bestDropDist = Infinity;
+    for (let p = 0; p < 4; p++) {
+      if (phaseScores[p] < bestScore * 0.95) {
+        continue;
+      }
+      let minDropDist = Infinity;
+      for (let i = p; i < gridMs.length; i += 4) {
+        const d = Math.abs(gridMs[i] - dropMs);
+        if (d < minDropDist) {
+          minDropDist = d;
+        }
+      }
+      if (minDropDist <= 140 && minDropDist < bestDropDist) {
+        bestDropDist = minDropDist;
+        bestPhase = p;
+      }
     }
   }
   const downbeats: number[] = [];
@@ -356,61 +458,95 @@ export function pickDownbeats(gridMs: number[], strength: Float32Array): number[
 
 export type DropCandidate = { timeMs: number; score: number };
 
-const DROP_NOVELTY_PRE_MS = 3_000;
-const DROP_NOVELTY_POST_MS = 3_000;
-const DROP_REENTRY_FLUX_MS = 800;
-const DROP_BAR_SMOOTH_MS = 1_400;
+const DROP_NOVELTY_PRE_LONG_MS = 3_000;
+const DROP_NOVELTY_PRE_SHORT_MS = 1_200;
+const DROP_PRE_GAP_MS = 80;
+const DROP_NOVELTY_POST_MS = 2_400;
+const DROP_SUSTAIN_START_MS = 500;
+const DROP_REENTRY_FLUX_PRE_MS = 40;
+const DROP_REENTRY_FLUX_POST_MS = 200;
+const DROP_MIN_START_MS = 1_500;
 const DROP_MIN_SPACING_MS = 2_000;
 const DROP_MAX_CANDIDATES = 5;
-
 const DROP_TAIL_GUARD_MS = 2_000;
 
-export function pickClipDrops(bass: Float32Array, flux: Float32Array): DropCandidate[] {
+const DROP_MIN_RISE = 0.08;
+const DROP_MIN_POST = 0.14;
+const DROP_MIN_REL_RISE = 0.18;
+const DROP_MIN_SUSTAIN_RATIO = 0.45;
+
+export function pickClipDrops(
+  bass: Float32Array,
+  flux: Float32Array,
+  hopMs: number = HOP_MS,
+): DropCandidate[] {
   const n = bass.length;
-  if (n < 8) {
+  const startHop = Math.max(1, Math.round(DROP_MIN_START_MS / hopMs));
+  const lastHop = n - 1 - Math.round(DROP_TAIL_GUARD_MS / hopMs);
+  if (n < 8 || lastHop < startHop) {
     return [];
   }
 
-  const barHalf = Math.max(1, Math.round(DROP_BAR_SMOOTH_MS / 2 / HOP_MS));
-  const smoothBass = movingAverage(bass, barHalf);
-  let fluxMax = 0;
-  for (let i = 0; i < flux.length; i++) {
-    if (flux[i] > fluxMax) {
-      fluxMax = flux[i];
-    }
-  }
-  const fluxScale = fluxMax > 0 ? fluxMax : 1;
+  const fluxRef = Math.max(percentile(flux, 0.98), 1e-6);
 
-  const preHops = Math.round(DROP_NOVELTY_PRE_MS / HOP_MS);
-  const postHops = Math.round(DROP_NOVELTY_POST_MS / HOP_MS);
-  const fluxHops = Math.round(DROP_REENTRY_FLUX_MS / HOP_MS);
+  const preLongHops = Math.max(1, Math.round(DROP_NOVELTY_PRE_LONG_MS / hopMs));
+  const preShortHops = Math.max(1, Math.round(DROP_NOVELTY_PRE_SHORT_MS / hopMs));
+  const preGapHops = Math.max(1, Math.round(DROP_PRE_GAP_MS / hopMs));
+  const postHops = Math.max(1, Math.round(DROP_NOVELTY_POST_MS / hopMs));
+  const sustainStartHops = Math.max(1, Math.round(DROP_SUSTAIN_START_MS / hopMs));
+  const fluxPreHops = Math.max(0, Math.round(DROP_REENTRY_FLUX_PRE_MS / hopMs));
+  const fluxPostHops = Math.max(1, Math.round(DROP_REENTRY_FLUX_POST_MS / hopMs));
 
   const dropScore = new Float32Array(n);
   let scoreMax = 0;
-  for (let t = 0; t < n; t++) {
-    const pre = meanRange(smoothBass, t - preHops, t - 1);
-    const post = meanRange(smoothBass, t, t + postHops);
+
+  for (let t = startHop; t < n; t++) {
+    const preEnd = t - preGapHops;
+    const preLong = meanRange(bass, t - preLongHops, preEnd);
+    const preShort = meanRange(bass, t - preShortHops, preEnd);
+    const pre = Math.min(preLong, preShort);
+    const post = meanRange(bass, t, t + postHops);
+    const sustain = meanRange(bass, t + sustainStartHops, t + postHops);
     const rise = Math.max(0, post - pre);
-    const reentry = meanRange(flux, t, t + fluxHops) / fluxScale;
-    dropScore[t] = rise * post * (0.25 + 0.75 * Math.min(1, reentry));
-    if (dropScore[t] > scoreMax) {
-      scoreMax = dropScore[t];
+
+    if (
+      rise < DROP_MIN_RISE ||
+      post < DROP_MIN_POST ||
+      rise / Math.max(post, 1e-6) < DROP_MIN_REL_RISE ||
+      sustain / Math.max(post, 1e-6) < DROP_MIN_SUSTAIN_RATIO
+    ) {
+      continue;
+    }
+
+    const immediatePost = meanRange(bass, t, t + Math.max(2, Math.round(240 / hopMs)));
+    const immediateStep = Math.max(0, immediatePost - preShort);
+    const reentry = Math.min(1, meanRange(flux, t - fluxPreHops, t + fluxPostHops) / fluxRef);
+
+    const sustainRatio = Math.min(1, sustain / Math.max(post, 1e-6));
+    const score =
+      rise *
+      post *
+      (0.45 + 0.55 * sustainRatio) *
+      (0.35 + 0.35 * Math.min(1, immediateStep / Math.max(rise, 0.1)) + 0.3 * reentry);
+
+    dropScore[t] = score;
+    if (score > scoreMax) {
+      scoreMax = score;
     }
   }
   if (scoreMax <= 1e-9) {
     return [];
   }
 
-  const neighHops = Math.max(1, Math.round(1_000 / HOP_MS));
-  const lastHop = n - 1 - Math.round(DROP_TAIL_GUARD_MS / HOP_MS);
+  const neighHops = Math.max(1, Math.round(1_000 / hopMs));
   const candidates: { hop: number; norm: number }[] = [];
-  for (let t = 1; t <= lastHop; t++) {
+  for (let t = startHop; t <= lastHop; t++) {
     const norm = dropScore[t] / scoreMax;
     if (norm < 0.5) {
       continue;
     }
     let isMax = true;
-    for (let j = Math.max(0, t - neighHops); j <= Math.min(n - 1, t + neighHops); j++) {
+    for (let j = Math.max(startHop, t - neighHops); j <= Math.min(n - 1, t + neighHops); j++) {
       if (dropScore[j] > dropScore[t]) {
         isMax = false;
         break;
@@ -422,17 +558,30 @@ export function pickClipDrops(bass: Float32Array, flux: Float32Array): DropCandi
   }
 
   candidates.sort((a, b) => b.norm - a.norm || a.hop - b.hop);
-  const minSpacingHops = Math.round(DROP_MIN_SPACING_MS / HOP_MS);
+  const minSpacingHops = Math.round(DROP_MIN_SPACING_MS / hopMs);
   const accepted: DropCandidate[] = [];
   for (const c of candidates) {
     if (accepted.length >= DROP_MAX_CANDIDATES) {
       break;
     }
-    if (accepted.every((a) => Math.abs(Math.round(a.timeMs / HOP_MS) - c.hop) >= minSpacingHops)) {
-      accepted.push({ score: Number(c.norm.toFixed(4)), timeMs: c.hop * HOP_MS });
+    if (accepted.every((a) => Math.abs(Math.round(a.timeMs / hopMs) - c.hop) >= minSpacingHops)) {
+      accepted.push({ score: Number(c.norm.toFixed(4)), timeMs: Math.round(c.hop * hopMs) });
     }
   }
   return accepted;
+}
+
+function snapTimeToGrid(timeMs: number, gridMs: number[], maxDeltaMs: number): number {
+  let nearest = timeMs;
+  let best = maxDeltaMs + 1;
+  for (const g of gridMs) {
+    const d = Math.abs(g - timeMs);
+    if (d < best) {
+      best = d;
+      nearest = g;
+    }
+  }
+  return best <= maxDeltaMs ? nearest : timeMs;
 }
 
 export async function analyzeAudio(
@@ -445,15 +594,10 @@ export async function analyzeAudio(
   const decoded = decodeWav(buf);
 
   const bands = computeBands(decoded);
+  const hopMs = bands.hopMs;
   const env = onsetEnvelope(bands);
 
-  const totalMs = bands.hopCount * HOP_MS;
-
-  const rawDynamicsHint = {
-    bass: Number(crestFactor(bands.bass).toFixed(4)),
-    mid: Number(crestFactor(bands.mid).toFixed(4)),
-    treble: Number(crestFactor(bands.high).toFixed(4)),
-  };
+  const totalMs = Math.round(bands.hopCount * hopMs);
 
   const energyFull = new Float32Array(bands.full);
   const bassFull = new Float32Array(bands.bass);
@@ -462,66 +606,113 @@ export async function analyzeAudio(
   normalizeInPlace(energyFull);
   normalizeBandsShared([bassFull, midFull, trebleFull]);
 
-  const { bpm, confidence: bpmConfidence } = estimateBpmDetailed(bands.superflux);
+  const { bpm, confidence: bpmConfidence } = estimateBpmDetailed(bands.superflux, hopMs);
   const superfluxNorm = new Float32Array(bands.superflux);
-  normalizeInPlace(superfluxNorm);
+  normalizePercentileSoft(superfluxNorm, { gamma: 1, percentile: 0.98 });
 
   const windowMs = Math.min(clampedTargetMs, totalMs);
-  const windowHops = Math.max(1, Math.round(windowMs / HOP_MS));
+  const windowHops = Math.max(1, Math.round(windowMs / hopMs));
 
-  const onsetsAll = pickOnsets(bands.superflux);
+  const onsetsAll = pickOnsets(bands.superflux, hopMs);
+  const fullGrid = bestPhaseGrid(superfluxNorm, bpm, totalMs, hopMs);
 
-  let bestStartHop = 0;
-  let bestScore = -Infinity;
-  const lastStart = Math.max(0, bands.hopCount - windowHops);
-  for (let s = 0; s <= lastStart; s++) {
-    let energySum = 0;
-    let bassSum = 0;
-    for (let h = s; h < s + windowHops; h++) {
-      energySum += energyFull[h] ?? 0;
-      bassSum += bassFull[h] ?? 0;
-    }
-    const startMs = s * HOP_MS;
-    const endMs = (s + windowHops) * HOP_MS;
-    const onsetCount = onsetsAll.filter((o) => o >= startMs && o < endMs).length;
-    const meanEnergy = energySum / windowHops;
-    const meanBass = bassSum / windowHops;
-    const onsetDensity = onsetCount / (windowMs / 1000);
-    const score = meanEnergy + 2 * meanBass + 0.02 * onsetDensity;
-    if (score > bestScore) {
-      bestScore = score;
-      bestStartHop = s;
-    }
+  const fullDrops = pickClipDrops(bassFull, superfluxNorm, hopMs);
+
+  const kickStrength = new Float32Array(bands.hopCount);
+  const snareStrength = new Float32Array(bands.hopCount);
+  for (let h = 1; h < bands.hopCount; h++) {
+    const low = bands.sub[h] + bands.kick[h];
+    const lowPrev = bands.sub[h - 1] + bands.kick[h - 1];
+    kickStrength[h] = Math.max(0, low - lowPrev);
+    snareStrength[h] = Math.max(0, bands.snare[h] - bands.snare[h - 1]);
   }
+  const fullDownbeats = pickDownbeats(
+    fullGrid,
+    kickStrength,
+    snareStrength,
+    fullDrops[0]?.timeMs,
+    hopMs,
+  );
 
-  let strongestRiseHop = bestStartHop;
-  let strongestRise = -Infinity;
-  for (let h = bestStartHop + 1; h < bestStartHop + windowHops && h < env.length; h++) {
-    const rise = env[h] - env[h - 1];
-    if (rise > strongestRise) {
-      strongestRise = rise;
-      strongestRiseHop = h;
+  let startMs = 0;
+  if (fullDrops.length > 0 && windowMs < totalMs) {
+    const bestDropMs = fullDrops[0].timeMs;
+    const barMs = (60_000 / Math.max(60, bpm)) * 4;
+    const preRollMs = Math.max(
+      2_800,
+      Math.min(6_000, Math.round(barMs * 3), Math.round(windowMs * 0.35)),
+    );
+    const rawStart = Math.max(0, Math.min(bestDropMs - preRollMs, totalMs - windowMs));
+    startMs =
+      fullDownbeats.length > 0
+        ? Math.max(
+            0,
+            Math.min(
+              snapTimeToGrid(rawStart, fullDownbeats, Math.round(barMs * 0.5)),
+              totalMs - windowMs,
+            ),
+          )
+        : Math.round(rawStart);
+  } else {
+    let bestStartHop = 0;
+    let bestScore = -Infinity;
+    const lastStart = Math.max(0, bands.hopCount - windowHops);
+    for (let s = 0; s <= lastStart; s++) {
+      let energySum = 0;
+      let bassSum = 0;
+      for (let h = s; h < s + windowHops; h++) {
+        energySum += energyFull[h] ?? 0;
+        bassSum += bassFull[h] ?? 0;
+      }
+      const sMs = s * hopMs;
+      const eMs = (s + windowHops) * hopMs;
+      const onsetCount = onsetsAll.filter((o) => o >= sMs && o < eMs).length;
+      const meanEnergy = energySum / windowHops;
+      const meanBass = bassSum / windowHops;
+      const onsetDensity = onsetCount / (windowMs / 1000);
+      const score = meanEnergy + 2 * meanBass + 0.02 * onsetDensity;
+      if (score > bestScore) {
+        bestScore = score;
+        bestStartHop = s;
+      }
     }
+
+    const barHops = Math.max(4, Math.round(((60_000 / Math.max(60, bpm)) * 4) / hopMs));
+    const snapLo = Math.max(1, bestStartHop - barHops);
+    const snapHi = Math.min(env.length - 1, bestStartHop + barHops);
+    let strongestRiseHop = bestStartHop;
+    let strongestRise = -Infinity;
+    for (let h = snapLo; h <= snapHi; h++) {
+      const rise = env[h] - env[h - 1];
+      if (rise > strongestRise) {
+        strongestRise = rise;
+        strongestRiseHop = h;
+      }
+    }
+    startMs = Math.round(Math.max(0, Math.min(strongestRiseHop * hopMs - 400, totalMs - windowMs)));
   }
-  let startMs = strongestRiseHop * HOP_MS - 400;
-  startMs = Math.max(0, Math.min(startMs, totalMs - windowMs));
-  startMs = Math.round(startMs);
 
   const durationMs = Math.min(clampedTargetMs, totalMs - startMs);
   const endMs = startMs + durationMs;
 
-  const startHop = Math.round(startMs / HOP_MS);
-  const endHop = Math.min(bands.hopCount, Math.round(endMs / HOP_MS));
+  const startHop = Math.round(startMs / hopMs);
+  const endHop = Math.min(bands.hopCount, Math.round(endMs / hopMs));
 
   const slice = (arr: Float32Array): Float32Array => arr.subarray(startHop, endHop);
+  const rawDynamicsHint = {
+    bass: Number(crestFactor(slice(bands.bass)).toFixed(4)),
+    mid: Number(crestFactor(slice(bands.mid)).toFixed(4)),
+    treble: Number(crestFactor(slice(bands.high)).toFixed(4)),
+  };
+
   const energyWin = new Float32Array(slice(bands.full));
   const bassWin = new Float32Array(slice(bands.bass));
   const midWin = new Float32Array(slice(bands.mid));
   const trebleWin = new Float32Array(slice(bands.high));
-  const fluxWin = new Float32Array(slice(env));
+  const fluxWin = new Float32Array(slice(bands.superflux));
   normalizeInPlace(energyWin);
   normalizeBandsShared([bassWin, midWin, trebleWin]);
-  normalizeInPlace(fluxWin);
+  normalizePercentileSoft(fluxWin, { gamma: 0.85, percentile: 0.98 });
 
   const kickEmph = emphasizeTransients(bands.kick);
   const snareEmph = emphasizeTransients(bands.snare);
@@ -529,12 +720,15 @@ export async function analyzeAudio(
   const kickWin = new Float32Array(slice(kickEmph));
   const snareWin = new Float32Array(slice(snareEmph));
   const airWin = new Float32Array(slice(bands.air));
-  normalizeBandsShared([subWin, kickWin, snareWin, airWin]);
+  normalizePercentileSoft(subWin, { gamma: 0.75, percentile: 0.97 });
+  normalizePercentileSoft(kickWin, { gamma: 0.75, percentile: 0.97 });
+  normalizePercentileSoft(snareWin, { gamma: 0.75, percentile: 0.97 });
+  normalizePercentileSoft(airWin, { gamma: 0.75, percentile: 0.97 });
 
   const toCurve = (win: Float32Array): EnergySample[] =>
     Array.from(win, (v, i) => ({
       energy: Number(v.toFixed(4)),
-      timeMs: (startHop + i) * HOP_MS - startMs,
+      timeMs: Math.round((startHop + i) * hopMs - startMs),
     }));
   const energyCurve = toCurve(energyWin);
   const bassCurve = toCurve(bassWin);
@@ -546,7 +740,6 @@ export async function analyzeAudio(
   const snareCurve = toCurve(snareWin);
   const airCurve = toCurve(airWin);
 
-  const fullGrid = bestPhaseGrid(superfluxNorm, bpm, totalMs);
   const beatGrid = fullGrid.flatMap((t) =>
     t >= startMs && t < endMs ? [Math.round(t - startMs)] : [],
   );
@@ -555,18 +748,19 @@ export async function analyzeAudio(
     o >= startMs && o < endMs ? [Math.round(o - startMs)] : [],
   );
 
-  const kickStrength = new Float32Array(bands.hopCount);
-  for (let h = 1; h < bands.hopCount; h++) {
-    const low = bands.sub[h] + bands.kick[h];
-    const lowPrev = bands.sub[h - 1] + bands.kick[h - 1];
-    kickStrength[h] = Math.max(0, low - lowPrev);
-  }
-  const downbeats = pickDownbeats(fullGrid, kickStrength).flatMap((t) =>
+  const rawDropCandidates = pickClipDrops(bassWin, fluxWin, hopMs);
+  const snappedDrops = rawDropCandidates.map((c) => {
+    const snapped =
+      bpmConfidence >= 0.35 && beatGrid.length > 0
+        ? snapTimeToGrid(c.timeMs, beatGrid, 220)
+        : c.timeMs;
+    return { score: c.score, timeMs: snapped };
+  });
+  const dropMs = snappedDrops[0]?.timeMs;
+
+  const downbeats = fullDownbeats.flatMap((t) =>
     t >= startMs && t < endMs ? [Math.round(t - startMs)] : [],
   );
-
-  const dropCandidates = pickClipDrops(bassWin, fluxWin);
-  const dropMs = dropCandidates[0]?.timeMs;
 
   return {
     airCurve,
@@ -574,7 +768,7 @@ export async function analyzeAudio(
     beatGrid,
     bpm: Number(bpm.toFixed(2)),
     bpmConfidence,
-    ...(dropCandidates.length > 0 ? { dropCandidates, dropMs } : {}),
+    ...(snappedDrops.length > 0 ? { dropCandidates: snappedDrops, dropMs } : {}),
     downbeats,
     durationMs,
     energyCurve,

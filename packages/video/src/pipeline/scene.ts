@@ -19,6 +19,8 @@ export const CORE_UNIFORM_NAMES: readonly string[] = [
   "u_audioHit",
   "u_audioSwell",
   "u_audioDrop",
+  "u_audioBuild",
+  "u_audioDropState",
   "u_audioDisturbance",
   "u_energyFast",
   "u_bassFast",

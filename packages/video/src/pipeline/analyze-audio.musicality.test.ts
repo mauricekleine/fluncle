@@ -215,6 +215,77 @@ test("pickClipDrops: a slam inside the final 2s tail guard is not a candidate", 
   expect(pickClipDrops(bass, flux)).toEqual([]);
 });
 
+test("pickClipDrops: t=0 non-zero bass does not poison scoreMax on dense neurofunk switches", () => {
+  const n = 1000;
+  const bass = new Float32Array(n);
+  const flux = new Float32Array(n);
+  for (let h = 0; h < n; h++) {
+    bass[h] = h < 400 ? 0.6 : 0.92;
+    flux[h] = h >= 399 && h <= 406 ? 0.95 : 0.15;
+  }
+  const drops = pickClipDrops(bass, flux);
+  expect(drops.length).toBeGreaterThanOrEqual(1);
+  expect(Math.abs(drops[0].timeMs - 8000)).toBeLessThanOrEqual(300);
+});
+
+test("pickClipDrops: flat steady roller with tiny noise emits no fake drop", () => {
+  const n = 1000;
+  const bass = new Float32Array(n);
+  const flux = new Float32Array(n);
+  for (let h = 0; h < n; h++) {
+    bass[h] = 0.78 + 0.02 * Math.sin(h * 0.3);
+    flux[h] = 0.25 + 0.05 * Math.cos(h * 0.7);
+  }
+  expect(pickClipDrops(bass, flux)).toEqual([]);
+});
+
+test("pickClipDrops: 6s riser into drop at 10s lands within ±250ms (no early smear)", () => {
+  const n = 1000;
+  const bass = new Float32Array(n);
+  const flux = new Float32Array(n);
+  for (let h = 0; h < n; h++) {
+    if (h < 200) {
+      bass[h] = 0.12;
+      flux[h] = 0.1;
+    } else if (h < 500) {
+      const t = (h - 200) / 300;
+      bass[h] = 0.12 + 0.08 * t;
+      flux[h] = 0.15 + 0.75 * t * t;
+    } else {
+      bass[h] = 0.9;
+      flux[h] = h < 506 ? 1.0 : 0.35;
+    }
+  }
+  const drops = pickClipDrops(bass, flux);
+  expect(drops.length).toBeGreaterThanOrEqual(1);
+  expect(Math.abs(drops[0].timeMs - 10_000)).toBeLessThanOrEqual(250);
+});
+
+test("analyzeAudio: preserves an early drop at 5.2s inside a 30s preview (does not slice it off)", async () => {
+  const seconds = 30;
+  const n = Math.round(SR * seconds);
+  const samples = new Float32Array(n);
+  const beatSec = 60 / 174;
+  for (let beat = 0; beat * beatSec < seconds; beat++) {
+    const sec = beat * beatSec;
+    const amp = sec < 5.2 ? 0.08 : 0.65;
+    writeClick(samples, Math.round(sec * SR), amp);
+  }
+  for (let i = 0; i < n; i++) {
+    const sec = i / SR;
+    if (sec >= 5.2) {
+      samples[i] += 0.45 * Math.sin(2 * Math.PI * 55 * sec);
+    }
+  }
+  const earlyPath = join(tmpdir(), "fluncle-analyze-audio-early-drop.wav");
+  writeFileSync(earlyPath, encodeWav(samples));
+  const audio = await analyzeAudio(earlyPath, "early.wav", 20_000);
+  expect(audio.startMs).toBeLessThan(3_500);
+  expect(audio.dropMs).toBeDefined();
+  const expectedRel = 5_200 - audio.startMs;
+  expect(Math.abs((audio.dropMs ?? 0) - expectedRel)).toBeLessThanOrEqual(450);
+});
+
 const buildDropTrack = (): Float32Array => {
   const seconds = 26;
   const n = Math.round(SR * seconds);

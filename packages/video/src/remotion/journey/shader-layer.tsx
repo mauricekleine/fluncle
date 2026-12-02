@@ -105,8 +105,10 @@ uniform float u_treble;    // 0..1 smoothed high band >2kHz (hats/cymbals/air)
 uniform float u_beatPulse; // 0..1, snaps to 1 on each beat, decays before the next
 uniform float u_onsetPulse;// 0..1, snaps on detected transients and decays linearly
 uniform float u_audioHit;  // beat + onset composite for immediate material hits
-uniform float u_audioSwell;// slower beat + bass + energy composite for organic after-pulse
+uniform float u_audioSwell;// bass + energy composite for organic after-pulse
 uniform float u_audioDrop; // envelope around the strongest musical moment or configured peak
+uniform float u_audioBuild;// 0..1 pre-drop crescendo/tension ramp (0 when no drop)
+uniform float u_audioDropState;// 0..1 sustained post-drop disclosure latch (0 when no drop)
 uniform float u_audioDisturbance; // hit+swell+drop, a general material disruption signal
 uniform float u_energyFast;// near-raw energy, for sharper non-positional reactions
 uniform float u_bassFast;  // near-raw bass, for pressure without smoothing lag
@@ -364,6 +366,7 @@ type GlBundle = {
   gl: WebGLRenderingContext;
   glsl3: boolean;
   program: WebGLProgram;
+  uniformLocs: Map<string, WebGLUniformLocation | null>;
 };
 
 type LoadedTextures = { images: Record<string, HTMLImageElement>; key: string };
@@ -657,7 +660,13 @@ export const ShaderLayer: React.FC<ShaderLayerProps> = ({
 
       texGlRef.current = null;
 
-      const bundle: GlBundle = { buffer, gl, glsl3, program };
+      const bundle: GlBundle = {
+        buffer,
+        gl,
+        glsl3,
+        program,
+        uniformLocs: new Map(),
+      };
       bundleRef.current = bundle;
       shaderKeyRef.current = fullFrag;
       setError(null);
@@ -696,7 +705,14 @@ export const ShaderLayer: React.FC<ShaderLayerProps> = ({
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
 
-    const u = (name: string) => gl.getUniformLocation(program, name);
+    const u = (name: string) => {
+      let cached = bundle.uniformLocs.get(name);
+      if (cached === undefined) {
+        cached = gl.getUniformLocation(program, name);
+        bundle.uniformLocs.set(name, cached);
+      }
+      return cached;
+    };
 
     gl.uniform1f(u("u_time"), frame / fps);
     gl.uniform2f(u("u_res"), canvas.width, canvas.height);
@@ -710,7 +726,9 @@ export const ShaderLayer: React.FC<ShaderLayerProps> = ({
     gl.uniform1f(u("u_audioHit"), audio.hit);
     gl.uniform1f(u("u_audioSwell"), audio.swell);
     gl.uniform1f(u("u_audioDrop"), audio.drop);
-    gl.uniform1f(u("u_audioDisturbance"), audio.uniforms.u_audioDisturbance ?? 0);
+    gl.uniform1f(u("u_audioBuild"), audio.build);
+    gl.uniform1f(u("u_audioDropState"), audio.dropState);
+    gl.uniform1f(u("u_audioDisturbance"), audio.disturbance);
     gl.uniform1f(u("u_energyFast"), audio.energyFast);
     gl.uniform1f(u("u_bassFast"), audio.bassFast);
     gl.uniform1f(u("u_midFast"), audio.midFast);

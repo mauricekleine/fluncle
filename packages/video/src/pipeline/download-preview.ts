@@ -114,7 +114,7 @@ export async function downloadPreview(
   await run(FFMPEG, [
     "-y",
     "-i",
-    srcPath,
+    m4aPath,
     "-ac",
     "1",
     "-ar",
