@@ -11,10 +11,15 @@ vi.mock("./db", async (importOriginal) => {
   return { ...actual, getDb: async () => holder.db };
 });
 
+vi.mock("./sonar-config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sonar-config")>()),
+  isSonarSonicEnabled,
+}));
+
 vi.mock("./sonar", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sonar")>();
 
-  return { ...actual, isSonarSonicEnabled, searchSonar };
+  return { ...actual, searchSonar };
 });
 
 import { SEARCH_STYLES } from "../search-styles";

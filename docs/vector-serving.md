@@ -84,7 +84,7 @@ Because a surface must degrade rather than approximate, each call site also refu
 
 ## The flag map
 
-One `settings` key per surface, all read default-deny, all in [`sonar.ts`](../apps/web/src/lib/server/sonar.ts).
+One `settings` key per surface, all read default-deny, all in [`sonar-config.ts`](../apps/web/src/lib/server/sonar-config.ts).
 
 | Key                            | Surface                                                                                                         | Index       | State                 |
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------- | ----------- | --------------------- |

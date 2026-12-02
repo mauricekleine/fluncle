@@ -20,16 +20,28 @@
         "patterns": ["packages/video/src/pipeline/**"]
       },
       {
+        "name": "cli-runtime",
+        "patterns": ["apps/cli/src/**"]
+      },
+      {
+        "name": "public-sonar-track-callers",
+        "patterns": [
+          "apps/web/src/lib/server/search.ts",
+          "apps/web/src/lib/server/track-page.ts",
+          "apps/web/src/lib/server/style-probe.ts"
+        ]
+      },
+      {
+        "name": "raw-sonar",
+        "patterns": ["apps/web/src/lib/server/sonar.ts"]
+      },
+      {
         "name": "cli-entry",
         "patterns": ["apps/cli/src/cli.ts"]
       },
       {
         "name": "cli-catalogue-requests",
         "patterns": ["apps/cli/src/commands/admin-catalogue.ts"]
-      },
-      {
-        "name": "cli-runtime",
-        "patterns": ["apps/cli/src/**"]
       },
       {
         "name": "track-work",
@@ -109,7 +121,9 @@
           "due-work",
           "catalogue",
           "anchor-resolver",
-          "track-work"
+          "track-work",
+          "public-sonar-track-callers",
+          "raw-sonar"
         ]
       },
       {
@@ -135,6 +149,11 @@
       {
         "allow": ["cli-runtime"],
         "from": "cli-entry"
+      },
+      {
+        "from": "public-sonar-track-callers",
+        "allowTypeOnly": ["raw-sonar"],
+        "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime"]
       },
       {
         "allow": ["cli-entry", "cli-catalogue-requests", "cli-runtime"],
