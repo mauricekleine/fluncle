@@ -40,7 +40,7 @@ type Edition = {
 };
 
 type Finding = {
-  galaxy?: { key?: string; name?: string };
+  galaxy?: { name?: string; slug?: string };
   logId?: string;
   note?: string;
 };

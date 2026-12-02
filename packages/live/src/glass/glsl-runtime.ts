@@ -116,7 +116,7 @@ vec3 sceneRoil(vec2 p, float t) {
   return paletteRampOk(clamp(fil * (0.4 + 0.35 * u_kickHit + 0.2 * u_energy), 0.0, 0.85));
 }
 
-// The canon HOLDING scene (RFC §2). Warm Dark ground + a slow boiling grain-field,
+// The canon HOLDING scene. Warm Dark ground + a slow boiling grain-field,
 // a beat-clock-only ambient pulse on the swell, and NO gold — the single terminal
 // rest state (blackout target, silence target, flash-limiter trip target, key 0).
 vec3 sceneHolding(vec2 p, float t) {

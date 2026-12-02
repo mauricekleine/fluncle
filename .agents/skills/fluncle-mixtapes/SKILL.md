@@ -47,7 +47,7 @@ The M5 carries the CLI, the operator token, and `ffmpeg` (the upload/extract/dis
    brew install mauricekleine/fluncle/fluncle
    ```
 
-   Install via Homebrew; the npm package is a public shim and does not include `admin` commands.
+   Install via Homebrew. The npm package runs under Node, where the upload commands this flow needs (`recordings create --video`, `mixtapes distribute`) fail because they use Bun-only APIs.
 
 2. **On the 🖥️ M5 — install `ffmpeg`** (audio extraction for distribute):
 
@@ -57,7 +57,7 @@ The M5 carries the CLI, the operator token, and `ffmpeg` (the upload/extract/dis
 
    The prod operator token also lives on the M5: the CLI reads `FLUNCLE_API_TOKEN` from `~/.config/fluncle/.env.production` (the default `production` profile; the CLI targets `https://www.fluncle.com`).
 
-3. **On the 🎛️ M2 — install the full CLI and configure its uncommitted production profile.** The npm package is the public shim and has no `admin` commands. Keep the standalone binary current independently of the repo clone:
+3. **On the 🎛️ M2 — install the full CLI and configure its uncommitted production profile.** The npm package runs under Node and cannot run the upload commands. Keep the standalone binary current independently of the repo clone:
 
    ```bash
    brew install mauricekleine/fluncle/fluncle

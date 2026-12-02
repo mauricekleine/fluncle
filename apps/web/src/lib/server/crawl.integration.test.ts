@@ -388,7 +388,7 @@ describe("the catalogue crawler", () => {
     }
   });
 
-  it("stamps the ISRC + Discogs ATTEMPT record on every row it writes (RFC identity-graph, Unit 1)", async () => {
+  it("stamps the ISRC + Discogs ATTEMPT record on every row it writes", async () => {
     await drain();
 
     const rows = await db.execute(

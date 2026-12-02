@@ -155,7 +155,7 @@
   src: url("./fonts/monaspace-krypton-700.woff2") format("woff2");
 }
 
-/* The Light-Years grain architecture (web-overhaul RFC §6): dense grain lives
+/* The Light-Years grain architecture: dense grain lives
    UNDER content — baked into the cosmos backdrop here and into the panes'
    own surfaces below — never as a veil over reading text. The one shared
    noise tile (inline SVG, zero network) is --grain-tile. */
@@ -2649,7 +2649,7 @@ a.catalogue-letter:focus-visible {
   text-align: center;
 }
 
-/* The /galaxies index (browse-by-feel RFC): each named galaxy as a quiet, cover-led
+/* The /galaxies index: each named galaxy as a quiet, cover-led
    pane you ENTER — a place, never a filter chip (DESIGN.md Don't). A few member covers
    under the name (Title register: system sans, extrabold cream — the artist-name
    treatment; One Voice Rule keeps Oxanium off an editorial name) and the count in the

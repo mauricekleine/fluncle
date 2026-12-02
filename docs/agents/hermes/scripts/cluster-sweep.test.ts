@@ -120,7 +120,7 @@ describe("recomputeCentroids", () => {
   });
 });
 
-describe("the fixed-point invariant (RFC acceptance)", () => {
+describe("the fixed-point invariant", () => {
   test("assign -> recompute -> assign is stable: identical labels, centroids within 1e-6", () => {
     const galaxies = [A, B];
     const first = assignFindings(corpus, galaxies);

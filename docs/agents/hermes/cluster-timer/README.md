@@ -48,7 +48,7 @@ sudo install -m 0644 docs/agents/hermes/cluster-timer/fluncle-cluster.timer   /e
 sudo systemctl daemon-reload
 sudo systemctl enable --now fluncle-cluster.timer
 
-# The cold-start pilot BEFORE arming the timer (de-risks the most, per the RFC): run the k=4
+# The cold-start pilot BEFORE arming the timer (de-risks the most): run the k=4
 # fit by hand, eyeball the silhouette evidence with the operator, then name the map (Slice 3).
 docker exec -u hermes -e HOME=/opt/data/home hermes bash /opt/hermes-scripts/cluster-sweep.sh --cold-start
 journalctl -u fluncle-cluster.service -n 40 --no-pager  # expect a { "ok": true, "minted": 4, … } line

@@ -66,7 +66,7 @@
     "fluncle-mixtapes": {
       "source": "./packages/skills/fluncle-mixtapes",
       "sourceType": "local",
-      "computedHash": "51a52c25012af3ea6afcf16fb0d763775fe2304d38ff9ae059fea5bf3705c735"
+      "computedHash": "a58b9c196257cc7df4e76d0fc2dfa135c67c2fbc405e65e797c71456143b34df"
     },
     "fluncle-operator": {
       "source": "./packages/skills/fluncle-operator",
@@ -96,7 +96,7 @@
     "fluncle-surfaces": {
       "source": "./packages/skills/fluncle-surfaces",
       "sourceType": "local",
-      "computedHash": "0ee35918d22646e04d227bb0650e22219148a2fb3e187296b7438b7eb3ac70fa"
+      "computedHash": "fa91b3847cc4b25bb60bd65807b6db78674e836ea9b70f5b15138ccba0904355"
     },
     "fluncle-track-enrichment": {
       "source": "./packages/skills/fluncle-track-enrichment",
@@ -106,7 +106,7 @@
     "fluncle-video": {
       "source": "./packages/skills/fluncle-video",
       "sourceType": "local",
-      "computedHash": "784c1c472080ef7f051d3fa15aeb3af5c0a475863cb539d4f3422f17117cf35c"
+      "computedHash": "e642c3200763798d4d01ec0d59ddf1ca6a22acfb04296106f293c4921301bd61"
     },
     "improve": {
       "source": "shadcn/improve",
