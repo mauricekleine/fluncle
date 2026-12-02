@@ -16,12 +16,20 @@
         "patterns": ["apps/web/scripts/**"]
       },
       {
+        "name": "video-pipeline",
+        "patterns": ["packages/video/src/pipeline/**"]
+      },
+      {
         "name": "cli-entry",
         "patterns": ["apps/cli/src/cli.ts"]
       },
       {
         "name": "cli-catalogue-requests",
         "patterns": ["apps/cli/src/commands/admin-catalogue.ts"]
+      },
+      {
+        "name": "cli-runtime",
+        "patterns": ["apps/cli/src/**"]
       },
       {
         "name": "track-work",
@@ -125,8 +133,124 @@
         "allow": ["web-admin-auth-and-storage", "catalogue", "due-work", "web-and-hermes-runtime"]
       },
       {
-        "allow": [],
+        "allow": ["cli-runtime"],
         "from": "cli-entry"
+      },
+      {
+        "allow": ["cli-entry", "cli-catalogue-requests", "cli-runtime"],
+        "from": "cli-runtime"
+      },
+      {
+        "allow": ["cli-entry", "cli-catalogue-requests", "cli-runtime"],
+        "from": "cli-catalogue-requests"
+      },
+      {
+        "from": "anchor-resolver",
+        "allow": [
+          "web-and-hermes-tests",
+          "track-work",
+          "anchor-resolver",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-runtime-env",
+          "web-admin-auth-and-storage",
+          "due-work",
+          "catalogue",
+          "web-and-hermes-runtime"
+        ]
+      },
+      {
+        "from": "public-auth",
+        "allow": [
+          "web-and-hermes-tests",
+          "track-work",
+          "anchor-resolver",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-runtime-env",
+          "web-admin-auth-and-storage",
+          "due-work",
+          "catalogue",
+          "web-and-hermes-runtime"
+        ]
+      },
+      {
+        "from": "track-editorial",
+        "allow": [
+          "web-and-hermes-tests",
+          "track-work",
+          "anchor-resolver",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-runtime-env",
+          "web-admin-auth-and-storage",
+          "due-work",
+          "catalogue",
+          "web-and-hermes-runtime"
+        ]
+      },
+      {
+        "from": "track-editorial-internals",
+        "allow": [
+          "web-and-hermes-tests",
+          "track-work",
+          "anchor-resolver",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-runtime-env",
+          "web-admin-auth-and-storage",
+          "due-work",
+          "catalogue",
+          "web-and-hermes-runtime"
+        ]
+      },
+      {
+        "from": "web-admin-auth-and-storage",
+        "allow": [
+          "web-and-hermes-tests",
+          "track-work",
+          "anchor-resolver",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-runtime-env",
+          "web-admin-auth-and-storage",
+          "due-work",
+          "catalogue",
+          "web-and-hermes-runtime"
+        ]
+      },
+      {
+        "from": "catalogue",
+        "allow": [
+          "web-and-hermes-tests",
+          "track-work",
+          "anchor-resolver",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-runtime-env",
+          "web-admin-auth-and-storage",
+          "due-work",
+          "catalogue",
+          "web-and-hermes-runtime"
+        ]
       }
     ]
   }

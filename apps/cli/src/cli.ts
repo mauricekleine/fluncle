@@ -2,6 +2,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { type ArtistRule, type RecordLabelTriageBody } from "@fluncle/contracts";
+import { VIDEO_ARTIFACT_IDS, VIDEO_ARTIFACTS } from "@fluncle/contracts/video-bundle";
 import path from "node:path";
 import { Command } from "commander";
 import { fluncleAsciiLogo, fluncleTagline } from "./brand";
@@ -15,6 +16,7 @@ import {
 } from "./commander-setup";
 import { type TelemetryMissingField } from "./commands/admin-telemetry";
 import { type FreshView } from "./commands/fresh";
+import { type TrackVideoOptions as TrackVideoFiles } from "./commands/track";
 import {
   armDeadline,
   deadlineFired,
@@ -307,28 +309,10 @@ type GalaxySetMapOptions = {
   json: boolean;
 };
 
-type TrackVideoOptions = {
+type TrackVideoOptions = TrackVideoFiles & {
   allowPartial?: boolean;
-  composition?: string;
-  cover?: string;
   dir?: string;
-  footage?: string;
-  footageLandscape?: string;
-  footageLandscapeSocial?: string;
-  footageNotext?: string;
-  footageSocial?: string;
-  intent?: string;
   json: boolean;
-  metrics?: string;
-  model?: string;
-  note?: string;
-  plate?: string;
-  plateBackground?: string;
-  poster?: string;
-  props?: string;
-  reasoning?: string;
-  render?: string;
-  scene?: string;
 };
 
 type TrackDraftOptions = {
@@ -5467,29 +5451,10 @@ async function runTrackVideo(
     return fromDir(name);
   };
 
-  const files = {
-    composition: resolveFile(options.composition, "composition.tsx"),
-    cover: resolveFile(options.cover, "cover.jpg"),
-    footage: resolveFile(options.footage, "footage.mp4"),
-    footageLandscape: resolveFile(options.footageLandscape, "footage.landscape.mp4"),
-    footageLandscapeSocial: resolveFile(
-      options.footageLandscapeSocial,
-      "footage.landscape.social.mp4",
-    ),
-    footageNotext: resolveFile(options.footageNotext, "footage.notext.mp4"),
-    footageSocial: resolveFile(options.footageSocial, "footage.social.mp4"),
-    intent: resolveFile(options.intent, "intent.json"),
-    metrics: resolveFile(options.metrics, "metrics.json"),
-    model: options.model,
-    note: resolveFile(options.note, "note.txt"),
-    plate: resolveFile(options.plate, "plate.png"),
-    plateBackground: resolveFile(options.plateBackground, "plate.background.png"),
-    poster: resolveFile(options.poster, "poster.jpg"),
-    props: resolveFile(options.props, "props.json"),
-    reasoning: options.reasoning,
-    render: resolveFile(options.render, "render.json"),
-    scene: resolveFile(options.scene, "scene.json"),
-  };
+  const files: TrackVideoFiles = { model: options.model, reasoning: options.reasoning };
+  for (const id of VIDEO_ARTIFACT_IDS) {
+    files[id] = resolveFile(options[id], VIDEO_ARTIFACTS[id].name);
+  }
 
   const { isPlatesOnlyUpload } = await import("./commands/track");
   if (!files.footage && !options.allowPartial && !isPlatesOnlyUpload(files)) {

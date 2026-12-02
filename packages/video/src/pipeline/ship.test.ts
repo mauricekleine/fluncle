@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { describe, expect, test } from "bun:test";
@@ -9,7 +11,6 @@ import {
   EXTRA_VARIANT_SOURCES,
   missingContractFiles,
   parseShipArgs,
-  RERENDER_CONTRACT_KEYS,
   resolveBundlePaths,
   shouldReuseSquare,
   squareInputsHash,
@@ -198,7 +199,11 @@ describe("missingContractFiles", () => {
   const paths = resolveBundlePaths("/out", "032.0.4L");
 
   test("the contract is composition.tsx + props.json + render.json", () => {
-    expect(RERENDER_CONTRACT_KEYS).toEqual(["compositionPath", "propsOutPath", "renderOutPath"]);
+    expect(missingContractFiles(paths, () => false)).toEqual([
+      "composition.tsx",
+      "props.json",
+      "render.json",
+    ]);
   });
 
   test("a complete bundle reports nothing missing", () => {
@@ -289,3 +294,74 @@ describe("buildNoteText", () => {
     expect(buildNoteText(track, 2020)).toBe(buildCaption(track, 2020));
   });
 });
+
+test("admin tracks video discovers a ship bundle and requests its uploads in order", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "fluncle-ship-bundle-"));
+  const logId = "004.7.2I";
+  const { bundle, ...paths } = resolveBundlePaths(dir, logId);
+  const requests: unknown[] = [];
+  const server = Bun.serve({
+    async fetch(request) {
+      requests.push(await request.json());
+      return Response.json({ logId, trackId: "track-1", uploads: [] });
+    },
+    hostname: "127.0.0.1",
+    port: 0,
+  });
+  try {
+    mkdirSync(bundle);
+    for (const file of Object.values(paths)) {
+      writeFileSync(file, "");
+    }
+    const cli = path.resolve(import.meta.dirname, "../../../../apps/cli/src/cli.ts");
+    const upload = async () => {
+      const proc = Bun.spawn(
+        [process.execPath, cli, "admin", "tracks", "video", logId, "--dir", bundle, "--json"],
+        {
+          env: {
+            ...process.env,
+            FLUNCLE_API_BASE_URL: `http://127.0.0.1:${server.port}`,
+            FLUNCLE_API_TOKEN: "test-token",
+            NODE_ENV: "test",
+          },
+          stdout: "pipe",
+          timeout: 5000,
+        },
+      );
+      const [exitCode, stdout] = await Promise.all([proc.exited, new Response(proc.stdout).json()]);
+      expect(exitCode).toBe(1);
+      return stdout;
+    };
+
+    expect(await upload()).toMatchObject({ code: "presign_missing" });
+    expect(requests).toEqual([
+      {
+        fields: [
+          "footage",
+          "footage-social",
+          "footage-notext",
+          "footage-landscape",
+          "footage-landscape-social",
+          "poster",
+          "note",
+          "composition",
+          "props",
+          "render",
+          "intent",
+          "metrics",
+          "scene",
+        ],
+      },
+    ]);
+
+    rmSync(paths.propsOutPath);
+    expect(await upload()).toMatchObject({
+      code: "bundle_incomplete",
+      message: expect.stringContaining("missing props.json"),
+    });
+    expect(requests).toHaveLength(1);
+  } finally {
+    await server.stop(true);
+    rmSync(dir, { force: true, recursive: true });
+  }
+}, 12_000);
