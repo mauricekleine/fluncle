@@ -26,7 +26,7 @@ import {
 import {
   CATALOGUE_RANK_MATERIAL_REVISION_KEY,
   catalogueRankMaterialRevisionForFindingStatement,
-} from "./catalogue";
+} from "./catalogue-rank-state";
 import { getDb, typedRow } from "./db";
 import { purgeLogCache } from "./edge-cache";
 import {

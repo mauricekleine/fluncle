@@ -25,7 +25,7 @@ import { resolveBeatportUrl } from "./beatport-resolve";
 import { getDb, typedRows } from "./db";
 import { batchDueWorkSourceMutation } from "./due-work";
 import { lookupDeezerTrackByIsrc } from "./deezer";
-import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
 import { encodeDueWorkOrder } from "./due-work-order";
 import {
   type DiscogsEnrichment,
@@ -228,7 +228,7 @@ async function runPublishedFindingPass(
 
   visit: (track: TrackListItem) => Promise<boolean | "stop">,
 ): Promise<string | null> {
-  if (await isDueWorkCutoverEnabled()) {
+  if (await isTrackWorkDueCutoverEnabled()) {
     return runProjectedPublishedFindingPass(workKind, startCursor, limit, visit);
   }
 
@@ -554,7 +554,7 @@ export async function backfillDiscogsIds(
   if (options.discogsCandidates !== undefined) {
     const suppliedIds = [...suppliedByTrack.keys()];
     let selectedIds: string[];
-    const cutoverEnabled = await isDueWorkCutoverEnabled();
+    const cutoverEnabled = await isTrackWorkDueCutoverEnabled();
 
     if (cutoverEnabled) {
       if (suppliedIds.length === 0) {
@@ -1221,7 +1221,7 @@ async function beatportCatalogueLimit(): Promise<number> {
 async function listBeatportCatalogueWork(limit: number): Promise<BeatportCatalogueCandidate[]> {
   const db = await getDb();
 
-  if (await isDueWorkCutoverEnabled()) {
+  if (await isTrackWorkDueCutoverEnabled()) {
     const page = await readPromotedDueWorkPage(db, "beatport-catalogue", { limit });
     if (page.subjectIds.length === 0) {
       return [];
@@ -1390,7 +1390,7 @@ const CATALOGUE_FACTS_MAX_PER_PASS = 10;
 async function listCatalogueAppleWork(limit: number): Promise<CatalogueAppleCandidate[]> {
   const db = await getDb();
 
-  if (await isDueWorkCutoverEnabled()) {
+  if (await isTrackWorkDueCutoverEnabled()) {
     const page = await readPromotedDueWorkPage(db, "apple-catalogue", { limit });
     if (page.subjectIds.length === 0) {
       return [];
@@ -1673,7 +1673,7 @@ async function listDeezerWork(limit: number): Promise<DeezerCandidate[]> {
       trackId: row.track_id,
     }));
 
-  if (await isDueWorkCutoverEnabled()) {
+  if (await isTrackWorkDueCutoverEnabled()) {
     const findingPage = await readPromotedDueWorkPage(db, "deezer-finding", { limit });
     const subjectIds = [...findingPage.subjectIds];
     const remaining = limit - subjectIds.length;

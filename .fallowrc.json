@@ -1,4 +1,11 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
-  "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"]
+  "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"],
+  "boundaries": {
+    "zones": [
+      { "name": "due-work", "patterns": ["apps/web/src/lib/server/due-work-*.ts"] },
+      { "name": "catalogue", "patterns": ["apps/web/src/lib/server/catalogue.ts"] }
+    ],
+    "rules": [{ "from": "due-work", "allow": [] }]
+  }
 }
