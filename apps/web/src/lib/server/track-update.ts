@@ -38,7 +38,7 @@ import {
   writeEmbeddingSatellite,
 } from "./embedding";
 import { purgeTrackEntityPages } from "./entity-cache-purge";
-import { type AdminRole } from "./env";
+import { type AdminRole } from "./admin-auth";
 import { type IdentityMethod } from "./identity-envelope";
 import { hasIsrc } from "./isrc";
 import { rankableArtistDeltaForTrackStatement } from "./hub-counts";

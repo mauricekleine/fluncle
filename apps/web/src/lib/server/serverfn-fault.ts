@@ -1,5 +1,5 @@
 import * as Sentry from "@sentry/cloudflare";
-import { adminRole } from "./env";
+import { adminRole } from "./admin-auth";
 import { logEvent } from "./log";
 import { isDueWorkMaintenancePending } from "./due-work";
 import { ApiError } from "./api-error";

@@ -1,4 +1,18 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
-  "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"]
+  "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"],
+  "boundaries": {
+    "zones": [
+      { "name": "web-runtime-env", "patterns": ["apps/web/src/lib/server/env.ts"] },
+      {
+        "name": "web-admin-auth-and-storage",
+        "patterns": [
+          "apps/web/src/lib/server/admin-auth.ts",
+          "apps/web/src/lib/server/db.ts",
+          "apps/web/src/lib/server/settings.ts"
+        ]
+      }
+    ],
+    "rules": [{ "from": "web-runtime-env", "allow": [] }]
+  }
 }

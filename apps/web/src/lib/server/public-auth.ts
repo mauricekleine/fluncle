@@ -11,7 +11,8 @@ import { getDb, getDrizzleDb, typedRow } from "./db";
 import { notifyDiscordSignup } from "./discord-alert";
 import { attachFollowIntent, parseFollowTarget, signFollowIntent } from "./follow-intent";
 import { resolveFollowTarget } from "./follow-targets";
-import { jsonError, readOptionalEnv } from "./env";
+import { jsonError } from "./http-errors";
+import { readOptionalEnv } from "./env";
 import { sendMagicLinkEmail, sendPasswordResetEmail, sendVerificationEmail } from "./resend";
 
 export const cliDeviceClientId = "fluncle-cli";

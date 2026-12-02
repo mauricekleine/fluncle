@@ -1,5 +1,5 @@
 import { waitUntil } from "cloudflare:workers";
-import { jsonError } from "./env";
+import { jsonError } from "./http-errors";
 import { logEvent } from "./log";
 import { hashRequestPart } from "./public-auth";
 import { ApiError } from "./api-error";

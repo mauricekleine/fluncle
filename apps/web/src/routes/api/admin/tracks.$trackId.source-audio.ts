@@ -2,8 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { env } from "cloudflare:workers";
 
 import { type ApiHandlers, aliasHandlers } from "../-alias";
-import { jsonError, requireOperator } from "../../../lib/server/env";
-import { apiErrorResponse, requireParam } from "../../../lib/server/http-errors";
+import { apiErrorResponse, jsonError, requireParam } from "../../../lib/server/http-errors";
+import { requireOperator } from "../../../lib/server/admin-auth";
 import { getSourceAudioKey } from "../../../lib/server/tracks";
 
 const AUDIO_CONTENT_TYPES: Record<string, string> = {

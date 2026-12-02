@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { jsonError } from "../../lib/server/env";
+import { jsonError } from "../../lib/server/http-errors";
 import {
   apiErrorResponse,
   requireParam,

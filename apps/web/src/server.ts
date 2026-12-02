@@ -8,7 +8,7 @@ import {
   handleAgentDiscovery,
 } from "./lib/server/agent-discovery";
 import { edgeCachePolicyFor, isPublicHtmlPagePath, withEdgeCache } from "./lib/server/edge-cache";
-import { ADMIN_COOKIE_NAME } from "./lib/server/env";
+import { ADMIN_COOKIE_NAME } from "./lib/server/admin-auth";
 import { runWithDatabaseRequestScope } from "./lib/server/database-request-scope";
 import { handleMcp } from "./lib/server/mcp";
 import { handleOrpc } from "./lib/server/orpc";

@@ -116,15 +116,6 @@
       "files": ["apps/web/src/lib/server/anchor.ts", "apps/web/src/lib/server/track-work.ts"]
     },
     {
-      "id": "dc1:circular-dependency:939882c1bee56817",
-      "issue": 1971,
-      "files": [
-        "apps/web/src/lib/server/db.ts",
-        "apps/web/src/lib/server/env.ts",
-        "apps/web/src/lib/server/settings.ts"
-      ]
-    },
-    {
       "id": "dc1:circular-dependency:dbe4cbcaa4adba06",
       "issue": 1972,
       "files": ["apps/web/src/lib/server/newsletter.ts", "apps/web/src/lib/server/public-auth.ts"]
