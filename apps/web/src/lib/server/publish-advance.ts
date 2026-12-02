@@ -1,7 +1,22 @@
 import { PUBLISH_REQUIRED_ARTIFACTS, VIDEO_ARTIFACTS } from "@fluncle/contracts/video-bundle";
-import { FOUND_BASE } from "../media";
+import { FOUND_BASE, trackMedia, videoAudioStripped, videoVersion } from "../media";
+import { readCaptions } from "./captions";
 import { getDb, typedRows } from "./db";
+import { logEvent } from "./log";
+import { captionForPlatform } from "./mentions";
+import { postizSetReleaseId, pushTikTokDraft, pushYouTubeShort, resolveSocialUrl } from "./postiz";
 import { getSetting, setSetting } from "./settings";
+import {
+  claimPost,
+  countPushesSince,
+  countTikTokInboxDrafts,
+  hasPostAwaitingUrl,
+  isUrlClaimedByOtherTrack,
+  listPostsAwaitingUrl,
+  recordPostUrl,
+  updateSocialStatus,
+  upsertPost,
+} from "./social";
 
 export const PUBLISH_ADVANCE_PAUSED_KEY = "publish_advance_paused";
 
@@ -136,3 +151,196 @@ export type AdvanceHeld = {
   reason: AdvanceHold;
   trackId: string;
 };
+
+type PushTarget = {
+  logId: string;
+  title: string;
+  trackId: string;
+
+  videoSquaredAt?: string;
+};
+
+async function pushToPlatform(
+  target: PushTarget,
+  platform: AdvancePlatform,
+  caption: string,
+): Promise<{ postId: string; status: "draft" | "published" }> {
+  const media = trackMedia(target.logId);
+  const social = target.videoSquaredAt ? media.socialVideoUrl : media.videoUrl;
+
+  if (platform === "tiktok") {
+    const silent = target.videoSquaredAt
+      ? videoAudioStripped(social, videoVersion(target.videoSquaredAt))
+      : social.replace(/footage\.mp4$/, "footage-silent.mp4");
+    const { postId } = await pushTikTokDraft({ caption, videoUrl: silent });
+
+    return { postId, status: "draft" };
+  }
+
+  const { postId } = await pushYouTubeShort({
+    description: caption,
+    title: target.title,
+    videoUrl: social,
+  });
+
+  return { postId, status: "published" };
+}
+
+async function linkYouTubeUrl(trackId: string, postId: string): Promise<void> {
+  const resolved = await resolveSocialUrl(postId, "youtube");
+
+  if (resolved) {
+    await recordPostUrl(trackId, "youtube", resolved.url);
+    await postizSetReleaseId(postId, resolved.nativeId);
+  }
+}
+
+export async function pushAndRecordSocialPost(
+  target: PushTarget,
+  platform: AdvancePlatform,
+  rawCaption: string,
+): Promise<AdvancePush> {
+  const caption = await captionForPlatform(target.trackId, platform, rawCaption);
+  const { postId, status } = await pushToPlatform(target, platform, caption);
+  await upsertPost(target.trackId, platform, status, postId);
+
+  if (platform === "youtube") {
+    await linkYouTubeUrl(target.trackId, postId);
+  }
+
+  return { externalId: postId, logId: target.logId, platform, status, trackId: target.trackId };
+}
+
+export async function capturePostUrls(limit: number) {
+  const pending = await listPostsAwaitingUrl(limit);
+
+  const captured: Array<{ platform: string; trackId: string; url: string }> = [];
+  let polled = 0;
+
+  for (const post of pending) {
+    polled += 1;
+
+    const resolved = await resolveSocialUrl(post.externalId, post.platform);
+
+    if (!resolved) {
+      continue;
+    }
+
+    if (await isUrlClaimedByOtherTrack(resolved.url, post.trackId)) {
+      continue;
+    }
+
+    const recorded = await recordPostUrl(post.trackId, post.platform, resolved.url);
+
+    if (!recorded) {
+      continue;
+    }
+
+    await postizSetReleaseId(post.externalId, resolved.nativeId);
+
+    if (post.platform === "tiktok" && post.status === "draft") {
+      await updateSocialStatus(post.trackId, post.platform, {
+        status: "published",
+        url: resolved.url,
+      });
+    }
+
+    captured.push({ platform: post.platform, trackId: post.trackId, url: resolved.url });
+  }
+
+  return { captured, polled };
+}
+
+export async function advancePublishQueue() {
+  if (await isPublishAdvancePaused()) {
+    return {
+      candidates: 0,
+      failed: [],
+      held: [],
+      paused: true,
+      pushed: [],
+    };
+  }
+
+  const now = Date.now();
+
+  const candidates = await advanceCandidates({ limit: ADVANCE_PER_TICK_CAP, nowMs: now });
+
+  const recent = await countPushesSince(new Date(now - DAY_MS).toISOString());
+  let budget = Math.max(0, ADVANCE_DAILY_PUSH_CAP - recent);
+
+  const pushed: AdvancePush[] = [];
+  const held: AdvanceHeld[] = [];
+  const failed: Array<{ platform: AdvancePlatform; trackId: string }> = [];
+  const hold = (
+    platform: AdvancePlatform,
+    reason: AdvanceHeld["reason"],
+    trackId: string,
+    missing?: string[],
+  ) => held.push({ platform, reason, trackId, ...(missing ? { missing } : {}) });
+
+  for (const candidate of candidates) {
+    const missing = await bundleGaps(candidate.logId);
+
+    if (missing.length > 0) {
+      for (const platform of candidate.pending) {
+        hold(platform, "bundle_incomplete", candidate.trackId, missing);
+      }
+
+      continue;
+    }
+
+    const captions = await readCaptions([candidate.logId]);
+    const rawCaption = captions[candidate.logId] ?? "";
+
+    if (!rawCaption) {
+      for (const platform of candidate.pending) {
+        hold(platform, "no_caption", candidate.trackId);
+      }
+
+      continue;
+    }
+
+    for (const platform of candidate.pending) {
+      if (budget <= 0) {
+        hold(platform, "daily_cap", candidate.trackId);
+        continue;
+      }
+
+      if (platform === "youtube" && (await hasPostAwaitingUrl("youtube"))) {
+        hold(platform, "youtube_url_pending", candidate.trackId);
+        continue;
+      }
+
+      if (platform === "tiktok" && (await countTikTokInboxDrafts()) >= TIKTOK_INBOX_DRAFT_CAP) {
+        hold(platform, "tiktok_inbox_full", candidate.trackId);
+        continue;
+      }
+
+      if (!(await claimPost(candidate.trackId, platform))) {
+        continue;
+      }
+
+      budget -= 1;
+
+      try {
+        pushed.push(await pushAndRecordSocialPost(candidate, platform, rawCaption));
+      } catch (error) {
+        logEvent("warn", "publish-advance.push-failed", {
+          error,
+          logId: candidate.logId,
+          platform,
+        });
+        failed.push({ platform, trackId: candidate.trackId });
+      }
+    }
+  }
+
+  return {
+    candidates: candidates.length,
+    failed,
+    held,
+    paused: false,
+    pushed,
+  };
+}

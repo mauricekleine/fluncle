@@ -1287,7 +1287,7 @@ describe("database operation registry", () => {
     const liveHandler = readFileSync(join(REPO_ROOT, livePolicy.evidenceSource), "utf8");
     const socialHandler = readFileSync(join(REPO_ROOT, socialPolicy.evidenceSource), "utf8");
     const captureHandler = socialHandler.slice(
-      socialHandler.indexOf("const capturePostUrlsHandler"),
+      socialHandler.indexOf("export async function capturePostUrls("),
     );
     const liveTelegramIndex = liveHandler.indexOf("await postLiveToTelegram(input.title)");
     const liveWriteIndex = liveHandler.lastIndexOf("await db.execute({");
@@ -1299,7 +1299,7 @@ describe("database operation registry", () => {
     expect(liveTelegramIndex).toBeGreaterThanOrEqual(0);
     expect(liveWriteIndex).toBeGreaterThan(liveTelegramIndex);
     expect(socialPolicy.kind).toBe("deliberately-non-replayable");
-    expect(socialPolicy.evidenceSource).toBe("apps/web/src/lib/server/orpc/admin-social.ts");
+    expect(socialPolicy.evidenceSource).toBe("apps/web/src/lib/server/publish-advance.ts");
     expect(socialUrlWriteIndex).toBeGreaterThanOrEqual(0);
     expect(socialReleaseLinkIndex).toBeGreaterThan(socialUrlWriteIndex);
     expect(socialStatusWriteIndex).toBeGreaterThan(socialReleaseLinkIndex);

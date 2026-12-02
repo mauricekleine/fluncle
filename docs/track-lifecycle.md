@@ -182,7 +182,9 @@ fluncle admin tracks social <track_id|log_id> --platform tiktok --status publish
 
 `advance_publish_queue` (`POST /api/v1/admin/social/publish/advance`) runs one bounded tick every 30 minutes from the `fluncle-publish-advance` cron: it publishes a YouTube Short and creates the TikTok inbox draft for each ready finding, subject to readiness checks, caps, and the default-deny kill switch.
 
-**This automates a PUBLIC publish, so it is built around four properties** (`apps/web/src/lib/server/publish-advance.ts`; proved in `publish-advance.test.ts` + `orpc-publish-advance.test.ts`):
+`publish-advance.ts` owns the tick and shares the push, social row write, and immediate YouTube URL lookup with the manual push. The oRPC handlers enforce their respective auth tiers and map results to the HTTP contract.
+
+**This automates a PUBLIC publish, so it is built around four properties** (`publish-advance.test.ts` and `publish-advance-queue.test.ts` exercise the queue, and `orpc-publish-advance.test.ts` covers the HTTP boundary):
 
 - **Never twice.** The advance only picks a finding with **no `social_posts` row** for that platform, and it **claims** that row atomically (`insert … on conflict do nothing` against the `(track, platform)` unique index) **before any call to Postiz**. Two overlapping ticks race on the index; the loser skips. Idempotence is against persisted state, never a timing assumption.
 - **Never half-rendered.** **READY** is: `log_id` set; `video_url` set (the render finalized); **`video_squared_at` set** — the two-master signal, so the portrait `footage.social.mp4` both platforms push actually exists (a legacy footage-only finding is never auto-advanced); the render has **settled six hours** (the operator's window to requeue a bad render before it can go public); the whole publishable bundle — both masters **plus the `composition.tsx`/`props.json`/`render.json` re-render contract — is SERVED on R2** (a HEAD per object: the server-side mirror of the CLI's `bundle_incomplete` guard, which the `--allow-partial` escape hatch can otherwise bypass); and the caption is non-empty.

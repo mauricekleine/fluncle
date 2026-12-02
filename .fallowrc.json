@@ -16,6 +16,14 @@
         "patterns": ["apps/web/scripts/**"]
       },
       {
+        "name": "admin-social-orpc",
+        "patterns": ["apps/web/src/lib/server/orpc/admin-social.ts"]
+      },
+      {
+        "name": "postiz-client",
+        "patterns": ["apps/web/src/lib/server/postiz.ts"]
+      },
+      {
         "name": "anchor-commit-phase",
         "patterns": [
           "docs/agents/hermes/scripts/anchor-commit-phase.ts",
@@ -153,7 +161,9 @@
           "raw-sonar",
           "note-and-logbook",
           "observation-generation",
-          "anchor-commit-phase"
+          "anchor-commit-phase",
+          "admin-social-orpc",
+          "postiz-client"
         ]
       },
       {
@@ -322,6 +332,10 @@
       {
         "from": "anchor-commit-phase",
         "allow": ["anchor-commit-phase", "web-and-hermes-runtime", "web-and-hermes-tests"]
+      },
+      {
+        "from": "admin-social-orpc",
+        "allow": ["web-and-hermes-runtime", "web-and-hermes-tests"]
       }
     ]
   }
