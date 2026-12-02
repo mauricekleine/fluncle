@@ -24,6 +24,17 @@
         "publicFiles": ["docs/agents/hermes/scripts/anchor-commit-phase.ts"]
       },
       {
+        "name": "cli-admin-contract-commands",
+        "patterns": [
+          "apps/cli/src/commands/admin-artist-resolution-command.ts",
+          "apps/cli/src/commands/admin-attention.ts"
+        ]
+      },
+      {
+        "name": "cli-raw-api",
+        "patterns": ["apps/cli/src/api.ts"]
+      },
+      {
         "name": "video-pipeline",
         "patterns": ["packages/video/src/pipeline/**"]
       },
@@ -166,7 +177,7 @@
         "allow": ["web-admin-auth-and-storage", "catalogue", "due-work", "web-and-hermes-runtime"]
       },
       {
-        "allow": ["cli-runtime"],
+        "allow": ["cli-runtime", "cli-admin-contract-commands"],
         "from": "cli-entry"
       },
       {
@@ -179,11 +190,17 @@
         "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime"]
       },
       {
-        "allow": ["cli-entry", "cli-catalogue-requests", "cli-runtime"],
+        "allow": [
+          "cli-entry",
+          "cli-catalogue-requests",
+          "cli-runtime",
+          "cli-raw-api",
+          "cli-admin-contract-commands"
+        ],
         "from": "cli-runtime"
       },
       {
-        "allow": ["cli-entry", "cli-catalogue-requests", "cli-runtime"],
+        "allow": ["cli-entry", "cli-catalogue-requests", "cli-runtime", "cli-raw-api"],
         "from": "cli-catalogue-requests"
       },
       {
@@ -297,6 +314,10 @@
           "catalogue",
           "web-and-hermes-runtime"
         ]
+      },
+      {
+        "allow": ["cli-runtime"],
+        "from": "cli-admin-contract-commands"
       },
       {
         "from": "anchor-commit-phase",
