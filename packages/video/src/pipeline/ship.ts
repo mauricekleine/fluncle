@@ -1,17 +1,15 @@
+import {
+  missingBundleFiles,
+  RERENDER_REQUIRED_ARTIFACTS,
+  VIDEO_ARTIFACTS,
+} from "@fluncle/contracts/video-bundle";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { type NostalgicCosmosProps } from "../remotion/types";
-import {
-  buildVariants,
-  FOOTAGE_FILENAME,
-  FOOTAGE_LANDSCAPE_FILENAME,
-  FOOTAGE_LANDSCAPE_SOCIAL_FILENAME,
-  FOOTAGE_NOTEXT_FILENAME,
-  FOOTAGE_SOCIAL_FILENAME,
-} from "../remotion/variants";
+import { buildVariants } from "../remotion/variants";
 
 import { GLSL } from "../remotion/journey/glsl";
 
@@ -159,31 +157,25 @@ export function resolveBundlePaths(outDir: string, logId: string): BundlePaths {
   const bundle = path.join(outDir, logId);
   return {
     bundle,
-    compositionPath: path.join(bundle, "composition.tsx"),
-    footage: path.join(bundle, FOOTAGE_FILENAME),
-    footageLandscape: path.join(bundle, FOOTAGE_LANDSCAPE_FILENAME),
-    footageLandscapeSocial: path.join(bundle, FOOTAGE_LANDSCAPE_SOCIAL_FILENAME),
-    footageNotext: path.join(bundle, FOOTAGE_NOTEXT_FILENAME),
-    footageSocial: path.join(bundle, FOOTAGE_SOCIAL_FILENAME),
-    intentOutPath: path.join(bundle, "intent.json"),
-    metricsOutPath: path.join(bundle, "metrics.json"),
-    notePath: path.join(bundle, "note.txt"),
-    poster: path.join(bundle, "poster.jpg"),
-    propsOutPath: path.join(bundle, "props.json"),
-    renderOutPath: path.join(bundle, "render.json"),
-    sceneOutPath: path.join(bundle, "scene.json"),
+    compositionPath: path.join(bundle, VIDEO_ARTIFACTS.composition.name),
+    footage: path.join(bundle, VIDEO_ARTIFACTS.footage.name),
+    footageLandscape: path.join(bundle, VIDEO_ARTIFACTS.footageLandscape.name),
+    footageLandscapeSocial: path.join(bundle, VIDEO_ARTIFACTS.footageLandscapeSocial.name),
+    footageNotext: path.join(bundle, VIDEO_ARTIFACTS.footageNotext.name),
+    footageSocial: path.join(bundle, VIDEO_ARTIFACTS.footageSocial.name),
+    intentOutPath: path.join(bundle, VIDEO_ARTIFACTS.intent.name),
+    metricsOutPath: path.join(bundle, VIDEO_ARTIFACTS.metrics.name),
+    notePath: path.join(bundle, VIDEO_ARTIFACTS.note.name),
+    poster: path.join(bundle, VIDEO_ARTIFACTS.poster.name),
+    propsOutPath: path.join(bundle, VIDEO_ARTIFACTS.props.name),
+    renderOutPath: path.join(bundle, VIDEO_ARTIFACTS.render.name),
+    sceneOutPath: path.join(bundle, VIDEO_ARTIFACTS.scene.name),
   };
 }
 
-export const RERENDER_CONTRACT_KEYS: ReadonlyArray<keyof BundlePaths> = [
-  "compositionPath",
-  "propsOutPath",
-  "renderOutPath",
-];
-
 export function missingContractFiles(paths: BundlePaths, exists: (p: string) => boolean): string[] {
-  return RERENDER_CONTRACT_KEYS.filter((key) => !exists(paths[key])).map((key) =>
-    path.basename(paths[key]),
+  return missingBundleFiles(RERENDER_REQUIRED_ARTIFACTS, (id) =>
+    exists(path.join(paths.bundle, VIDEO_ARTIFACTS[id].name)),
   );
 }
 
@@ -232,11 +224,11 @@ export type RenderManifestInput = {
 export function buildRenderJson(input: RenderManifestInput): Record<string, unknown> {
   return {
     compositionId: input.compositionId,
-    compositionSource: input.hasCompositionFile ? "composition.tsx" : null,
+    compositionSource: input.hasCompositionFile ? VIDEO_ARTIFACTS.composition.name : null,
 
     grain: input.grain,
 
-    intent: input.hasIntentFile ? "intent.json" : null,
+    intent: input.hasIntentFile ? VIDEO_ARTIFACTS.intent.name : null,
 
     model: input.model,
 
@@ -245,7 +237,7 @@ export function buildRenderJson(input: RenderManifestInput): Record<string, unkn
     paletteSwatches: input.paletteSwatches,
 
     plateSubject: input.plateSubject,
-    props: input.hasPropsFile ? "props.json" : null,
+    props: input.hasPropsFile ? VIDEO_ARTIFACTS.props.name : null,
 
     reasoning: input.reasoning,
 

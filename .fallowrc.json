@@ -24,6 +24,10 @@
         "publicFiles": ["docs/agents/hermes/scripts/anchor-commit-phase.ts"]
       },
       {
+        "name": "video-pipeline",
+        "patterns": ["packages/video/src/pipeline/**"]
+      },
+      {
         "name": "note-and-logbook",
         "patterns": ["apps/web/src/lib/server/note.ts", "apps/web/src/lib/server/logbook.ts"]
       },
@@ -109,6 +113,10 @@
         "patterns": ["apps/web/src/lib/server/catalogue.ts"]
       },
       {
+        "name": "cli-runtime",
+        "patterns": ["apps/cli/src/**"]
+      },
+      {
         "name": "web-and-hermes-runtime",
         "patterns": ["apps/web/src/**", "docs/agents/hermes/scripts/**"]
       }
@@ -158,7 +166,7 @@
         "allow": ["web-admin-auth-and-storage", "catalogue", "due-work", "web-and-hermes-runtime"]
       },
       {
-        "allow": [],
+        "allow": ["cli-runtime"],
         "from": "cli-entry"
       },
       {
@@ -169,6 +177,126 @@
       {
         "from": "note-and-logbook",
         "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime"]
+      },
+      {
+        "allow": ["cli-entry", "cli-catalogue-requests", "cli-runtime"],
+        "from": "cli-runtime"
+      },
+      {
+        "allow": ["cli-entry", "cli-catalogue-requests", "cli-runtime"],
+        "from": "cli-catalogue-requests"
+      },
+      {
+        "from": "anchor-resolver",
+        "allow": [
+          "web-and-hermes-tests",
+          "track-work",
+          "anchor-resolver",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-runtime-env",
+          "web-admin-auth-and-storage",
+          "due-work",
+          "catalogue",
+          "web-and-hermes-runtime"
+        ]
+      },
+      {
+        "from": "public-auth",
+        "allow": [
+          "web-and-hermes-tests",
+          "track-work",
+          "anchor-resolver",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-runtime-env",
+          "web-admin-auth-and-storage",
+          "due-work",
+          "catalogue",
+          "web-and-hermes-runtime"
+        ]
+      },
+      {
+        "from": "track-editorial",
+        "allow": [
+          "web-and-hermes-tests",
+          "track-work",
+          "anchor-resolver",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-runtime-env",
+          "web-admin-auth-and-storage",
+          "due-work",
+          "catalogue",
+          "web-and-hermes-runtime",
+          "note-and-logbook",
+          "observation-generation"
+        ]
+      },
+      {
+        "from": "track-editorial-internals",
+        "allow": [
+          "web-and-hermes-tests",
+          "track-work",
+          "anchor-resolver",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-runtime-env",
+          "web-admin-auth-and-storage",
+          "due-work",
+          "catalogue",
+          "web-and-hermes-runtime",
+          "note-and-logbook",
+          "observation-generation"
+        ]
+      },
+      {
+        "from": "web-admin-auth-and-storage",
+        "allow": [
+          "web-and-hermes-tests",
+          "track-work",
+          "anchor-resolver",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-runtime-env",
+          "web-admin-auth-and-storage",
+          "due-work",
+          "catalogue",
+          "web-and-hermes-runtime"
+        ]
+      },
+      {
+        "from": "catalogue",
+        "allow": [
+          "web-and-hermes-tests",
+          "track-work",
+          "anchor-resolver",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-runtime-env",
+          "web-admin-auth-and-storage",
+          "due-work",
+          "catalogue",
+          "web-and-hermes-runtime"
+        ]
       },
       {
         "from": "anchor-commit-phase",
