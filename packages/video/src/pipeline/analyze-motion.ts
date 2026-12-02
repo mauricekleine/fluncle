@@ -1,6 +1,14 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import {
+  computeBeatState,
+  computeHitAtMs,
+  computeOnsetPulse,
+  DEFAULT_BEAT_DECAY,
+  DEFAULT_DOWNBEAT_DECAY,
+  DEFAULT_HIT_ONSET_WINDOW_MS,
+} from "../remotion/hooks/audio-signals";
 import { type CosmosAudio, type EnergySample } from "../remotion/types";
 
 import { extractGrayFrames, extractRgbFrames, type RgbFrames, structuralDelta } from "./frames";
@@ -177,27 +185,48 @@ const BAND_SMOOTHING_FRAMES: Record<IntentBand, number> = {
   trebleFast: 1,
 };
 
-function pulseCurveFromTimes(
-  timesMs: readonly number[],
-  durationMs: number,
-  decayMs: number,
-): EnergySample[] {
-  const stepMs = 20;
-  const count = Math.max(2, Math.ceil(durationMs / stepMs) + 1);
-  const out: EnergySample[] = [];
-  let ptr = 0;
-  for (let i = 0; i < count; i++) {
-    const t = i * stepMs;
-    while (ptr + 1 < timesMs.length && timesMs[ptr + 1] <= t) {
-      ptr += 1;
+function sampleBandAtFrames(
+  audio: CosmosAudio,
+  band: IntentBand,
+  frameCount: number,
+  fps: number,
+): number[] {
+  switch (band) {
+    case "hit":
+      return Array.from({ length: frameCount }, (_, f) =>
+        computeHitAtMs(audio.beatGrid, audio.onsets, (f / fps) * 1000),
+      );
+    case "onset":
+      if (audio.onsets.length > 0) {
+        return Array.from({ length: frameCount }, (_, f) =>
+          computeOnsetPulse(audio.onsets, (f / fps) * 1000, DEFAULT_HIT_ONSET_WINDOW_MS),
+        );
+      }
+      return resampleToFrames(audio.fluxCurve ?? audio.energyCurve, frameCount, fps);
+    case "beat":
+      if (audio.beatGrid.length > 0) {
+        return Array.from(
+          { length: frameCount },
+          (_, f) => computeBeatState(audio.beatGrid, (f / fps) * 1000, DEFAULT_BEAT_DECAY).pulse,
+        );
+      }
+      return resampleToFrames(audio.energyCurve, frameCount, fps);
+    case "downbeat": {
+      const db =
+        audio.downbeats && audio.downbeats.length > 0
+          ? audio.downbeats
+          : audio.beatGrid.filter((_, idx) => idx % 4 === 0);
+      if (db.length > 0) {
+        return Array.from(
+          { length: frameCount },
+          (_, f) => computeBeatState(db, (f / fps) * 1000, DEFAULT_DOWNBEAT_DECAY).pulse,
+        );
+      }
+      return resampleToFrames(audio.energyCurve, frameCount, fps);
     }
-    let val = 0;
-    if (timesMs.length > 0 && timesMs[ptr] <= t) {
-      val = Math.exp(-(t - timesMs[ptr]) / decayMs);
-    }
-    out.push({ energy: val, timeMs: t });
+    default:
+      return resampleToFrames(bandCurve(audio, band), frameCount, fps);
   }
-  return out;
 }
 
 function bandCurve(audio: CosmosAudio, band: IntentBand): EnergySample[] {
@@ -242,27 +271,70 @@ function bandCurve(audio: CosmosAudio, band: IntentBand): EnergySample[] {
         return { energy: Math.max(0, s.energy - prev), timeMs: s.timeMs };
       });
     }
-    case "hit":
-      return baseCurve.map((s) => {
-        const k = sampleCurveAt(audio.kickCurve ?? audio.bassCurve, s.timeMs);
-        const sn = sampleCurveAt(audio.snareCurve ?? audio.midCurve, s.timeMs);
-        const fl = sampleCurveAt(audio.fluxCurve ?? [], s.timeMs);
-        return { energy: Math.max(k, sn, fl), timeMs: s.timeMs };
-      });
-    case "onset":
-      return audio.onsets.length > 0
-        ? pulseCurveFromTimes(audio.onsets, durationMs, 65)
-        : (audio.fluxCurve ?? baseCurve);
-    case "beat":
-      return audio.beatGrid.length > 0
-        ? pulseCurveFromTimes(audio.beatGrid, durationMs, 85)
-        : baseCurve;
+    case "hit": {
+      const stepMs = 20;
+      const count = Math.max(2, Math.ceil(durationMs / stepMs) + 1);
+      const out: EnergySample[] = [];
+      for (let i = 0; i < count; i++) {
+        const timeMs = i * stepMs;
+        out.push({
+          energy: computeHitAtMs(audio.beatGrid, audio.onsets, timeMs),
+          timeMs,
+        });
+      }
+      return out;
+    }
+    case "onset": {
+      if (audio.onsets.length === 0) {
+        return audio.fluxCurve ?? baseCurve;
+      }
+      const stepMs = 20;
+      const count = Math.max(2, Math.ceil(durationMs / stepMs) + 1);
+      const out: EnergySample[] = [];
+      for (let i = 0; i < count; i++) {
+        const timeMs = i * stepMs;
+        out.push({
+          energy: computeOnsetPulse(audio.onsets, timeMs, DEFAULT_HIT_ONSET_WINDOW_MS),
+          timeMs,
+        });
+      }
+      return out;
+    }
+    case "beat": {
+      if (audio.beatGrid.length === 0) {
+        return baseCurve;
+      }
+      const stepMs = 20;
+      const count = Math.max(2, Math.ceil(durationMs / stepMs) + 1);
+      const out: EnergySample[] = [];
+      for (let i = 0; i < count; i++) {
+        const timeMs = i * stepMs;
+        out.push({
+          energy: computeBeatState(audio.beatGrid, timeMs, DEFAULT_BEAT_DECAY).pulse,
+          timeMs,
+        });
+      }
+      return out;
+    }
     case "downbeat": {
       const db =
         audio.downbeats && audio.downbeats.length > 0
           ? audio.downbeats
           : audio.beatGrid.filter((_, idx) => idx % 4 === 0);
-      return db.length > 0 ? pulseCurveFromTimes(db, durationMs, 110) : baseCurve;
+      if (db.length === 0) {
+        return baseCurve;
+      }
+      const stepMs = 20;
+      const count = Math.max(2, Math.ceil(durationMs / stepMs) + 1);
+      const out: EnergySample[] = [];
+      for (let i = 0; i < count; i++) {
+        const timeMs = i * stepMs;
+        out.push({
+          energy: computeBeatState(db, timeMs, DEFAULT_DOWNBEAT_DECAY).pulse,
+          timeMs,
+        });
+      }
+      return out;
     }
     case "energy":
     default:
@@ -416,7 +488,7 @@ function countFlashes(series: number[], mag: number, darkLimit: number): FlashEv
   const ext = extremaWithDeadband(series, FLASH_DEADBAND);
   const flashes: FlashEvent[] = [];
 
-  for (let i = 2; i < ext.length; i++) {
+  for (let i = 2; i < ext.length;) {
     const a = ext[i - 2];
     const b = ext[i - 1];
     const c = ext[i];
@@ -432,6 +504,9 @@ function countFlashes(series: number[], mag: number, darkLimit: number): FlashEv
         peakFrame: b.value >= a.value ? b.frame : a.frame,
         valleyFrame: b.value >= a.value ? c.frame : b.frame,
       });
+      i += 2;
+    } else {
+      i += 1;
     }
   }
   return flashes;
@@ -531,6 +606,10 @@ function windowFlashFractionAt(
 function windowRedFractionAt(
   peakRed: Float32Array,
   valleyRed: Float32Array,
+  peakU: Float32Array,
+  peakV: Float32Array,
+  valleyU: Float32Array,
+  valleyV: Float32Array,
   width: number,
   x0: number,
   y0: number,
@@ -543,7 +622,10 @@ function windowRedFractionAt(
     for (let x = x0; x < x0 + w; x++) {
       const idx = y * width + x;
       if (peakRed[idx] !== valleyRed[idx]) {
-        flashing += 1;
+        const chromaDiff = Math.hypot(peakU[idx] - valleyU[idx], peakV[idx] - valleyV[idx]);
+        if (chromaDiff > RED_CHROMA_CHANGE) {
+          flashing += 1;
+        }
       }
       total += 1;
     }
@@ -605,8 +687,6 @@ export function scoreFlashSafety(rgb: RgbFrames): FlashSafetyResult {
 
   const lumSats = lum.map((plane) => buildIntegralImage(plane, width, height));
   const redSats = red.map((plane) => buildIntegralImage(plane, width, height));
-  const uSats = u.map((plane) => buildIntegralImage(plane, width, height));
-  const vSats = v.map((plane) => buildIntegralImage(plane, width, height));
 
   let worstWindowArea = 0;
   let worstWindowStartMs = 0;
@@ -633,16 +713,13 @@ export function scoreFlashSafety(rgb: RgbFrames): FlashSafetyResult {
   const globalRedCandidates = countFlashes(meanRed, FLASH_MAGNITUDE, 1.0);
   const globalRedQualified: FlashEvent[] = [];
   for (const flash of globalRedCandidates) {
-    const peakU = mean([...u[flash.peakFrame]]);
-    const peakV = mean([...v[flash.peakFrame]]);
-    const valU = mean([...u[flash.valleyFrame]]);
-    const valV = mean([...v[flash.valleyFrame]]);
-    if (Math.hypot(peakU - valU, peakV - valV) <= RED_CHROMA_CHANGE) {
-      continue;
-    }
     const frac = worstWindowRedFraction(
       red[flash.peakFrame],
       red[flash.valleyFrame],
+      u[flash.peakFrame],
+      v[flash.peakFrame],
+      u[flash.valleyFrame],
+      v[flash.valleyFrame],
       width,
       height,
     );
@@ -696,16 +773,13 @@ export function scoreFlashSafety(rgb: RgbFrames): FlashSafetyResult {
       if (localRed.length > 0) {
         const localRedQual: FlashEvent[] = [];
         for (const flash of localRed) {
-          const peakU = rectMean(uSats[flash.peakFrame], width, x0, y0, fieldW, fieldH);
-          const peakV = rectMean(vSats[flash.peakFrame], width, x0, y0, fieldW, fieldH);
-          const valU = rectMean(uSats[flash.valleyFrame], width, x0, y0, fieldW, fieldH);
-          const valV = rectMean(vSats[flash.valleyFrame], width, x0, y0, fieldW, fieldH);
-          if (Math.hypot(peakU - valU, peakV - valV) <= RED_CHROMA_CHANGE) {
-            continue;
-          }
           const frac = windowRedFractionAt(
             red[flash.peakFrame],
             red[flash.valleyFrame],
+            u[flash.peakFrame],
+            v[flash.peakFrame],
+            u[flash.valleyFrame],
+            v[flash.valleyFrame],
             width,
             x0,
             y0,
@@ -752,6 +826,10 @@ export function scoreFlashSafety(rgb: RgbFrames): FlashSafetyResult {
 function worstWindowRedFraction(
   peakRed: Float32Array,
   valleyRed: Float32Array,
+  peakU: Float32Array,
+  peakV: Float32Array,
+  valleyU: Float32Array,
+  valleyV: Float32Array,
   width: number,
   height: number,
 ): number {
@@ -762,7 +840,19 @@ function worstWindowRedFraction(
   let worst = 0;
   for (const y0 of ys) {
     for (const x0 of xs) {
-      const frac = windowRedFractionAt(peakRed, valleyRed, width, x0, y0, fieldW, fieldH);
+      const frac = windowRedFractionAt(
+        peakRed,
+        valleyRed,
+        peakU,
+        peakV,
+        valleyU,
+        valleyV,
+        width,
+        x0,
+        y0,
+        fieldW,
+        fieldH,
+      );
       if (frac > worst) {
         worst = frac;
       }
@@ -923,16 +1013,15 @@ function bestCouplingScore(
   maxLag: number,
   preferLight: boolean,
 ): { r: number; bestLag: number } {
+  const useLight =
+    preferLight && meanLDetrended !== null && meanLDetrended.length >= deltaDetrended.length;
+  const visual = useLight ? meanLDetrended : deltaDetrended;
   let bestR = -2;
   let bestLag = 0;
   for (let lag = minLag; lag <= maxLag; lag++) {
-    const rLevel = laggedPearsonSigned(deltaDetrended, audioDetrended, lag);
-    const rDeriv = laggedPearsonSigned(deltaDetrended, audioDerivDetrended, lag);
-    let r = Math.max(rLevel, rDeriv);
-    if (meanLDetrended && meanLDetrended.length >= deltaDetrended.length) {
-      const rLight = laggedPearsonSigned(meanLDetrended, audioDetrended, lag);
-      r = preferLight ? Math.max(rLight, r) : Math.max(r, rLight);
-    }
+    const rLevel = laggedPearsonSigned(visual, audioDetrended, lag);
+    const rDeriv = laggedPearsonSigned(visual, audioDerivDetrended, lag);
+    const r = Math.max(rLevel, rDeriv);
     if (r > bestR) {
       bestR = r;
       bestLag = lag;
@@ -998,7 +1087,7 @@ export function scoreCoupling(input: CouplingInput): CouplingResult {
   }
   const headlineBand: IntentBand = intentDeclaredBand ?? "energy";
 
-  const curveFull = resampleToFrames(bandCurve(audio, headlineBand), delta.length, fps);
+  const curveFull = sampleBandAtFrames(audio, headlineBand, delta.length, fps);
   const deltaDet = detrendLinear(delta);
   const meanLDet =
     meanL && meanL.length >= delta.length ? detrendLinear(meanL.slice(0, delta.length)) : null;
@@ -1393,7 +1482,7 @@ export function checkIntent(input: IntentCheckInput): IntentCheckResult {
 
   const bindings: IntentBindingCheck[] = intent.bindings.map((bnd, idx) => {
     const preferLight = LIGHT_AXES.includes(bnd.axis);
-    const curve = resampleToFrames(bandCurve(audio, bnd.band), delta.length, fps);
+    const curve = sampleBandAtFrames(audio, bnd.band, delta.length, fps);
     const curveDet = detrendLinear(curve);
     const claimed = bestCouplingScore(
       deltaDet,
@@ -1419,7 +1508,7 @@ export function checkIntent(input: IntentCheckInput): IntentCheckResult {
       if (other === bnd.band) {
         continue;
       }
-      const otherCurve = resampleToFrames(bandCurve(audio, other), delta.length, fps);
+      const otherCurve = sampleBandAtFrames(audio, other, delta.length, fps);
       const r = bestCouplingScore(
         deltaDet,
         meanLDet,
@@ -1649,7 +1738,8 @@ export function scoreBeatReactivity(input: BeatReactivityInput): BeatReactivity 
   };
 }
 
-export const ARC_ANCHOR_PCTS = [0.05, 0.24, 0.44, 0.63, 0.82] as const;
+export const ARC_ANCHOR_PCTS = [0.05, 0.25, 0.45, 0.65, 0.85] as const;
+const ARC_PRE_CARD_PCT = 0.85;
 const ARC_COLOR_WEIGHT = 0.25;
 const ARC_FLOOR = 0.22;
 
@@ -1660,6 +1750,10 @@ const ARC_WINDOW_DIV = 3;
 const ARC_WINDOW_STRIDE_DIV = 2;
 const ARC_MIN_FRAMES = 10;
 const ARC_ANCHOR_HALF_WIN = 3;
+const ARC_RECUR_SEC = 3.0;
+const ARC_SIG_G = 6;
+const ARC_SIG_DIM = ARC_SIG_G * ARC_SIG_G * 3;
+const ARC_RECUR_TOP_K = 3;
 
 const ARC_HUE_BINS = 8;
 const ARC_SAT_BINS = 4;
@@ -1939,6 +2033,105 @@ export type ArcInput = {
   flashPass?: boolean;
 };
 
+type ArcFrameFeatures = {
+  avg: Float32Array;
+  luma: Float32Array;
+  edges: Float32Array;
+  hist: Float32Array;
+};
+
+function buildArcGridPrefix(
+  frames: Float32Array[],
+  count: number,
+  width: number,
+  height: number,
+): Float64Array {
+  const prefix = new Float64Array((count + 1) * ARC_SIG_DIM);
+  const cellCounts = new Float32Array(ARC_SIG_G * ARC_SIG_G);
+  const xCell = new Int32Array(width);
+  const yCell = new Int32Array(height);
+  for (let x = 0; x < width; x++) {
+    xCell[x] = Math.min(ARC_SIG_G - 1, Math.floor((x * ARC_SIG_G) / width));
+  }
+  for (let y = 0; y < height; y++) {
+    yCell[y] = Math.min(ARC_SIG_G - 1, Math.floor((y * ARC_SIG_G) / height));
+  }
+  for (let y = 0; y < height; y++) {
+    const yc = yCell[y] * ARC_SIG_G;
+    for (let x = 0; x < width; x++) {
+      cellCounts[yc + xCell[x]] += 1;
+    }
+  }
+  const cur = new Float64Array(ARC_SIG_DIM);
+  for (let f = 0; f < count; f++) {
+    cur.fill(0);
+    const fr = frames[f];
+    for (let y = 0; y < height; y++) {
+      const yc = yCell[y] * ARC_SIG_G;
+      const rowOff = y * width;
+      for (let x = 0; x < width; x++) {
+        const p = (rowOff + x) * 3;
+        const cOff = (yc + xCell[x]) * 3;
+        cur[cOff] += fr[p];
+        cur[cOff + 1] += fr[p + 1];
+        cur[cOff + 2] += fr[p + 2];
+      }
+    }
+    const prevBase = f * ARC_SIG_DIM;
+    const nextBase = (f + 1) * ARC_SIG_DIM;
+    for (let c = 0; c < ARC_SIG_G * ARC_SIG_G; c++) {
+      const inv = cellCounts[c] > 0 ? 1 / cellCounts[c] : 0;
+      const cOff = c * 3;
+      prefix[nextBase + cOff] = prefix[prevBase + cOff] + cur[cOff] * inv;
+      prefix[nextBase + cOff + 1] = prefix[prevBase + cOff + 1] + cur[cOff + 1] * inv;
+      prefix[nextBase + cOff + 2] = prefix[prevBase + cOff + 2] + cur[cOff + 2] * inv;
+    }
+  }
+  return prefix;
+}
+
+function gridForRange(prefix: Float64Array, lo: number, hi: number): Float32Array {
+  const out = new Float32Array(ARC_SIG_DIM);
+  const inv = 1 / Math.max(1, hi - lo + 1);
+  const baseLo = lo * ARC_SIG_DIM;
+  const baseHi = (hi + 1) * ARC_SIG_DIM;
+  for (let i = 0; i < ARC_SIG_DIM; i++) {
+    out[i] = (prefix[baseHi + i] - prefix[baseLo + i]) * inv;
+  }
+  return out;
+}
+
+function gridL1ToRange(prefix: Float64Array, lo: number, hi: number, target: Float32Array): number {
+  const inv = 1 / Math.max(1, hi - lo + 1);
+  const baseLo = lo * ARC_SIG_DIM;
+  const baseHi = (hi + 1) * ARC_SIG_DIM;
+  let sum = 0;
+  for (let i = 0; i < ARC_SIG_DIM; i++) {
+    sum += Math.abs((prefix[baseHi + i] - prefix[baseLo + i]) * inv - target[i]);
+  }
+  return sum;
+}
+
+function minChange(a: ArcSegmentChange, b: ArcSegmentChange): ArcSegmentChange {
+  return a.combined <= b.combined ? a : b;
+}
+
+function maxChange(a: ArcSegmentChange, b: ArcSegmentChange): ArcSegmentChange {
+  return a.combined >= b.combined ? a : b;
+}
+
+function pairSegmentChange(a: ArcFrameFeatures, b: ArcFrameFeatures): ArcSegmentChange {
+  const grayMad = madFloat(a.luma, b.luma);
+  const edgeMad = madFloat(a.edges, b.edges);
+  const colorDist = bhattacharyya(a.hist, b.hist);
+  return {
+    colorDist,
+    combined: grayMad + edgeMad + ARC_COLOR_WEIGHT * colorDist,
+    edgeMad,
+    grayMad,
+  };
+}
+
 export function scoreArc(input: ArcInput): ArcResult {
   const { rgb, fps, intent, beatPullPass, flashPass } = input;
   const { width, height, frames } = rgb;
@@ -1964,68 +2157,213 @@ export function scoreArc(input: ArcInput): ArcResult {
     };
   }
 
-  const anchorFrames = anchorPcts.map((p) => Math.min(n - 1, Math.max(0, Math.round(p * (n - 1)))));
-  const halfWin = n >= 20 ? ARC_ANCHOR_HALF_WIN : 0;
-  const avgFrames = anchorFrames.map((idx) =>
-    averageRgbRange(frames, idx - halfWin, idx + halfWin),
+  const preCardEnd = Math.max(0, Math.min(n - 1, Math.ceil(ARC_PRE_CARD_PCT * (n - 1)) - 1));
+  const anchorFrames = anchorPcts.map((p) =>
+    Math.min(preCardEnd, Math.max(0, Math.round(p * (n - 1)))),
   );
-  const luma = avgFrames.map((fr) => arcLumaPlane(fr, width, height));
-  const edges = luma.map((plane) => sobelMap(plane, width, height));
-  const hists = avgFrames.map((fr) => hsvHistogram(fr, width, height));
+  const halfWin = n >= 20 ? ARC_ANCHOR_HALF_WIN : 0;
+  const anchorBounds = anchorFrames.map((idx) => {
+    const lo = Math.max(0, idx - halfWin);
+    const hi = Math.min(preCardEnd, idx + halfWin);
+    return { hi, idx, leftWin: idx - lo, lo, rightWin: hi - idx };
+  });
 
-  const segments: ArcSegmentChange[] = [];
-  for (let k = 0; k < anchorFrames.length - 1; k++) {
-    const grayMad = madFloat(luma[k], luma[k + 1]);
-    const edgeMad = madFloat(edges[k], edges[k + 1]);
-    const colorDist = bhattacharyya(hists[k], hists[k + 1]);
-    segments.push({
-      colorDist,
-      combined: grayMad + edgeMad + ARC_COLOR_WEIGHT * colorDist,
-      edgeMad,
-      grayMad,
-    });
-  }
+  const featureCache = new Map<string, ArcFrameFeatures>();
+  const getFeatures = (lo: number, hi: number): ArcFrameFeatures => {
+    const key = `${lo}:${hi}`;
+    const cached = featureCache.get(key);
+    if (cached) {
+      return cached;
+    }
+    const avg = averageRgbRange(frames, lo, hi);
+    const lumaPlane = arcLumaPlane(avg, width, height);
+    const feat: ArcFrameFeatures = {
+      avg,
+      edges: sobelMap(lumaPlane, width, height),
+      hist: hsvHistogram(avg, width, height),
+      luma: lumaPlane,
+    };
+    featureCache.set(key, feat);
+    return feat;
+  };
+
+  const anchorFeats = anchorBounds.map((b) => getFeatures(b.lo, b.hi));
+  const gridPrefix = buildArcGridPrefix(frames, preCardEnd + 1, width, height);
+  const anchorGrids = anchorBounds.map((b) => gridForRange(gridPrefix, b.lo, b.hi));
+  const recurSpan = Math.max(1, Math.min(Math.round(fps * ARC_RECUR_SEC), Math.floor(n * 0.25)));
+
+  const minDistanceFromNeighborhood = (
+    targetFeat: ArcFrameFeatures,
+    targetGrid: Float32Array,
+    targetLeftWin: number,
+    targetRightWin: number,
+    nLo: number,
+    nHi: number,
+    fallbackIdx: number,
+  ): { change: ArcSegmentChange; window: number } => {
+    const fLo = Math.max(nLo, targetLeftWin);
+    const fHi = Math.min(nHi, preCardEnd - targetRightWin);
+    const scored: Array<{ f: number; d: number }> = [];
+    for (let f = fLo; f <= fHi; f++) {
+      scored.push({
+        d: gridL1ToRange(gridPrefix, f - targetLeftWin, f + targetRightWin, targetGrid),
+        f,
+      });
+    }
+    scored.sort((a, b) => a.d - b.d);
+
+    const candRanges: Array<{ lo: number; hi: number }> = [];
+    const seen = new Set<string>();
+    const pushRange = (lo: number, hi: number): void => {
+      const key = `${lo}:${hi}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        candRanges.push({ hi, lo });
+      }
+    };
+    for (let i = 0; i < Math.min(ARC_RECUR_TOP_K, scored.length); i++) {
+      const f = scored[i].f;
+      pushRange(f - targetLeftWin, f + targetRightWin);
+    }
+    const fbLo = Math.max(0, fallbackIdx - halfWin);
+    const fbHi = Math.min(preCardEnd, fallbackIdx + halfWin);
+    pushRange(fbLo, fbHi);
+
+    let bestChange: ArcSegmentChange | null = null;
+    let bestWin = Infinity;
+    for (const range of candRanges) {
+      const candFeat = getFeatures(range.lo, range.hi);
+      const ch = pairSegmentChange(candFeat, targetFeat);
+      if (bestChange === null || ch.combined < bestChange.combined) {
+        bestChange = ch;
+      }
+      const w = bestSubWindowChange(
+        candFeat.luma,
+        targetFeat.luma,
+        candFeat.edges,
+        targetFeat.edges,
+        candFeat.avg,
+        targetFeat.avg,
+        width,
+        height,
+      );
+      if (w < bestWin) {
+        bestWin = w;
+      }
+    }
+    return {
+      change: bestChange ?? { colorDist: 0, combined: 0, edgeMad: 0, grayMad: 0 },
+      window: Number.isFinite(bestWin) ? bestWin : 0,
+    };
+  };
 
   const lastIdx = anchorFrames.length - 1;
-  const netSpan =
-    madFloat(luma[0], luma[lastIdx]) +
-    madFloat(edges[0], edges[lastIdx]) +
-    ARC_COLOR_WEIGHT * bhattacharyya(hists[0], hists[lastIdx]);
+
+  const sustainedAdjacent = (k: number): { change: ArcSegmentChange; window: number } => {
+    const boundA = anchorBounds[k];
+    const boundB = anchorBounds[k + 1];
+    const hasBack = k > 0;
+    const hasFwd = k + 1 < lastIdx;
+
+    const backRes = hasBack
+      ? minDistanceFromNeighborhood(
+          anchorFeats[k + 1],
+          anchorGrids[k + 1],
+          boundB.leftWin,
+          boundB.rightWin,
+          Math.max(0, boundA.idx - recurSpan),
+          boundA.idx,
+          boundA.idx,
+        )
+      : null;
+
+    const fwdRes = hasFwd
+      ? minDistanceFromNeighborhood(
+          anchorFeats[k],
+          anchorGrids[k],
+          boundA.leftWin,
+          boundA.rightWin,
+          boundB.idx,
+          Math.min(preCardEnd, boundB.idx + recurSpan),
+          boundB.idx,
+        )
+      : null;
+
+    if (backRes && fwdRes) {
+      return {
+        change: minChange(backRes.change, fwdRes.change),
+        window: Math.min(backRes.window, fwdRes.window),
+      };
+    }
+    if (backRes) {
+      return backRes;
+    }
+    if (fwdRes) {
+      return fwdRes;
+    }
+    return {
+      change: pairSegmentChange(anchorFeats[k], anchorFeats[k + 1]),
+      window: bestSubWindowChange(
+        anchorFeats[k].luma,
+        anchorFeats[k + 1].luma,
+        anchorFeats[k].edges,
+        anchorFeats[k + 1].edges,
+        anchorFeats[k].avg,
+        anchorFeats[k + 1].avg,
+        width,
+        height,
+      ),
+    };
+  };
+
+  const sustainedSpan = (): { change: ArcSegmentChange; window: number } => {
+    const boundA = anchorBounds[0];
+    const boundB = anchorBounds[lastIdx];
+    const mid = Math.floor((boundA.idx + boundB.idx) / 2);
+    const novelEnd = minDistanceFromNeighborhood(
+      anchorFeats[lastIdx],
+      anchorGrids[lastIdx],
+      boundB.leftWin,
+      boundB.rightWin,
+      0,
+      Math.min(mid, recurSpan),
+      boundA.idx,
+    );
+    const goneStart = minDistanceFromNeighborhood(
+      anchorFeats[0],
+      anchorGrids[0],
+      boundA.leftWin,
+      boundA.rightWin,
+      Math.max(mid + 1, preCardEnd - recurSpan),
+      preCardEnd,
+      boundB.idx,
+    );
+    return {
+      change: maxChange(novelEnd.change, goneStart.change),
+      window: Math.max(novelEnd.window, goneStart.window),
+    };
+  };
+
+  const segments: ArcSegmentChange[] = [];
+  let bestWindowChange = 0;
+  for (let k = 0; k < anchorFrames.length - 1; k++) {
+    const pair = sustainedAdjacent(k);
+    segments.push(pair.change);
+    if (pair.window > bestWindowChange) {
+      bestWindowChange = pair.window;
+    }
+  }
+
+  const netPair = sustainedSpan();
+  const netSpan = netPair.change.combined;
+  if (netPair.window * 0.85 > bestWindowChange) {
+    bestWindowChange = netPair.window * 0.85;
+  }
 
   const combinedList = segments.map((s) => s.combined);
   const adjacentMean = mean(combinedList);
   const wholeClipChange = Math.max(adjacentMean, netSpan * 0.72);
   const minSegmentChange = Math.min(...combinedList);
-
-  let bestWindowChange = 0;
-  for (let k = 0; k < anchorFrames.length - 1; k++) {
-    const w = bestSubWindowChange(
-      luma[k],
-      luma[k + 1],
-      edges[k],
-      edges[k + 1],
-      avgFrames[k],
-      avgFrames[k + 1],
-      width,
-      height,
-    );
-    if (w > bestWindowChange) {
-      bestWindowChange = w;
-    }
-  }
-  const netWindow = bestSubWindowChange(
-    luma[0],
-    luma[lastIdx],
-    edges[0],
-    edges[lastIdx],
-    avgFrames[0],
-    avgFrames[lastIdx],
-    width,
-    height,
-  );
-  if (netWindow * 0.85 > bestWindowChange) {
-    bestWindowChange = netWindow * 0.85;
-  }
 
   const evolving = wholeClipChange >= ARC_FLOOR || bestWindowChange >= ARC_REGION_FLOOR;
 

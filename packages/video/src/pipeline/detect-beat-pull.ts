@@ -124,24 +124,118 @@ function normalizeContrastFrames(rawFrames: Float32Array[], smoothFrames: number
   });
 }
 
-function estimateGlobalFlow(
+type FlowRegion = {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  areaFrac: number;
+};
+
+function buildFlowRegions(width: number, height: number): FlowRegion[] {
+  const cols = width >= 24 ? (height > 1 ? 4 : 2) : width >= 12 ? 2 : 1;
+  const rows = height >= 24 ? 4 : height >= 12 ? 2 : 1;
+  const totalArea = Math.max(1, width * height);
+  const regions: FlowRegion[] = [];
+  for (let r = 0; r < rows; r++) {
+    const y0 = Math.floor((r * height) / rows);
+    const y1 = Math.floor(((r + 1) * height) / rows);
+    for (let c = 0; c < cols; c++) {
+      const x0 = Math.floor((c * width) / cols);
+      const x1 = Math.floor(((c + 1) * width) / cols);
+      const area = (x1 - x0) * (y1 - y0);
+      if (area > 0) {
+        regions.push({ areaFrac: area / totalArea, x0, x1, y0, y1 });
+      }
+    }
+  }
+  return regions;
+}
+
+const MIN_REGION_STD = 0.15;
+const MIN_FLOW_R2 = 0.25;
+
+function estimateRegionFlow(
   a: Float32Array,
   b: Float32Array,
   width: number,
   height: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
 ): [number, number] {
+  const xs = Math.max(1, x0);
+  const xe = Math.min(width - 1, x1);
+  if (xs >= xe) {
+    return [0, 0];
+  }
+  const ys = height <= 1 ? 0 : Math.max(1, y0);
+  const ye = height <= 1 ? 1 : Math.min(height - 1, y1);
+  if (ys >= ye) {
+    return [0, 0];
+  }
+
+  let sumA = 0;
+  let sumB = 0;
+  let count = 0;
+  for (let y = y0; y < y1; y++) {
+    const row = y * width;
+    for (let x = x0; x < x1; x++) {
+      sumA += a[row + x];
+      sumB += b[row + x];
+      count += 1;
+    }
+  }
+  if (count === 0) {
+    return [0, 0];
+  }
+  const meanA = sumA / count;
+  const meanB = sumB / count;
+  let varA = 0;
+  let varB = 0;
+  for (let y = y0; y < y1; y++) {
+    const row = y * width;
+    for (let x = x0; x < x1; x++) {
+      const da = a[row + x] - meanA;
+      const db = b[row + x] - meanB;
+      varA += da * da;
+      varB += db * db;
+    }
+  }
+  const stdA = Math.sqrt(varA / count);
+  const stdB = Math.sqrt(varB / count);
+  if (stdA < MIN_REGION_STD || stdB < MIN_REGION_STD) {
+    return [0, 0];
+  }
+  const invA = 1 / stdA;
+  const invB = 1 / stdB;
+
   if (height <= 1) {
     let sxx = 0;
     let sxt = 0;
-    for (let x = 1; x < width - 1; x++) {
-      const ix = 0.25 * (a[x + 1] - a[x - 1] + (b[x + 1] - b[x - 1]));
-      const it = b[x] - a[x];
+    let stt = 0;
+    for (let x = xs; x < xe; x++) {
+      const aL = (a[x - 1] - meanA) * invA;
+      const aC = (a[x] - meanA) * invA;
+      const aR = (a[x + 1] - meanA) * invA;
+      const bL = (b[x - 1] - meanB) * invB;
+      const bC = (b[x] - meanB) * invB;
+      const bR = (b[x + 1] - meanB) * invB;
+      const ix = 0.25 * (aR - aL + (bR - bL));
+      const it = bC - aC;
       sxx += ix * ix;
       sxt += ix * it;
+      stt += it * it;
     }
     const reg = 1e-3 * Math.max(sxx, 1);
     const vx = -sxt / (sxx + reg);
-    return [Number.isFinite(vx) ? vx : 0, 0];
+    if (!Number.isFinite(vx) || stt <= 1e-9) {
+      return [0, 0];
+    }
+    const res = stt + 2 * vx * sxt + vx * vx * sxx;
+    const r2 = 1 - res / stt;
+    return r2 >= MIN_FLOW_R2 ? [vx, 0] : [0, 0];
   }
 
   let sxx = 0;
@@ -149,18 +243,22 @@ function estimateGlobalFlow(
   let sxy = 0;
   let sxt = 0;
   let syt = 0;
-  for (let y = 1; y < height - 1; y++) {
+  let stt = 0;
+  for (let y = ys; y < ye; y++) {
     const row = y * width;
-    for (let x = 1; x < width - 1; x++) {
+    for (let x = xs; x < xe; x++) {
       const idx = row + x;
-      const ix = 0.25 * (a[idx + 1] - a[idx - 1] + (b[idx + 1] - b[idx - 1]));
-      const iy = 0.25 * (a[idx + width] - a[idx - width] + (b[idx + width] - b[idx - width]));
-      const it = b[idx] - a[idx];
+      const ix = 0.25 * ((a[idx + 1] - a[idx - 1]) * invA + (b[idx + 1] - b[idx - 1]) * invB);
+      const iy =
+        0.25 *
+        ((a[idx + width] - a[idx - width]) * invA + (b[idx + width] - b[idx - width]) * invB);
+      const it = (b[idx] - meanB) * invB - (a[idx] - meanA) * invA;
       sxx += ix * ix;
       syy += iy * iy;
       sxy += ix * iy;
       sxt += ix * it;
       syt += iy * it;
+      stt += it * it;
     }
   }
   const trace = sxx + syy;
@@ -168,18 +266,27 @@ function estimateGlobalFlow(
   const a00 = sxx + reg;
   const a11 = syy + reg;
   const det = a00 * a11 - sxy * sxy;
-  if (Math.abs(det) <= 1e-12) {
+  if (Math.abs(det) <= 1e-12 || stt <= 1e-9) {
     return [0, 0];
   }
   const vx = -(a11 * sxt - sxy * syt) / det;
   const vy = -(a00 * syt - sxy * sxt) / det;
-  return [Number.isFinite(vx) ? vx : 0, Number.isFinite(vy) ? vy : 0];
+  if (!Number.isFinite(vx) || !Number.isFinite(vy)) {
+    return [0, 0];
+  }
+  const res = stt + 2 * (vx * sxt + vy * syt) + vx * vx * sxx + 2 * vx * vy * sxy + vy * vy * syy;
+  const r2 = 1 - res / stt;
+  return r2 >= MIN_FLOW_R2 ? [vx, vy] : [0, 0];
 }
 
-function reversalAtLag(vx: number[], vy: number[], lag: number): number {
+function reversalStatsAtLag(
+  vx: number[],
+  vy: number[],
+  lag: number,
+): { weightedSum: number; weightTotal: number } {
   const m = vx.length;
   if (m < lag * 2 + 1) {
-    return 0;
+    return { weightTotal: 0, weightedSum: 0 };
   }
   let weightedSum = 0;
   let weightTotal = 0;
@@ -200,6 +307,11 @@ function reversalAtLag(vx: number[], vy: number[], lag: number): number {
     weightedSum += rev * pathLen;
     weightTotal += pathLen;
   }
+  return { weightTotal, weightedSum };
+}
+
+function reversalAtLag(vx: number[], vy: number[], lag: number): number {
+  const { weightedSum, weightTotal } = reversalStatsAtLag(vx, vy, lag);
   return weightTotal > 1e-6 ? weightedSum / weightTotal : 0;
 }
 
@@ -251,17 +363,62 @@ export function scoreBeatPull(
   const { width, height } = inferDimensions(rawFrames[0].length, options.width, options.height);
   const frames = normalizeContrastFrames(rawFrames, smoothFrames);
 
-  const vx: number[] = [];
-  const vy: number[] = [];
-  const speeds: number[] = [];
+  const globalVx: number[] = [];
+  const globalVy: number[] = [];
+  const globalSpeeds: number[] = [];
   for (let i = 0; i < n - 1; i++) {
-    const [dx, dy] = estimateGlobalFlow(frames[i], frames[i + 1], width, height);
-    vx.push(dx);
-    vy.push(dy);
-    speeds.push(Math.hypot(dx, dy));
+    const [dx, dy] = estimateRegionFlow(
+      frames[i],
+      frames[i + 1],
+      width,
+      height,
+      0,
+      0,
+      width,
+      height,
+    );
+    globalVx.push(dx);
+    globalVy.push(dy);
+    globalSpeeds.push(Math.hypot(dx, dy));
   }
+  const globalMeanSpeed = meanArray(globalSpeeds);
 
-  const meanFlowSpeed = meanArray(speeds);
+  const regions = buildFlowRegions(width, height);
+  const regionSeries =
+    regions.length > 1
+      ? regions.map((reg) => {
+          const rvx: number[] = [];
+          const rvy: number[] = [];
+          const rspeeds: number[] = [];
+          for (let i = 0; i < n - 1; i++) {
+            const [dx, dy] = estimateRegionFlow(
+              frames[i],
+              frames[i + 1],
+              width,
+              height,
+              reg.x0,
+              reg.y0,
+              reg.x1,
+              reg.y1,
+            );
+            rvx.push(dx);
+            rvy.push(dy);
+            rspeeds.push(Math.hypot(dx, dy));
+          }
+          return {
+            areaFrac: reg.areaFrac,
+            meanSpeed: meanArray(rspeeds),
+            vx: rvx,
+            vy: rvy,
+          };
+        })
+      : [];
+
+  let regionMeanSpeed = 0;
+  for (const reg of regionSeries) {
+    regionMeanSpeed += reg.meanSpeed * reg.areaFrac;
+  }
+  const meanFlowSpeed = Math.max(globalMeanSpeed, regionMeanSpeed);
   if (meanFlowSpeed < MIN_FLOW_SPEED) {
     return {
       ...base,
@@ -281,10 +438,23 @@ export function scoreBeatPull(
   let bestScore = 0;
   let bestLag = lag;
   for (const candidate of candidateLags) {
-    if (vx.length < candidate * 2 + 1) {
+    if (globalVx.length < candidate * 2 + 1) {
       continue;
     }
-    const s = reversalAtLag(vx, vy, candidate);
+    const globalScore =
+      globalMeanSpeed >= MIN_FLOW_SPEED ? reversalAtLag(globalVx, globalVy, candidate) : 0;
+    let regionWeightedSum = 0;
+    let regionWeightTotal = 0;
+    for (const reg of regionSeries) {
+      if (reg.meanSpeed < MIN_FLOW_SPEED) {
+        continue;
+      }
+      const stats = reversalStatsAtLag(reg.vx, reg.vy, candidate);
+      regionWeightedSum += stats.weightedSum * reg.areaFrac;
+      regionWeightTotal += stats.weightTotal * reg.areaFrac;
+    }
+    const regionScore = regionWeightTotal > 1e-6 ? regionWeightedSum / regionWeightTotal : 0;
+    const s = Math.max(globalScore, regionScore);
     if (s > bestScore) {
       bestScore = s;
       bestLag = candidate;

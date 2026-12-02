@@ -1,6 +1,13 @@
 import { useMemo } from "react";
 import { useCurrentFrame, useVideoConfig } from "remotion";
 import { type CosmosAudio, type EnergySample } from "../types";
+import {
+  computeHit,
+  computeHitAtMs,
+  DEFAULT_BEAT_DECAY,
+  DEFAULT_DOWNBEAT_DECAY,
+  DEFAULT_HIT_ONSET_WINDOW_MS,
+} from "./audio-signals";
 import { useAir } from "./use-air";
 import { useBass } from "./use-bass";
 import { useBeat } from "./use-beat";
@@ -13,6 +20,8 @@ import { useOnset } from "./use-onset";
 import { useSnare } from "./use-snare";
 import { useSub } from "./use-sub";
 import { useTreble } from "./use-treble";
+
+export { computeHit, computeHitAtMs };
 
 type AudioReactivityInput = Pick<
   CosmosAudio,
@@ -216,13 +225,6 @@ export const dropStateEnvelope = (
   return clamp01(open * (0.72 + 0.28 * body));
 };
 
-export const computeHit = (
-  beat: number,
-  onset: number,
-  beatWeight = 0.62,
-  onsetWeight = 0.5,
-): number => clamp01(beat * beatWeight + onset * onsetWeight);
-
 export const computeSwell = (
   swellBeat: number,
   bass: number,
@@ -290,9 +292,11 @@ export const useAudioReactivity = (
   const kickHit = useKick(audio.kickCurve ?? [], options.kick);
   const snareHit = useSnare(audio.snareCurve ?? [], options.snare);
   const air = useAir(audio.airCurve ?? [], options.air);
-  const { pulse: beat } = useBeat(audio.beatGrid, { decay: options.beatDecay ?? 3.2 });
+  const { pulse: beat } = useBeat(audio.beatGrid, {
+    decay: options.beatDecay ?? DEFAULT_BEAT_DECAY,
+  });
   const { pulse: downbeat } = useDownbeat(audio.downbeats ?? [], {
-    decay: options.downbeatDecay ?? 2.2,
+    decay: options.downbeatDecay ?? DEFAULT_DOWNBEAT_DECAY,
   });
 
   const { pulse: swellBeatRaw } = useBeat(
@@ -300,7 +304,7 @@ export const useAudioReactivity = (
     { decay: options.swellDecay ?? 0.8 },
   );
   const swellBeat = (options.swellBeatWeight ?? 0) > 0 ? swellBeatRaw : 0;
-  const onset = useOnset(audio.onsets, options.onsetWindowMs ?? 140);
+  const onset = useOnset(audio.onsets, options.onsetWindowMs ?? DEFAULT_HIT_ONSET_WINDOW_MS);
 
   const explicitDropMs = options.drop?.peakTimeMs ?? audio.dropMs;
   const peakTimeMs = useMemo(

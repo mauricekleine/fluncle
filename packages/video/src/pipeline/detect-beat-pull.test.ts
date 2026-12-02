@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
-import { scoreBeatPull } from "./detect-beat-pull";
+import { analyzeMotion } from "./analyze-motion";
+import { extractFrames, scoreBeatPull } from "./detect-beat-pull";
 
 const N = 64;
 const FRAMES = 300;
@@ -118,6 +123,149 @@ assert.equal(
   "the carve-out only ever softens a would-be FAIL",
 );
 
+const mirroredBands174 = Array.from({ length: FRAMES }, (_, t) => {
+  const f = new Float32Array(W2 * H2);
+  const offset = 3.5 * Math.sin((2 * Math.PI * t) / 10.34);
+  for (let y = 0; y < H2; y++) {
+    const sign = y < H2 / 2 ? 1 : -1;
+    const shift = sign * offset;
+    for (let x = 0; x < W2; x++) {
+      const wave = Math.sin((2 * Math.PI * (x - shift)) / 12);
+      f[y * W2 + x] = 128 + 80 * wave;
+    }
+  }
+  return f;
+});
+const mirrored174R = scoreBeatPull(mirroredBands174, { height: H2, width: W2 });
+assert.equal(
+  mirrored174R.beatLocked,
+  true,
+  `mirrored bands reversing at 174 BPM must fail beatPull (score=${mirrored174R.score.toFixed(3)})`,
+);
+assert.ok(mirrored174R.score > 0.3, "mirrored 174 BPM bands must show deep regional reversal");
+
+const counterDriftSmooth = Array.from({ length: FRAMES }, (_, t) => {
+  const f = new Float32Array(W2 * H2);
+  const offset = t * 0.45;
+  for (let y = 0; y < H2; y++) {
+    const sign = y < H2 / 2 ? 1 : -1;
+    const shift = sign * offset;
+    for (let x = 0; x < W2; x++) {
+      const wave = Math.sin((2 * Math.PI * (x - shift)) / 12);
+      f[y * W2 + x] = 128 + 80 * wave;
+    }
+  }
+  return f;
+});
+const counterDriftR = scoreBeatPull(counterDriftSmooth, { height: H2, width: W2 });
+assert.equal(
+  counterDriftR.beatLocked,
+  false,
+  `smoothly counter-drifting bands without reversal must pass (score=${counterDriftR.score.toFixed(3)})`,
+);
+assert.ok(counterDriftR.score < 0.05, "smooth counter-drift has near-zero regional reversal");
+
+const localizedInPlacePulse = Array.from({ length: FRAMES }, (_, t) => {
+  const f = new Float32Array(W2 * H2);
+  const pulse = 0.5 + 0.5 * Math.sin((2 * Math.PI * t) / 10.34);
+  for (let y = 0; y < H2; y++) {
+    for (let x = 0; x < W2; x++) {
+      const a = x >= 10 && x < 22 && y >= 15 && y < 35 ? 40 + 180 * pulse : 0;
+      const b = x >= 26 && x < 40 && y >= 50 && y < 75 ? 180 : 0;
+      f[y * W2 + x] = 25 + a + b;
+    }
+  }
+  return f;
+});
+const localizedPulseR = scoreBeatPull(localizedInPlacePulse, { height: H2, width: W2 });
+assert.equal(
+  localizedPulseR.beatLocked,
+  false,
+  `localized in-place brightness pulse next to a static shape must pass (score=${localizedPulseR.score.toFixed(3)})`,
+);
+
+const tmpDir = mkdtempSync(path.join(os.tmpdir(), "fluncle-beat-pull-"));
+try {
+  const mp4Path = path.join(tmpDir, "mirrored-174bpm-lossless.mp4");
+  const vidW = 96;
+  const vidH = 172;
+  const vidFrames = 300;
+  const frameBytes = vidW * vidH * 3;
+  const raw = Buffer.alloc(frameBytes * vidFrames);
+  for (let t = 0; t < vidFrames; t++) {
+    const offset = 5.0 * Math.sin((2 * Math.PI * t) / 10.34);
+    const base = t * frameBytes;
+    const bgLift = Math.round((t / vidFrames) * 80);
+    for (let y = 0; y < vidH; y++) {
+      const sign = y < vidH / 2 ? 1 : -1;
+      const shift = sign * offset;
+      for (let x = 0; x < vidW; x++) {
+        const wave = Math.sin((2 * Math.PI * (x - shift)) / 24);
+        const v = Math.max(0, Math.min(255, Math.round(90 + bgLift + 75 * wave)));
+        const p = base + (y * vidW + x) * 3;
+        raw[p] = v;
+        raw[p + 1] = v;
+        raw[p + 2] = v;
+      }
+    }
+  }
+  const enc = spawnSync(
+    "ffmpeg",
+    [
+      "-y",
+      "-v",
+      "error",
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgb24",
+      "-s",
+      `${vidW}x${vidH}`,
+      "-r",
+      "30",
+      "-i",
+      "pipe:0",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-crf",
+      "0",
+      "-pix_fmt",
+      "yuv444p",
+      mp4Path,
+    ],
+    { input: raw, maxBuffer: 64 * 1024 * 1024 },
+  );
+  assert.equal(enc.status, 0, `ffmpeg failed: ${enc.stderr?.toString() ?? ""}`);
+
+  const extracted = extractFrames(mp4Path);
+  const losslessR = scoreBeatPull(extracted.frames, {
+    fps: extracted.fps,
+    height: extracted.height,
+    width: extracted.width,
+  });
+  assert.ok(
+    losslessR.pictureActivity > 1.5,
+    `lossless mirrored bands fixture must exceed 1.5 pictureActivity (got ${losslessR.pictureActivity.toFixed(2)})`,
+  );
+  assert.equal(
+    losslessR.beatLocked,
+    true,
+    `lossless H.264 mirrored 174 BPM bands must trigger beatPull (score=${losslessR.score.toFixed(3)})`,
+  );
+
+  const motionReport = analyzeMotion(mp4Path);
+  assert.equal(motionReport.beatPull.beatLocked, true, "analyzeMotion catches mirrored beatPull");
+  assert.equal(motionReport.gate.hardPass, false, "analyzeMotion fails hardPass on mirrored bands");
+  assert.ok(
+    motionReport.gate.blockingFailures.includes("beatPull"),
+    "blockingFailures includes beatPull",
+  );
+} finally {
+  rmSync(tmpDir, { force: true, recursive: true });
+}
+
 console.log(
-  "✓ beat-pull scorer: optical-flow reversal catches fast/174BPM/87BPM snap-back while passing smooth drift, woven textures, and Doctrine-7 in-place pulses",
+  "✓ beat-pull scorer: optical-flow reversal catches fast/174BPM/87BPM/mirrored snap-back while passing smooth drift, counter-drift, woven textures, and Doctrine-7 in-place pulses",
 );

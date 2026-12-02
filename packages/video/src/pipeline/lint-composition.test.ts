@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 import { lintComposition } from "./lint-composition";
 
@@ -112,3 +116,89 @@ assert.ok(
   flowBendNotClock.some((f) => f.reason === "no-constant-base"),
   "u_flowBend must not be whitelisted as a constant clock",
 );
+
+const mixedTsxBad = [
+  'import { ShaderLayer, useAudioReactivity } from "../cosmos";',
+  "const FRAGMENT = `",
+  "uniform float u_shift;",
+  "void main() {",
+  "  vec2 uv = gl_FragCoord.xy / u_res;",
+  "  vec2 p = uv + vec2(u_shift, 0.0);",
+  "  gl_FragColor = vec4(p, 0.0, 1.0);",
+  "}",
+  "`;",
+  "export const Demo = ({ audio, frame, fps }: any) => {",
+  "  const sec = frame / fps;",
+  "  const { swell } = useAudioReactivity(audio);",
+  "  const drift = sec * 0.1 + swell * 1.5;",
+  "  return <ShaderLayer fragmentShader={FRAGMENT} uniforms={{ u_shift: drift }} />;",
+  "};",
+].join("\n");
+
+const mixedBadFindings = lintComposition(mixedTsxBad);
+assert.ok(
+  mixedBadFindings.some((f) => f.reason === "audio-exceeds-clock"),
+  "mixed TSX fixture with void main template must still flag JS const drift = sec * 0.1 + swell * 1.5",
+);
+assert.equal(
+  mixedBadFindings.find((f) => f.reason === "audio-exceeds-clock")?.line,
+  13,
+  "JS finding line number must remain exact in a mixed TSX file",
+);
+
+const mixedTsxClean = [
+  'import { ShaderLayer, useAudioReactivity } from "../cosmos";',
+  "const FRAGMENT = `",
+  "uniform float u_shift;",
+  "void main() {",
+  "  vec2 uv = gl_FragCoord.xy / u_res;",
+  "  vec2 p = uv + vec2(u_shift, 0.0);",
+  "  float glow = 0.2 + 0.5 * u_bass;",
+  "  gl_FragColor = vec4(p * glow, 0.0, 1.0);",
+  "}",
+  "`;",
+  "export const Demo = ({ audio, frame, fps }: any) => {",
+  "  const sec = frame / fps;",
+  "  const { swell } = useAudioReactivity(audio);",
+  "  const drift = sec * 1.0 + swell * 0.1;",
+  "  return <ShaderLayer fragmentShader={FRAGMENT} uniforms={{ u_shift: drift }} />;",
+  "};",
+].join("\n");
+
+assert.equal(
+  lintComposition(mixedTsxClean).length,
+  0,
+  "mixed TSX fixture with clock-dominated JS drift and clean GLSL must pass",
+);
+
+const tmpDir = mkdtempSync(path.join(os.tmpdir(), "fluncle-lint-comp-"));
+try {
+  const badPath = path.join(tmpDir, "mixed-bad.tsx");
+  writeFileSync(badPath, mixedTsxBad, "utf8");
+  const cliBad = spawnSync(
+    "bun",
+    [path.join(import.meta.dirname, "lint-composition.ts"), badPath, "--json"],
+    { encoding: "utf8" },
+  );
+  assert.equal(cliBad.status, 1, "lint-composition --json must exit 1 on mixed TSX violation");
+  const parsedBad = JSON.parse(cliBad.stdout) as {
+    pass: boolean;
+    findings: Array<{ reason: string }>;
+  };
+  assert.equal(parsedBad.pass, false, "CLI JSON pass must be false");
+  assert.ok(
+    parsedBad.findings.some((f) => f.reason === "audio-exceeds-clock"),
+    "CLI JSON findings must report audio-exceeds-clock",
+  );
+
+  const cleanPath = path.join(tmpDir, "mixed-clean.tsx");
+  writeFileSync(cleanPath, mixedTsxClean, "utf8");
+  const cliClean = spawnSync(
+    "bun",
+    [path.join(import.meta.dirname, "lint-composition.ts"), cleanPath, "--json"],
+    { encoding: "utf8" },
+  );
+  assert.equal(cliClean.status, 0, "lint-composition --json must exit 0 on clean mixed TSX");
+} finally {
+  rmSync(tmpDir, { force: true, recursive: true });
+}
