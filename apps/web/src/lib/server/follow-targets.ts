@@ -1,4 +1,4 @@
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { getDb, typedRow } from "./db";
 import { type FollowTarget } from "./follow-intent";
 

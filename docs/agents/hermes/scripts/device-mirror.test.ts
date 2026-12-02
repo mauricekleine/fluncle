@@ -55,7 +55,7 @@ import {
   DEVICE_DB_SCHEMA_VERSION,
   DEVICE_SOURCE_TABLES,
   quoteDeviceDbIdentifier,
-} from "./device-db-derivation";
+} from "../../../../apps/web/src/lib/device-db-schema";
 
 const temporaryDirectories: string[] = [];
 
@@ -578,7 +578,7 @@ wait "$sleep_pid"
     writeFileSync(
       harness,
       `import { main } from ${JSON.stringify(join(import.meta.dir, "device-mirror.ts"))};
-import { DEVICE_DB_SCHEMA_VERSION } from ${JSON.stringify(join(import.meta.dir, "device-db-derivation.ts"))};
+import { DEVICE_DB_SCHEMA_VERSION } from ${JSON.stringify(join(import.meta.dir, "../../../../apps/web/src/lib/device-db-schema.ts"))};
 await main({
   createTarget: () => ({
     batch: async () => [{
@@ -663,7 +663,7 @@ sleep 0.2
       harness,
       `import { existsSync, writeFileSync } from "node:fs";
 import { main, syncSourceReplicaAdmitted } from ${JSON.stringify(join(import.meta.dir, "device-mirror.ts"))};
-import { DEVICE_DB_SCHEMA_VERSION } from ${JSON.stringify(join(import.meta.dir, "device-db-derivation.ts"))};
+import { DEVICE_DB_SCHEMA_VERSION } from ${JSON.stringify(join(import.meta.dir, "../../../../apps/web/src/lib/device-db-schema.ts"))};
 await main({
   createTarget: () => ({
     batch: async () => [{

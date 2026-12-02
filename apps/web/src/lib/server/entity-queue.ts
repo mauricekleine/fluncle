@@ -1,7 +1,7 @@
 import { bestAlbumCoverUrl } from "../media";
 import { catalogueTrackPublicWhere, publicTrackWhere } from "../../db/public-track-visibility";
 import { parseArtistsJson } from "./artist-names";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { getDb, typedRows } from "./db";
 import { releasedByTodaySql, releaseTodayUtc } from "./release-day";
 

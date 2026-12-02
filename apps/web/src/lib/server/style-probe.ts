@@ -1,7 +1,7 @@
 import { type SearchStyle } from "../search-styles";
 import { searchSonarPublicCatalogue, searchSonarPublicTracks } from "./sonar-public-catalogue";
 import { meanEmbedding } from "./artist-dossier";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { getDb, typedRows } from "./db";
 import { readEmbeddingBlob, toVectorProbe } from "./embedding";
 import { type Clause } from "./search";

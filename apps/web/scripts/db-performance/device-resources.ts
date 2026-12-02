@@ -14,7 +14,7 @@ import {
   DEVICE_DB_PRIMARY_KEYS,
   DEVICE_SOURCE_TABLES,
   quoteDeviceDbIdentifier,
-} from "../lib/device-db-derivation";
+} from "../../src/lib/device-db-schema";
 import {
   inspectDeviceGeneration,
   publishDeviceGeneration,

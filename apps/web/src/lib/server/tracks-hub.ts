@@ -1,7 +1,7 @@
 import { type CatalogueTrackListItem, type SearchFilters } from "@fluncle/contracts/orpc";
 import { type Client } from "@libsql/client";
 import { parseArtistsJson } from "./artists";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { getRequestScopedValue } from "./database-request-scope";
 import { getDb, typedRows } from "./db";
 import {

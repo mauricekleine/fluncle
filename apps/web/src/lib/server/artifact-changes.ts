@@ -5,8 +5,8 @@ import {
   DEVICE_DB_COLUMNS,
   DEVICE_DB_PRIMARY_KEYS,
   type DeviceSourceTable,
-} from "../../../scripts/lib/device-db-derivation";
-import { listedArtistWhere } from "./artist-visibility";
+} from "../device-db-schema";
+import { listedArtistWhere } from "../artist-visibility";
 import { getDb, typedRow, typedRows } from "./db";
 import { ApiError } from "./api-error";
 

@@ -27,7 +27,7 @@ import {
   sequenceHeadStatements,
   sqlLiteral,
   type SqlValue,
-} from "./db-dump";
+} from "../../../../apps/web/src/lib/server/db-dump";
 
 function argValue(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);

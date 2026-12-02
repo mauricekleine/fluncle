@@ -13,7 +13,7 @@ import { parseSetParam, parseTasteParam, serializeSet, serializeTaste } from "..
 import { hasTrackPageIdentity, trackPagePath } from "../track-page";
 import { hasPreviewSource } from "../track-preview";
 import { parseArtistsJson } from "./artists";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { type FollowTarget, parseFollowTarget, verifyFollowIntent } from "./follow-intent";
 import { resolveFollowTarget } from "./follow-targets";
 import { getDb, typedRow, typedRows } from "./db";
