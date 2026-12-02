@@ -185,7 +185,7 @@ export class PlanMatcher {
   private source: PointerSource = "boot";
   private sustain = 0;
   private skipSustain = 0;
-  private lastAdvanceMs = 0;
+  private lastAdvanceMs: number | null = null;
   private advanceCount = 0;
   private lastScore = 0;
   private lastCurrentScore = 0;
@@ -214,6 +214,9 @@ export class PlanMatcher {
   }
 
   pushFrame(frame: Float32Array, energy: number, tMs: number): MatchTick {
+    if (this.lastAdvanceMs === null) {
+      this.lastAdvanceMs = tMs;
+    }
     this.window.push(frame);
     if (this.window.length > this.cfg.windowFrames) {
       this.window.shift();

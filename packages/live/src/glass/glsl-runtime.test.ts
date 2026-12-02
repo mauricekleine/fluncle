@@ -7,6 +7,8 @@ import {
 import {
   assignTextureUnits,
   bodyDeclaresSampler,
+  buildReplayFragmentSource,
+  buildReplayVertexSource,
   REPLAY_HEADER,
   textureUniformDecls,
 } from "./glsl-runtime.ts";
@@ -70,5 +72,26 @@ describe("bodyDeclaresSampler", () => {
     expect(bodyDeclaresSampler("void main(){ texture2D(u_plate, vec2(0.0)); }", "u_plate")).toBe(
       false,
     );
+  });
+});
+
+describe("buildReplayFragmentSource + buildReplayVertexSource", () => {
+  test("emits #version 300 es and out fragColor for glsl3 layers", () => {
+    const frag = buildReplayFragmentSource("void main(){ fragColor = vec4(1.0); }", ["u_plate"], {
+      glsl3: true,
+    });
+    expect(frag.startsWith("#version 300 es")).toBe(true);
+    expect(frag).toContain("out vec4 fragColor;");
+    expect(frag).toContain("uniform sampler2D u_plate;");
+    expect(buildReplayVertexSource(true)).toContain("#version 300 es");
+    expect(buildReplayVertexSource(true)).toContain("in vec2 a;");
+  });
+
+  test("enables GL_OES_standard_derivatives when WebGL1 body uses fwidth", () => {
+    const frag = buildReplayFragmentSource(
+      "void main(){ float w = fwidth(u_time); gl_FragColor = vec4(w); }",
+      [],
+    );
+    expect(frag.startsWith("#extension GL_OES_standard_derivatives : enable")).toBe(true);
   });
 });

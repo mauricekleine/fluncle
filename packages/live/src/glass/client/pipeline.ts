@@ -6,11 +6,9 @@ import {
   BLOOM_BLUR_FRAG,
   BLOOM_BRIGHT_FRAG,
   BLOOM_COMPOSITE_FRAG,
-  bodyDeclaresSampler,
+  buildReplayFragmentSource,
+  buildReplayVertexSource,
   FRAG,
-  REPLAY_HEADER,
-  textureUniformDecls,
-  VERT,
 } from "../glsl-runtime.ts";
 import { type CustomU, type SceneLayer } from "../scene-extract.ts";
 
@@ -38,10 +36,21 @@ void main(){
   // replay composites OVER the base by its own coverage AND the arrival fade.
   vec3 col = mix(base, rep.rgb, clamp(u_fade, 0.0, 1.0) * max(rep.a, u_fade));
   col = min(col, vec3(0.92));                        // RAIL 1 — Warm Dark ceiling
-  float g = (hash21(uv * u_res + u_time) - 0.5) / 255.0 * 12.0;
-  col += vec3(g);                                    // RAIL 2 — grain floor (never dead black)
+  float grainWeight = 1.0 - step(0.999, u_fade);
+  float g = (hash21(uv * u_res + u_time) - 0.5) / 255.0 * 12.0 * grainWeight;
+  col += vec3(g);                                    // RAIL 2 — grain floor (skip double grain on full replay)
   gl_FragColor = vec4(col, 1.0);
 }`;
+
+export type ReadbackSample = {
+  mean: [number, number, number];
+  quadrants: [
+    [number, number, number],
+    [number, number, number],
+    [number, number, number],
+    [number, number, number],
+  ];
+};
 
 type Program = {
   prog: WebGLProgram;
@@ -54,11 +63,20 @@ type Target = { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number }
 export type ReplayFrameInputs = {
   time: number;
   progress: number;
+  sub: number;
   bass: number;
   mid: number;
   treble: number;
+  air: number;
   energy: number;
   kick: number;
+  kickHit: number;
+  snareHit: number;
+  flux: number;
+  beatPulse: number;
+  downbeatPulse: number;
+  onsetPulse: number;
+  audioHit: number;
 
   bassFast: number;
   midFast: number;
@@ -94,6 +112,8 @@ type VelEntry = {
   dir: [number, number];
   x: number;
   y: number;
+  vx: number;
+  vy: number;
 
   step: number;
 };
@@ -179,9 +199,9 @@ export class GlassPipeline {
     return s;
   }
 
-  private link(fragSrc: string, tag: string): Program {
+  private link(fragSrc: string, tag: string, glsl3 = false): Program {
     const gl = this.gl;
-    const vs = this.compile(gl.VERTEX_SHADER, VERT, `${tag}.vert`);
+    const vs = this.compile(gl.VERTEX_SHADER, buildReplayVertexSource(glsl3), `${tag}.vert`);
     const fs = this.compile(gl.FRAGMENT_SHADER, fragSrc, `${tag}.frag`);
     const prog = gl.createProgram();
     if (!prog) {
@@ -315,9 +335,11 @@ export class GlassPipeline {
 
     for (const layer of layers) {
       const names = layer.textures.filter((t) => t.url).map((t) => t.name);
-      const declaredInBody = new Set(names.filter((n) => bodyDeclaresSampler(layer.body, n)));
-      const decls = textureUniformDecls(names, declaredInBody);
-      const prog = this.link(REPLAY_HEADER + decls + layer.body, "replay");
+      const fragSrc = buildReplayFragmentSource(layer.body, names, {
+        derivatives: layer.derivatives,
+        glsl3: layer.glsl3,
+      });
+      const prog = this.link(fragSrc, "replay", layer.glsl3 === true);
       this.replayLayers.push({
         blend: layer.blend,
         customs: layer.customUniforms,
@@ -341,6 +363,8 @@ export class GlassPipeline {
           step: 0,
           type,
           vel: c.name + "Vel",
+          vx: 0,
+          vy: 0,
           x: 0,
           y: 0,
         });
@@ -540,6 +564,7 @@ export class GlassPipeline {
 
     const replayActive = replay?.active && this.replayLayers.length > 0;
     if (replayActive && replay) {
+      this.stepIntegrators(replay.inputs.swell, dt);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboReplay.fbo);
       gl.viewport(0, 0, this.w, this.h);
       gl.clearColor(0, 0, 0, 0);
@@ -553,7 +578,7 @@ export class GlassPipeline {
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         }
         this.pass(layer.prog, this.fboReplay, this.w, this.h, () => {
-          this.setReplayUniforms(layer.prog, layer.customs, replay.inputs, dt);
+          this.setReplayUniforms(layer.prog, layer.customs, replay.inputs);
           this.bindLayerTextures(layer.prog, layer.textureNames);
         });
       }
@@ -584,50 +609,87 @@ export class GlassPipeline {
     });
 
     if (this.frameCount % 3 === 0) {
+      gl.bindTexture(gl.TEXTURE_2D, this.fboFinal.tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.generateMipmap(gl.TEXTURE_2D);
       this.pass(this.pBlit, this.fboSmall, 16, 16, () => {
         this.bindTex(0, this.fboFinal, this.pBlit, "u_tex");
         gl.uniform2f(this.u(this.pBlit, "u_res"), 16, 16);
       });
+      gl.bindTexture(gl.TEXTURE_2D, this.fboFinal.tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       this.startReadback();
     }
   }
 
-  private setReplayUniforms(
-    p: Program,
-    customs: CustomU[],
-    inp: ReplayFrameInputs,
-    dt: number,
-  ): void {
+  private stepIntegrators(swell: number, dt: number): void {
+    const s = clamp01(swell);
+    for (const it of this.integrators) {
+      const speed = it.type === "vec2" ? 0.1 * (1 + 0.25 * s) : 0.3 * (1 + 0.25 * s);
+      if (it.type === "vec2") {
+        it.vx = it.dir[0] * speed;
+        it.vy = it.dir[1] * speed;
+        it.x += it.vx * dt;
+        it.y += it.vy * dt;
+        it.step = Math.hypot(it.vx * dt, it.vy * dt);
+      } else {
+        it.vx = speed;
+        it.vy = 0;
+        it.x += speed * dt;
+        it.step = speed * dt;
+      }
+    }
+  }
+
+  private setReplayUniforms(p: Program, customs: CustomU[], inp: ReplayFrameInputs): void {
     const gl = this.gl;
+    const sub = clamp01(inp.sub);
+    const bass = clamp01(inp.bass);
+    const mid = clamp01(inp.mid);
+    const treble = clamp01(inp.treble);
+    const air = clamp01(inp.air);
+    const energy = clamp01(inp.energy);
+    const swell = clamp01(inp.swell);
+    const drop = clamp01(inp.drop);
+    const build = clamp01(inp.build);
+    const dropState = clamp01(inp.dropState);
+    const kickHit = clamp01(inp.kickHit);
+    const snareHit = clamp01(inp.snareHit);
+    const flux = clamp01(inp.flux);
+    const beatPulse = clamp01(inp.beatPulse);
+    const downbeatPulse = clamp01(inp.downbeatPulse);
+    const onsetPulse = clamp01(inp.onsetPulse);
+    const audioHit = clamp01(inp.audioHit);
+
     gl.uniform1f(this.u(p, "u_time"), inp.time);
     gl.uniform2f(this.u(p, "u_res"), this.w, this.h);
-    gl.uniform1f(this.u(p, "u_progress"), inp.progress);
-    gl.uniform1f(this.u(p, "u_energy"), inp.energy);
-    gl.uniform1f(this.u(p, "u_bass"), inp.bass);
-    gl.uniform1f(this.u(p, "u_mid"), inp.mid);
-    gl.uniform1f(this.u(p, "u_treble"), inp.treble);
-    gl.uniform1f(this.u(p, "u_beatPulse"), inp.kick);
-    gl.uniform1f(this.u(p, "u_onsetPulse"), inp.kick);
-    gl.uniform1f(this.u(p, "u_audioHit"), inp.kick);
-    gl.uniform1f(this.u(p, "u_audioSwell"), inp.swell);
-    gl.uniform1f(this.u(p, "u_audioDrop"), inp.drop);
-    gl.uniform1f(this.u(p, "u_audioBuild"), clamp01(inp.build));
-    gl.uniform1f(this.u(p, "u_audioDropState"), clamp01(inp.dropState));
+    gl.uniform1f(this.u(p, "u_progress"), clamp01(inp.progress));
+    gl.uniform1f(this.u(p, "u_energy"), energy);
+    gl.uniform1f(this.u(p, "u_bass"), bass);
+    gl.uniform1f(this.u(p, "u_mid"), mid);
+    gl.uniform1f(this.u(p, "u_treble"), treble);
+    gl.uniform1f(this.u(p, "u_beatPulse"), beatPulse);
+    gl.uniform1f(this.u(p, "u_onsetPulse"), onsetPulse);
+    gl.uniform1f(this.u(p, "u_audioHit"), audioHit);
+    gl.uniform1f(this.u(p, "u_audioSwell"), swell);
+    gl.uniform1f(this.u(p, "u_audioDrop"), drop);
+    gl.uniform1f(this.u(p, "u_audioBuild"), build);
+    gl.uniform1f(this.u(p, "u_audioDropState"), dropState);
     gl.uniform1f(
       this.u(p, "u_audioDisturbance"),
-      Math.min(inp.kick * 0.5 + inp.swell * 0.3 + inp.drop * 0.5, 1.2),
+      Math.min(audioHit * 0.5 + swell * 0.3 + drop * 0.5, 1.2),
     );
 
-    gl.uniform1f(this.u(p, "u_energyFast"), inp.energyFast);
-    gl.uniform1f(this.u(p, "u_bassFast"), inp.bassFast);
-    gl.uniform1f(this.u(p, "u_midFast"), inp.midFast);
-    gl.uniform1f(this.u(p, "u_trebleFast"), inp.trebleFast);
-    gl.uniform1f(this.u(p, "u_flux"), inp.kick);
-    gl.uniform1f(this.u(p, "u_sub"), inp.bass);
-    gl.uniform1f(this.u(p, "u_kickHit"), inp.kick);
-    gl.uniform1f(this.u(p, "u_snareHit"), inp.midFast * inp.kick);
-    gl.uniform1f(this.u(p, "u_air"), inp.treble);
-    gl.uniform1f(this.u(p, "u_downbeatPulse"), inp.kick);
+    gl.uniform1f(this.u(p, "u_energyFast"), clamp01(inp.energyFast));
+    gl.uniform1f(this.u(p, "u_bassFast"), clamp01(inp.bassFast));
+    gl.uniform1f(this.u(p, "u_midFast"), clamp01(inp.midFast));
+    gl.uniform1f(this.u(p, "u_trebleFast"), clamp01(inp.trebleFast));
+    gl.uniform1f(this.u(p, "u_flux"), flux);
+    gl.uniform1f(this.u(p, "u_sub"), sub);
+    gl.uniform1f(this.u(p, "u_kickHit"), kickHit);
+    gl.uniform1f(this.u(p, "u_snareHit"), snareHit);
+    gl.uniform1f(this.u(p, "u_air"), air);
+    gl.uniform1f(this.u(p, "u_downbeatPulse"), downbeatPulse);
     gl.uniform1f(this.u(p, "u_seed"), inp.seedRaw);
     gl.uniform3fv(this.u(p, "u_palette[0]"), inp.palette);
 
@@ -653,49 +715,42 @@ export class GlassPipeline {
         const f = (c.params?.field as string) || "swell";
         const v =
           f === "bass"
-            ? inp.bass
+            ? bass
             : f === "mid"
-              ? inp.mid
+              ? mid
               : f === "treble"
-                ? inp.treble
+                ? treble
                 : f === "hit"
-                  ? inp.kick
+                  ? audioHit
                   : f === "drop"
-                    ? inp.drop
+                    ? drop
                     : f === "build"
-                      ? inp.build
+                      ? build
                       : f === "dropState"
-                        ? inp.dropState
-                        : inp.swell;
+                        ? dropState
+                        : swell;
         gl.uniform1f(l, v);
       }
     }
 
     for (const it of this.integrators) {
-      const speed =
-        it.type === "vec2" ? 0.1 * (1 + 0.25 * inp.swell) : 0.3 * (1 + 0.25 * inp.swell);
       if (it.type === "vec2") {
-        it.x += it.dir[0] * speed * dt;
-        it.y += it.dir[1] * speed * dt;
-        it.step = Math.hypot(it.dir[0] * speed * dt, it.dir[1] * speed * dt);
         const lp = this.u(p, it.pos);
         if (lp) {
           gl.uniform2f(lp, it.x, it.y);
         }
         const lv = this.u(p, it.vel);
         if (lv) {
-          gl.uniform2f(lv, it.dir[0] * speed, it.dir[1] * speed);
+          gl.uniform2f(lv, it.vx, it.vy);
         }
       } else {
-        it.x += speed * dt;
-        it.step = speed * dt;
         const lp = this.u(p, it.pos);
         if (lp) {
           gl.uniform1f(lp, it.x);
         }
         const lv = this.u(p, it.vel);
         if (lv) {
-          gl.uniform1f(lv, speed);
+          gl.uniform1f(lv, it.vx);
         }
       }
     }
@@ -712,7 +767,7 @@ export class GlassPipeline {
       gl.uniform1f(this.u(this.pBright, "u_threshold"), cfg.threshold);
     });
 
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       this.pass(this.pBlur, this.fboBloomB, hw, hh, () => {
         this.bindTex(0, this.fboBloomA, this.pBlur, "u_tex");
         gl.uniform2f(this.u(this.pBlur, "u_res"), hw, hh);
@@ -747,7 +802,7 @@ export class GlassPipeline {
     gl.flush();
   }
 
-  pollReadback(): [number, number, number] | null {
+  pollReadback(): ReadbackSample | null {
     const gl = this.gl;
     if (!this.fence || !this.pbo) {
       return null;
@@ -761,16 +816,42 @@ export class GlassPipeline {
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.readbackData);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    let r = 0,
-      g = 0,
-      b = 0;
-    const n = 16 * 16;
-    for (let i = 0; i < n; i++) {
-      r += this.readbackData[i * 4];
-      g += this.readbackData[i * 4 + 1];
-      b += this.readbackData[i * 4 + 2];
+
+    let tr = 0;
+    let tg = 0;
+    let tb = 0;
+    const qr = [0, 0, 0, 0];
+    const qg = [0, 0, 0, 0];
+    const qb = [0, 0, 0, 0];
+
+    for (let y = 0; y < 16; y++) {
+      const qy = y < 8 ? 0 : 2;
+      for (let x = 0; x < 16; x++) {
+        const q = qy + (x < 8 ? 0 : 1);
+        const idx = (y * 16 + x) * 4;
+        const r = this.readbackData[idx];
+        const g = this.readbackData[idx + 1];
+        const b = this.readbackData[idx + 2];
+        tr += r;
+        tg += g;
+        tb += b;
+        qr[q] += r;
+        qg[q] += g;
+        qb[q] += b;
+      }
     }
-    return [r / n / 255, g / n / 255, b / n / 255];
+
+    const total = 16 * 16 * 255;
+    const qDiv = 8 * 8 * 255;
+    return {
+      mean: [tr / total, tg / total, tb / total],
+      quadrants: [
+        [qr[0] / qDiv, qg[0] / qDiv, qb[0] / qDiv],
+        [qr[1] / qDiv, qg[1] / qDiv, qb[1] / qDiv],
+        [qr[2] / qDiv, qg[2] / qDiv, qb[2] / qDiv],
+        [qr[3] / qDiv, qg[3] / qDiv, qb[3] / qDiv],
+      ],
+    };
   }
 
   isContextLost(): boolean {

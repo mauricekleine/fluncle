@@ -228,6 +228,7 @@ async function enrich(member: PlanMember): Promise<PlanEntry> {
     entry.seed = props.seed ?? entry.seed;
     entry.title = props.track?.title ?? entry.title;
     entry.artists = props.track?.artists ?? entry.artists;
+    entry.bpm = props.track?.bpm ?? props.audio?.bpm ?? entry.bpm;
     entry.foundAt = props.track?.discoveredAt ?? entry.foundAt;
     entry.durationMs = props.track?.durationMs ?? entry.durationMs;
   }
@@ -246,6 +247,8 @@ async function enrich(member: PlanMember): Promise<PlanEntry> {
         blend: layer.blend,
         body: layer.body,
         customUniforms: layer.customUniforms,
+        ...(layer.derivatives ? { derivatives: true } : {}),
+        ...(layer.glsl3 ? { glsl3: true } : {}),
         textures: toPlanTextures(layer.textures),
       })),
       reason: scene.reason,

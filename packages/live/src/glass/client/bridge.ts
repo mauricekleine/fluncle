@@ -3,7 +3,7 @@ import { type ShowCommand, type ShowState } from "../../contract.ts";
 
 export type BridgeStatus = "off" | "connecting" | "live";
 
-type MelCommand = { cmd: "mel"; t: number; frame: number[] };
+type MelCommand = { cmd: "mel"; t: number; frame: number[]; rms?: number };
 type OutboundCommand = ShowCommand | MelCommand;
 
 export class BridgeClient {
@@ -89,10 +89,16 @@ export class BridgeClient {
     }
   }
 
-  mel(nowMs: number, frame: number[]): void {
-    if (nowMs - this.lastMelMs >= 100) {
+  mel(nowMs: number, frame: number[], rms?: number): void {
+    if (this.lastMelMs === 0) {
       this.lastMelMs = nowMs;
-      this.sendRaw({ cmd: "mel", frame, t: nowMs });
+      this.sendRaw({ cmd: "mel", frame, rms, t: nowMs });
+      return;
+    }
+    if (nowMs - this.lastMelMs >= 100) {
+      const next = this.lastMelMs + 100;
+      this.lastMelMs = nowMs - next > 300 ? nowMs : next;
+      this.sendRaw({ cmd: "mel", frame, rms, t: nowMs });
     }
   }
 

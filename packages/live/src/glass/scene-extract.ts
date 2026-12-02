@@ -1,10 +1,12 @@
 import {
+  detectGlsl3,
   type SceneTextureSource,
   textureSourceForName,
+  validateScene,
 } from "../../../video/src/pipeline/scene.ts";
 import { GLSL } from "../../../video/src/remotion/journey/glsl.ts";
 import { type BloomConfig } from "./glsl-runtime.ts";
-import { HEADER_UNIFORMS } from "./glsl-runtime.ts";
+import { bodyUsesDerivatives, HEADER_UNIFORMS } from "./glsl-runtime.ts";
 
 export type CustomUniformClass =
   | "riseRamp"
@@ -33,6 +35,10 @@ export type SceneLayer = {
   customUniforms: CustomU[];
 
   blend: "opaque" | "over";
+
+  glsl3?: boolean;
+
+  derivatives?: boolean;
 
   textures: SceneTexture[];
 };
@@ -442,6 +448,7 @@ export function extractScene(src: string): Scene {
 
   const textureSources = extractTextureSources(src);
   const textureNames = new Set(textureSources.keys());
+  const glsl3 = detectGlsl3(src);
   const layers: SceneLayer[] = [];
   for (let i = 0; i < rawBodies.length; i++) {
     const raw = rawBodies[i];
@@ -460,10 +467,13 @@ export function extractScene(src: string): Scene {
         textures.push({ name, source });
       }
     }
+    const derivatives = bodyUsesDerivatives(resolved.body);
     layers.push({
       blend: i === 0 ? "opaque" : "over",
       body: resolved.body,
       customUniforms: classified.customUniforms,
+      ...(derivatives ? { derivatives } : {}),
+      ...(glsl3 ? { glsl3 } : {}),
       textures,
     });
   }
@@ -488,5 +498,35 @@ export function extractScene(src: string): Scene {
     replayable: true,
     textures: sceneTextures,
     usesDrop: layers.some(layerUsesDrop),
+  };
+}
+
+export function sceneFromArtifact(raw: unknown): Scene | null {
+  const validated = validateScene(raw);
+  if (!validated || !validated.liveReady || validated.glsl.body.trim().length === 0) {
+    return null;
+  }
+  const textures: SceneTexture[] = (validated.glsl.textures ?? []).map((t) => ({
+    name: t.name,
+    source: t.source,
+  }));
+  const derivatives = bodyUsesDerivatives(validated.glsl.body);
+  const layer: SceneLayer = {
+    blend: "opaque",
+    body: validated.glsl.body,
+    customUniforms: [],
+    ...(derivatives ? { derivatives } : {}),
+    ...(validated.glsl.glsl3 ? { glsl3: true } : {}),
+    textures,
+  };
+  return {
+    bloom: validated.bloom,
+    body: layer.body,
+    customUniforms: [],
+    dropShape: validated.reactivity?.drop,
+    layers: [layer],
+    replayable: true,
+    textures,
+    usesDrop: layerUsesDrop(layer),
   };
 }

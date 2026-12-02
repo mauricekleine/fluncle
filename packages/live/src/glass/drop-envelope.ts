@@ -24,7 +24,7 @@ export const ARC_CREST_FRACTION = 0.375;
 
 export const CANONICAL_ARC_SHAPE: DropShape = { fallMs: 13000, holdMs: 1500, riseMs: 4000 };
 
-export const REVEAL_SHAPE: DropShape = { fallMs: 8000, holdMs: 700, riseMs: 300 };
+export const REVEAL_SHAPE: DropShape = { fallMs: 8000, holdMs: 700, riseMs: 100 };
 
 export const BUILD_RELEASE_MS = 140;
 
@@ -177,31 +177,53 @@ export type DropDetectorOptions = {
   confirmMs: number;
 
   refractoryMs: number;
+
+  armedExpiryMs?: number;
+
+  bassDipLevel?: number;
+
+  bassSurgeLevel?: number;
+
+  fluxSurgeLevel?: number;
 };
 
-export const DEFAULT_DROP_DETECTOR: DropDetectorOptions = {
-  confirmMs: 250,
+export type DropSignals = {
+  bass?: number;
+  flux?: number;
+  muted?: boolean;
+};
+
+export const DEFAULT_DROP_DETECTOR: Required<DropDetectorOptions> = {
+  armedExpiryMs: 20_000,
+  bassDipLevel: 0.24,
+  bassSurgeLevel: 0.48,
+  confirmMs: 90,
   dipHoldMs: 1200,
   dipLevel: 0.28,
+  fluxSurgeLevel: 0.14,
   refractoryMs: 8000,
   surgeLevel: 0.55,
 };
 
 export class DropDetector {
-  private readonly opts: DropDetectorOptions;
+  private readonly opts: Required<DropDetectorOptions>;
   private dipStartMs: number | null = null;
   private armed = false;
+  private armedAtMs: number | null = null;
   private surgeStartMs: number | null = null;
+  private surgePeakFlux = 0;
   private lastFireMs = Number.NEGATIVE_INFINITY;
 
   constructor(opts: DropDetectorOptions = DEFAULT_DROP_DETECTOR) {
-    this.opts = opts;
+    this.opts = { ...DEFAULT_DROP_DETECTOR, ...opts };
   }
 
   reset(): void {
     this.dipStartMs = null;
     this.armed = false;
+    this.armedAtMs = null;
     this.surgeStartMs = null;
+    this.surgePeakFlux = 0;
     this.lastFireMs = Number.NEGATIVE_INFINITY;
   }
 
@@ -209,32 +231,71 @@ export class DropDetector {
     return this.armed;
   }
 
-  observe(nowMs: number, energy: number): boolean {
+  observe(nowMs: number, energy: number, signals?: DropSignals): boolean {
     const o = this.opts;
-    if (energy < o.dipLevel) {
+    if (signals?.muted) {
+      this.dipStartMs = null;
+      this.surgeStartMs = null;
+      this.surgePeakFlux = 0;
+      return false;
+    }
+
+    const hasBass = signals?.bass !== undefined;
+    const bass = signals?.bass ?? energy;
+    const isDip = hasBass ? energy < o.dipLevel || bass < o.bassDipLevel : energy < o.dipLevel;
+
+    if (isDip) {
       if (this.dipStartMs === null) {
         this.dipStartMs = nowMs;
       }
       if (nowMs - this.dipStartMs >= o.dipHoldMs) {
         this.armed = true;
+        this.armedAtMs = nowMs;
       }
       this.surgeStartMs = null;
+      this.surgePeakFlux = 0;
       return false;
     }
 
     this.dipStartMs = null;
-    if (this.armed && energy >= o.surgeLevel) {
+    if (this.armed && this.armedAtMs !== null && nowMs - this.armedAtMs > o.armedExpiryMs) {
+      this.armed = false;
+      this.armedAtMs = null;
+      this.surgeStartMs = null;
+      this.surgePeakFlux = 0;
+      return false;
+    }
+
+    const bassReady = hasBass ? bass >= o.bassSurgeLevel : true;
+    const energyReady = energy >= o.surgeLevel;
+    if (this.armed && energyReady && bassReady) {
       if (this.surgeStartMs === null) {
         this.surgeStartMs = nowMs;
+        this.surgePeakFlux = signals?.flux ?? 0;
+      } else if (signals?.flux !== undefined && signals.flux > this.surgePeakFlux) {
+        this.surgePeakFlux = signals.flux;
       }
-      if (nowMs - this.surgeStartMs >= o.confirmMs && nowMs - this.lastFireMs >= o.refractoryMs) {
+
+      const fluxReady =
+        signals?.flux === undefined ||
+        this.surgePeakFlux >= o.fluxSurgeLevel ||
+        bass >= o.bassSurgeLevel + 0.14;
+
+      if (
+        fluxReady &&
+        nowMs - this.surgeStartMs >= o.confirmMs &&
+        nowMs - this.lastFireMs >= o.refractoryMs
+      ) {
         this.lastFireMs = nowMs;
         this.armed = false;
+        this.armedAtMs = null;
         this.surgeStartMs = null;
+        this.surgePeakFlux = 0;
         return true;
       }
     } else {
       this.surgeStartMs = null;
+      this.surgePeakFlux = 0;
     }
     return false;
   }

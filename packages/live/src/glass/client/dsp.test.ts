@@ -1,17 +1,27 @@
 import { describe, expect, test } from "bun:test";
 
-import { bandEnergies, binHz, buildMelFilters, computeMelFrame } from "./dsp";
+import { fftInPlace, hannWindow } from "../../bridge/fft";
+import { MEL_FFT_SIZE, MEL_SAMPLE_RATE, melFrameAt, shapeNormalize } from "../../bridge/mel";
+import {
+  bandEnergies,
+  bandEnergies7,
+  BeatClock,
+  binHz,
+  buildMelFilters,
+  computeMelFrame,
+  DspProcessor,
+} from "./dsp";
 
 const SR = 48000;
 const SLOW = 4096;
 const FAST = 1024;
 
-function bumpSpectrum(fftSize: number, centerHz: number, widthHz = 60): Float32Array {
+function bumpSpectrum(fftSize: number, centerHz: number, widthHz = 60, peakDb = -20): Float32Array {
   const n = fftSize / 2;
   const bins = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const hz = binHz(i, SR, fftSize);
-    bins[i] = -120 + 100 * Math.exp(-((hz - centerHz) ** 2) / (2 * widthHz * widthHz));
+    bins[i] = -120 + (peakDb + 120) * Math.exp(-((hz - centerHz) ** 2) / (2 * widthHz * widthHz));
   }
   return bins;
 }
@@ -57,9 +67,21 @@ describe("bandEnergies — correct bucketing at both resolutions", () => {
     const b = bandEnergies(bins, SR, SLOW);
     expect(b.bass).toBeLessThan(1e-3);
   });
+
+  test("bandEnergies7 isolates sub, kick, snare, and air cleanly", () => {
+    const sub = bandEnergies7(bumpSpectrum(SLOW, 45, 10), SR, SLOW);
+    expect(sub.sub).toBeGreaterThan(sub.kick * 2);
+    expect(sub.sub).toBeGreaterThan(sub.air * 10);
+
+    const snare = bandEnergies7(bumpSpectrum(SLOW, 3000, 300), SR, SLOW);
+    expect(snare.snare).toBeGreaterThan(snare.kick * 10);
+
+    const air = bandEnergies7(bumpSpectrum(SLOW, 11000, 500), SR, SLOW);
+    expect(air.air).toBeGreaterThan(air.bass * 10);
+  });
 });
 
-describe("computeMelFrame — the fingerprint frame (calibration-locked)", () => {
+describe("computeMelFrame — area-normalized log-mel aligned with bridge/mel", () => {
   const filters = buildMelFilters();
 
   test("emits exactly MEL_BINS (40) bins", () => {
@@ -79,15 +101,36 @@ describe("computeMelFrame — the fingerprint frame (calibration-locked)", () =>
     );
   });
 
-  test("matches the golden frame for a fixed 120Hz bump", () => {
-    const mel = computeMelFrame(bumpSpectrum(SLOW, 120), SR, SLOW, filters);
-    const golden = [0.005016, 0.156478, 0.190092, 0.008568, 0.000039, 0.000006, 0.000006];
-    for (let i = 0; i < golden.length; i++) {
-      expect(mel[i]).toBeCloseTo(golden[i], 6);
+  test("matches bridge/mel.ts log-mel shape on the same multi-tone signal", () => {
+    const freqs = [180, 720, 2400];
+    const sig16 = new Float32Array(MEL_FFT_SIZE);
+    for (let i = 0; i < MEL_FFT_SIZE; i++) {
+      const t = i / MEL_SAMPLE_RATE;
+      sig16[i] = freqs.reduce((s, f) => s + 0.25 * Math.sin(2 * Math.PI * f * t), 0);
     }
+    const bridgeFrame = melFrameAt(sig16, 0);
 
-    const argmax = mel.reduce((best, x, i) => (x > mel[best] ? i : best), 0);
-    expect(argmax).toBe(2);
+    const win48 = hannWindow(SLOW);
+    const re = new Float64Array(SLOW);
+    const im = new Float64Array(SLOW);
+    for (let i = 0; i < SLOW; i++) {
+      const t = i / SR;
+      re[i] = freqs.reduce((s, f) => s + 0.25 * Math.sin(2 * Math.PI * f * t), 0) * win48[i];
+    }
+    fftInPlace(re, im);
+    const dbBins = new Float32Array(SLOW / 2);
+    for (let k = 0; k < SLOW / 2; k++) {
+      const mag = Math.sqrt(re[k] * re[k] + im[k] * im[k]) / SLOW;
+      dbBins[k] = 20 * Math.log10(Math.max(mag, 1e-7));
+    }
+    const clientFrame = shapeNormalize(
+      Float32Array.from(computeMelFrame(dbBins, SR, SLOW, filters)),
+    );
+    let cosine = 0;
+    for (let i = 0; i < bridgeFrame.length; i++) {
+      cosine += bridgeFrame[i] * clientFrame[i];
+    }
+    expect(cosine).toBeGreaterThan(0.9);
   });
 
   test("reads ONLY the buffer it is given (independent of any fast-path state)", () => {
@@ -97,5 +140,70 @@ describe("computeMelFrame — the fingerprint frame (calibration-locked)", () =>
     void bandEnergies(fastBins, SR, FAST);
     const after = computeMelFrame(slowBins, SR, SLOW, filters);
     expect(after).toEqual(before);
+  });
+});
+
+describe("DspProcessor — dt invariance and independent snare/kick/beat signals", () => {
+  const quietSlow = new Float32Array(SLOW / 2).fill(-120);
+  const quietFast = new Float32Array(1024).fill(-120);
+  const kickSlow = bumpSpectrum(SLOW, 90, 20, -10);
+  const kickFast = bumpSpectrum(2048, 90, 20, -10);
+  const snareSlow = bumpSpectrum(SLOW, 2600, 350, -10);
+  const snareFast = bumpSpectrum(2048, 2600, 350, -10);
+
+  test("envelope decay is frame-rate invariant between 60fps and 120fps", () => {
+    const runAtFps = (fps: number): number => {
+      const proc = new DspProcessor();
+      const stepMs = 1000 / fps;
+      let last = proc.update(quietSlow, quietFast, SR, 0, SLOW, 2048);
+      for (let t = stepMs; t <= 400; t += stepMs) {
+        const hit = t <= 50;
+        last = proc.update(
+          hit ? kickSlow : quietSlow,
+          hit ? kickFast : quietFast,
+          SR,
+          t,
+          SLOW,
+          2048,
+        );
+      }
+      return last.bass;
+    };
+    const v60 = runAtFps(60);
+    const v120 = runAtFps(120);
+    expect(Math.abs(v60 - v120)).toBeLessThan(0.05);
+  });
+
+  test("snareHit fires on alternating backbeat snares when kick is silent", () => {
+    const proc = new DspProcessor();
+    proc.update(quietSlow, quietFast, SR, 0, SLOW, 2048);
+    proc.update(kickSlow, kickFast, SR, 16, SLOW, 2048);
+    for (let t = 32; t <= 280; t += 16) {
+      proc.update(quietSlow, quietFast, SR, t, SLOW, 2048);
+    }
+    const snareFrame = proc.update(snareSlow, snareFast, SR, 296, SLOW, 2048);
+    expect(snareFrame.snareHit).toBeGreaterThan(0.5);
+    expect(snareFrame.kickHit).toBeLessThan(0.2);
+  });
+
+  test("BeatClock tracks 174 BPM downbeats and decays to 0 in silence", () => {
+    const clock = new BeatClock();
+    clock.setBpm(174);
+    let downbeatPeaks = 0;
+    let prevDownbeat = 0;
+    for (let t = 0; t <= 3000; t += 16) {
+      const out = clock.step(t, 0.016, 0, 0.6);
+      if (out.downbeatPulse > 0.85 && prevDownbeat <= 0.85) {
+        downbeatPeaks++;
+      }
+      prevDownbeat = out.downbeatPulse;
+    }
+    expect(downbeatPeaks).toBeGreaterThanOrEqual(2);
+    let silent = { beatPulse: 1, downbeatPulse: 1 };
+    for (let t = 3016; t <= 4500; t += 16) {
+      silent = clock.step(t, 0.016, 0, 0);
+    }
+    expect(silent.beatPulse).toBeLessThan(0.05);
+    expect(silent.downbeatPulse).toBeLessThan(0.05);
   });
 });

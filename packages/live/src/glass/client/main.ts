@@ -1,7 +1,13 @@
 import { type ShowState } from "../../contract.ts";
 import { type BloomConfig } from "../glsl-runtime.ts";
 import { DEFAULT_BLOOM } from "../glsl-runtime.ts";
-import { FlashLimiter, FlashMonitor, isSaturatedRed, redValue } from "../flash-limiter.ts";
+import {
+  FlashLimiter,
+  FlashMonitor,
+  isSaturatedRed,
+  redValue,
+  relativeLuminance,
+} from "../flash-limiter.ts";
 import {
   bindingsByGroup,
   GROUP_LABEL,
@@ -21,6 +27,7 @@ type PlanItem = {
   logId: string;
   title: string;
   artists: string[];
+  bpm?: number | null;
   foundAt: string | null;
   palette: {
     background?: string;
@@ -142,6 +149,12 @@ try {
 const dsp = new Dsp();
 const limiter = new FlashLimiter();
 const monitor = new FlashMonitor();
+const quadrantMonitors = [
+  new FlashMonitor(),
+  new FlashMonitor(),
+  new FlashMonitor(),
+  new FlashMonitor(),
+];
 const bridge = new BridgeClient();
 
 const dropEnv = new DropEnvelope();
@@ -181,7 +194,9 @@ let replayExpectedLenMs = 300000;
 let bloomEnabled = true;
 let currentBloom: BloomConfig | null = null;
 let worldStatus = "world: —";
-let outputTripCooldown = 0;
+let outputTripCooldownUntilMs = 0;
+let lastReadbackLum: number | null = null;
+let lastReadbackRed: { value: number; saturated: boolean } | null = null;
 let smokeResult = "not run";
 
 const PARAMS = new URLSearchParams(location.search);
@@ -235,6 +250,8 @@ function arrive(idx: number): void {
   replayExpectedLenMs = e.durationMs || 300000;
 
   dropEnv.reset();
+  dropDetector.reset();
+  dsp.setBpm(e.bpm);
 
   const token = ++arrivalToken;
   const rp = e.replay;
@@ -253,7 +270,7 @@ function arrive(idx: number): void {
     currentBloom = rp?.bloom ?? null;
     sceneTarget = hashStr(e.logId) % 3;
 
-    if (rp?.usesDrop) {
+    if (rp?.usesDrop && !dsp.hasLiveAudio) {
       dropEnv.triggerArc(arriveMs, e.durationMs ?? undefined, rp.dropShape);
     }
     const layers = rp && rp.layers.length > 1 ? `${rp.layers.length} layers · ` : "";
@@ -520,64 +537,98 @@ function updateSilenceHold(a: ReturnType<typeof dsp.update>, nowMs: number): voi
   silenceHold = false;
 }
 
+const OUTPUT_TRIP_COOLDOWN_MS = 1500;
+
 function updateOutputMonitor(nowMs: number): void {
-  const mean = pipeline.pollReadback();
-  if (mean) {
-    const measurement = monitor.push(nowMs, mean[0], mean[1], mean[2]);
-    if (measurement.tripped) {
-      outputTripCooldown = 90;
-      console.warn(
-        `[flash] output-side trip at ${nowMs.toFixed(0)}ms (general ${measurement.general}, red ${measurement.red}) → holding`,
-      );
+  const sample = pipeline.pollReadback();
+  if (!sample) {
+    return;
+  }
+  const [mr, mg, mb] = sample.mean;
+  lastReadbackLum = relativeLuminance(mr, mg, mb);
+  lastReadbackRed = {
+    saturated: isSaturatedRed(mr, mg, mb),
+    value: redValue(mr, mg, mb),
+  };
+
+  let tripped = false;
+  let maxGeneral = 0;
+  let maxRed = 0;
+
+  const globalMeasurement = monitor.push(nowMs, mr, mg, mb);
+  maxGeneral = Math.max(maxGeneral, globalMeasurement.general);
+  maxRed = Math.max(maxRed, globalMeasurement.red);
+  if (globalMeasurement.tripped) {
+    tripped = true;
+  }
+
+  for (let q = 0; q < 4; q++) {
+    const [qr, qg, qb] = sample.quadrants[q];
+    const qm = quadrantMonitors[q].push(nowMs, qr, qg, qb);
+    maxGeneral = Math.max(maxGeneral, qm.general);
+    maxRed = Math.max(maxRed, qm.red);
+    if (qm.tripped) {
+      tripped = true;
     }
   }
-  if (outputTripCooldown > 0) {
-    outputTripCooldown--;
+
+  if (tripped) {
+    outputTripCooldownUntilMs = nowMs + OUTPUT_TRIP_COOLDOWN_MS;
+    console.warn(
+      `[flash] output-side trip at ${nowMs.toFixed(0)}ms (general ${maxGeneral}, red ${maxRed}) → holding`,
+    );
   }
 }
 
+let lastFrameMs = performance.now();
+
 function frame(): void {
-  const now = (performance.now() - t0) / 1000;
   const nowMs = performance.now();
+  const now = (nowMs - t0) / 1000;
+  const dtSec = Math.min(0.1, Math.max(1 / 240, (nowMs - lastFrameMs) / 1000));
+  lastFrameMs = nowMs;
   renderFrame++;
-  const a = dsp.update();
+  const a = dsp.update(nowMs);
 
   updateAutomaticScene(a, now);
 
   updateSilenceHold(a, nowMs);
 
-  const drive = (a.bass + a.mid + a.treble + a.kick) * 0.25 * intensity;
+  updateOutputMonitor(nowMs);
+
+  const fallbackLum = Math.min(1, (0.2 + a.energy * 0.55 + a.kick * 0.2) * intensity);
+  const limiterLum = lastReadbackLum !== null ? Math.min(1, lastReadbackLum) : fallbackLum;
   const accentR = palCur[6];
   const accentG = palCur[7];
   const accentB = palCur[8];
-  const redProxy = {
+  const redProxy = lastReadbackRed ?? {
     saturated: isSaturatedRed(accentR, accentG, accentB),
-    value: redValue(accentR, accentG, accentB) * drive,
+    value: redValue(accentR, accentG, accentB) * limiterLum,
   };
-  const fr = limiter.push(nowMs, Math.min(drive, 1), redProxy);
+  const fr = limiter.push(nowMs, limiterLum, redProxy);
   const rg = intensity * fr.scalar;
-  const cl = (x: number): number => Math.min(x * rg, 1.15);
+  const cl = (x: number): number => Math.min(1, Math.max(0, x * rg));
 
-  updateOutputMonitor(nowMs);
-
-  const holdTarget = blackoutEngaged || manualHold || silenceHold || outputTripCooldown > 0 ? 1 : 0;
-  holdCur += (holdTarget - holdCur) * 0.06;
+  const outputCooling = nowMs < outputTripCooldownUntilMs;
+  const holdTarget = blackoutEngaged || manualHold || silenceHold || outputCooling ? 1 : 0;
+  holdCur += (holdTarget - holdCur) * (1 - Math.exp(-dtSec / 0.27));
 
   const wrap = (sceneTarget + 3 - (scene % 3)) % 3;
-  scene += (wrap <= 1.5 ? wrap : wrap - 3) * 0.02;
+  scene += (wrap <= 1.5 ? wrap : wrap - 3) * (1 - Math.exp(-dtSec / 0.82));
   if (scene < 0) {
     scene += 3;
   }
 
+  const palAlpha = 1 - Math.exp(-dtSec / 0.47);
   for (let i = 0; i < 12; i++) {
-    palCur[i] += (palTar[i] - palCur[i]) * 0.035;
-    palCurR[i] += (palTarR[i] - palCurR[i]) * 0.035;
+    palCur[i] += (palTar[i] - palCur[i]) * palAlpha;
+    palCurR[i] += (palTarR[i] - palCurR[i]) * palAlpha;
   }
-  seedCur += (seedTar - seedCur) * 0.035;
-  seedRawCur += (seedRawTar - seedRawCur) * 0.06;
+  seedCur += (seedTar - seedCur) * palAlpha;
+  seedRawCur += (seedRawTar - seedRawCur) * (1 - Math.exp(-dtSec / 0.27));
 
   const fadeTarget = replayActive ? 1 : 0;
-  replayFade += (fadeTarget - replayFade) * 0.05;
+  replayFade += (fadeTarget - replayFade) * (1 - Math.exp(-dtSec / 0.32));
   const effFade = replayFade * (1 - holdCur);
 
   const tw = Math.round(innerWidth * Math.min(devicePixelRatio, 2) * renderScale);
@@ -589,11 +640,17 @@ function frame(): void {
   const dwellSec = (nowMs - arriveMs) / 1000;
 
   const settle = settleGuardOn ? settleGain(nowMs - arriveMs) : 1;
-  const rx = (x: number): number => cl(x) * settle;
-  const sw = Math.min(a.swell * intensity, 1.1) * settle;
+  const rx = (x: number): number => Math.min(1, Math.max(0, cl(x) * settle));
+  const sw = Math.min(1, Math.max(0, a.swell * intensity * settle));
   const progress = Math.min((nowMs - arriveMs) / replayExpectedLenMs, 1);
 
-  if (dropDetector.observe(nowMs, a.energy)) {
+  if (
+    dropDetector.observe(nowMs, a.energy, {
+      bass: a.bass,
+      flux: a.flux,
+      muted: blackoutEngaged || silenceHold,
+    })
+  ) {
     dropEnv.fireReveal(nowMs);
     console.warn(`[drop] detector fired at ${nowMs.toFixed(0)}ms → reveal`);
   }
@@ -625,20 +682,29 @@ function frame(): void {
           active: true,
           fade: effFade,
           inputs: {
+            air: rx(a.air),
+            audioHit: rx(a.audioHit),
             bass: bassRx,
             bassFast: rx(a.bassFast),
+            beatPulse: rx(a.beatPulse),
             build: buildValue,
+            downbeatPulse: rx(a.downbeatPulse),
             drop: lastDropValue,
             dropState: dropStateValue,
             dwellSec,
             energy: energyRx,
             energyFast: rx(a.energyFast),
+            flux: rx(a.flux),
             kick: kickRx,
+            kickHit: rx(a.kickHit),
             mid: rx(a.mid),
             midFast: rx(a.midFast),
+            onsetPulse: rx(a.onsetPulse),
             palette: replayPalette,
             progress,
             seedRaw: seedRawCur,
+            snareHit: rx(a.snareHit),
+            sub: rx(a.sub),
             swell: sw,
             time: now,
             treble: rx(a.treble),
@@ -679,7 +745,7 @@ function frame(): void {
   }
 
   bridge.heartbeat(nowMs, renderFrame);
-  bridge.mel(nowMs, dsp.melFrame());
+  bridge.mel(nowMs, dsp.melFrame(), a.rms);
 
   fpsAcc++;
   if (nowMs - fpsT >= 500) {
@@ -718,7 +784,7 @@ function updateHud(): void {
       ? "holding"
       : silenceHold
         ? "silence-hold"
-        : outputTripCooldown > 0
+        : performance.now() < outputTripCooldownUntilMs
           ? "flash-hold"
           : "live";
   const ls = limiter.status(performance.now());
@@ -773,7 +839,24 @@ async function loadPlan(): Promise<void> {
   }
 }
 
-bridge.onState = (s: ShowState): void => applyBridgePointer(s.plan.pointer);
+bridge.onState = (s: ShowState): void => {
+  applyBridgePointer(s.plan.pointer);
+  let changed = false;
+  if (blackoutEngaged !== s.blackout) {
+    blackoutEngaged = s.blackout;
+    changed = true;
+  }
+  if (Number.isFinite(s.intensity)) {
+    const nextIntensity = Math.min(1.6, Math.max(0.4, s.intensity));
+    if (Math.abs(intensity - nextIntensity) > 1e-3) {
+      intensity = nextIntensity;
+      changed = true;
+    }
+  }
+  if (changed) {
+    updateHud();
+  }
+};
 bridge.onStatus = (s): void => {
   if (s === "live" && lastPlanSource === "local") {
     void loadPlan();
@@ -808,6 +891,7 @@ async function acquire(deviceId?: string): Promise<void> {
     audio: { deviceId: deviceId ? { exact: deviceId } : undefined, ...MIC_CONSTRAINTS },
   });
   dsp.connect(stream);
+  dropEnv.clearArc();
   currentDeviceId = deviceId;
   const track = stream.getAudioTracks()[0];
 
@@ -855,6 +939,8 @@ function demo(): void {
     return;
   }
   demoOn = true;
+  dsp.markLiveAudio();
+  dropEnv.clearArc();
 
   dsp.ctx.resume().catch((e: unknown) => err("audio context resume failed: " + String(e)));
   deviceName = "demo beat";

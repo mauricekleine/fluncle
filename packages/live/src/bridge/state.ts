@@ -52,9 +52,15 @@ export function createShowState(
         }
         lastMelMs = tMs;
 
-        let energy = 0;
-        for (let i = 0; i < raw.length; i++) {
-          energy += raw[i];
+        let energy: number;
+        if (typeof cmd.rms === "number" && Number.isFinite(cmd.rms)) {
+          energy = clamp(cmd.rms, 0, 1);
+        } else {
+          let sumSq = 0;
+          for (let i = 0; i < raw.length; i++) {
+            sumSq += raw[i] * raw[i];
+          }
+          energy = clamp(Math.sqrt(sumSq / raw.length) / 4.6, 0, 1);
         }
         const normalized = shapeNormalize(Float32Array.from(raw));
         const tick = matcher.pushFrame(normalized, energy, tMs);

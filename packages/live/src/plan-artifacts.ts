@@ -1,12 +1,19 @@
 import { type PlanEntry } from "./contract.ts";
-import { extractScene, resolveSceneTextureUrls, type Scene } from "./glass/scene-extract.ts";
+import {
+  extractScene,
+  resolveSceneTextureUrls,
+  sceneFromArtifact,
+  type Scene,
+} from "./glass/scene-extract.ts";
 
 type ArtifactProps = {
+  audio?: { bpm?: number };
   palette?: PlanEntry["palette"];
   seed?: number;
   track?: {
     title?: string;
     artists?: string[];
+    bpm?: number;
     discoveredAt?: string;
     durationMs?: number;
     artworkUrl?: string;
@@ -24,16 +31,19 @@ async function readProps(url: string): Promise<ArtifactProps | undefined> {
   } catch {}
 }
 
-async function readScenePalette(url: string): Promise<string[] | undefined> {
+async function readSceneArtifact(
+  url: string,
+): Promise<{ artifactScene: Scene | null; scenePalette?: string[] }> {
   try {
     const response = await fetch(url);
     if (response.ok) {
       const scene = (await response.json()) as { palette?: string[] };
-      if (Array.isArray(scene.palette) && scene.palette.length >= 4) {
-        return scene.palette;
-      }
+      const scenePalette =
+        Array.isArray(scene.palette) && scene.palette.length >= 4 ? scene.palette : undefined;
+      return { artifactScene: sceneFromArtifact(scene), scenePalette };
     }
   } catch {}
+  return { artifactScene: null };
 }
 
 async function readComposition(
@@ -41,7 +51,14 @@ async function readComposition(
   logId: string,
   artworkUrl: string | null,
   base: string,
+  artifactScene: Scene | null,
 ): Promise<ArtifactComposition> {
+  if (artifactScene) {
+    return {
+      scene: resolveSceneTextureUrls(artifactScene, logId, artworkUrl, base),
+      status: "read",
+    };
+  }
   try {
     const response = await fetch(url);
     if (response.ok) {
@@ -62,12 +79,13 @@ async function readComposition(
 export async function readPlanArtifacts(base: string, logId: string) {
   const bundle = `${base}/${logId}`;
   const props = await readProps(`${bundle}/props.json`);
-  const scenePalette = await readScenePalette(`${bundle}/scene.json`);
+  const { artifactScene, scenePalette } = await readSceneArtifact(`${bundle}/scene.json`);
   const composition = await readComposition(
     `${bundle}/composition.tsx`,
     logId,
     props?.track?.artworkUrl ?? null,
     base,
+    artifactScene,
   );
   return { composition, props, scenePalette };
 }

@@ -38,6 +38,8 @@ export type PlanEntry = {
       body: string;
       customUniforms: PlanCustomUniform[];
       blend: "opaque" | "over";
+      glsl3?: boolean;
+      derivatives?: boolean;
 
       textures?: PlanTexture[];
     }>;
@@ -94,7 +96,7 @@ export type ShowCommand =
   | { cmd: "blackout"; on: boolean }
   | { cmd: "intensity"; value: number }
   | { cmd: "heartbeat"; renderFrame: number }
-  | { cmd: "mel"; t: number; frame: number[] };
+  | { cmd: "mel"; t: number; frame: number[]; rms?: number };
 
 export const MEL_BINS = 40;
 

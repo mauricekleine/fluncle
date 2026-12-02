@@ -12,7 +12,9 @@ export const MEL_HOP_MS = (MEL_HOP / MEL_SAMPLE_RATE) * 1000;
 const hzToMel = (f: number): number => 2595 * Math.log10(1 + f / 700);
 const melToHz = (m: number): number => 700 * (10 ** (m / 2595) - 1);
 
-type MelFilter = { start: number; end: number; weights: Float64Array };
+export const MEL_LOG_GAIN = 100;
+
+type MelFilter = { start: number; end: number; weights: Float64Array; weightSum: number };
 
 function buildFilterbank(sampleRate: number, fftSize: number): MelFilter[] {
   const nyquistBins = fftSize / 2;
@@ -32,6 +34,7 @@ function buildFilterbank(sampleRate: number, fftSize: number): MelFilter[] {
     const startBin = Math.max(1, Math.floor((lo / sampleRate) * fftSize));
     const endBin = Math.min(nyquistBins, Math.ceil((hi / sampleRate) * fftSize));
     const weights = new Float64Array(Math.max(0, endBin - startBin));
+    let weightSum = 0;
     for (let k = startBin; k < endBin; k++) {
       const hz = binToHz(k);
       let w = 0;
@@ -41,8 +44,9 @@ function buildFilterbank(sampleRate: number, fftSize: number): MelFilter[] {
         w = (hi - hz) / Math.max(1e-9, hi - center);
       }
       weights[k - startBin] = w;
+      weightSum += w;
     }
-    filters.push({ end: endBin, start: startBin, weights });
+    filters.push({ end: endBin, start: startBin, weightSum, weights });
   }
   return filters;
 }
@@ -82,6 +86,7 @@ export function melFrameAt(signal: Float32Array, offset: number): Float32Array {
     im[i] = 0;
   }
   fftInPlace(re, im);
+  const invN = 1 / MEL_FFT_SIZE;
   const out = new Float32Array(MEL_BINS);
   for (let m = 0; m < MEL_BINS; m++) {
     const filter = FILTERBANK[m];
@@ -89,10 +94,11 @@ export function melFrameAt(signal: Float32Array, offset: number): Float32Array {
     for (let k = filter.start; k < filter.end; k++) {
       const w = filter.weights[k - filter.start];
       if (w > 0) {
-        acc += w * Math.sqrt(re[k] * re[k] + im[k] * im[k]);
+        acc += w * Math.sqrt(re[k] * re[k] + im[k] * im[k]) * invN;
       }
     }
-    out[m] = Math.log1p(acc);
+    const avg = filter.weightSum > 0 ? acc / filter.weightSum : 0;
+    out[m] = Math.log1p(avg * MEL_LOG_GAIN);
   }
   return shapeNormalize(out);
 }

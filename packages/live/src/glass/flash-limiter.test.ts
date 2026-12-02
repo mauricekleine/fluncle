@@ -47,10 +47,13 @@ describe("saturated-red gate (WCAG red-flash test)", () => {
     expect(isSaturatedRed(0.7, 0.2, 0.1)).toBe(false);
   });
 
-  test("R-G-B is the XAG-118 signal", () => {
-    expect(redValue(1, 0, 0)).toBe(1);
-    expect(redValue(0, 1, 0)).toBe(-1);
-    expect(redValue(0.6, 0.1, 0.1)).toBeCloseTo(0.4, 6);
+  test("clamped linearized R-G-B is the WCAG red-flash signal", () => {
+    expect(redValue(1, 0, 0)).toBeCloseTo(1, 6);
+    expect(redValue(0, 1, 0)).toBe(0);
+    expect(redValue(0.6, 0.1, 0.1)).toBeCloseTo(
+      Math.max(0, linearizeChannel(0.6) - linearizeChannel(0.1) - linearizeChannel(0.1)),
+      6,
+    );
   });
 });
 
@@ -254,5 +257,20 @@ describe("FlashLimiter (source-side) eases the 4th flash instead of emitting it"
     const s = limiter.status(120 * (1000 / 60));
     expect(s.generalCount).toBeGreaterThanOrEqual(0);
     expect(s.eases).toBe(limiter.trips);
+  });
+
+  test("buildup snare roll does not compound scalar to zero", () => {
+    const limiter = new FlashLimiter();
+    let minScalar = 1;
+    for (let f = 0; f < 240; f++) {
+      const t = f * (1000 / 120);
+      const phase = Math.floor((t / (1000 / 6 / 2)) % 2);
+      const intended = phase === 0 ? 0.42 : 0.62;
+      const res = limiter.push(t, intended);
+      if (res.scalar < minScalar) {
+        minScalar = res.scalar;
+      }
+    }
+    expect(minScalar).toBeGreaterThan(0.5);
   });
 });

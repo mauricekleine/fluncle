@@ -21,7 +21,7 @@ export function isSaturatedRed(r: number, g: number, b: number): boolean {
 }
 
 export function redValue(r: number, g: number, b: number): number {
-  return r - g - b;
+  return Math.max(0, linearizeChannel(r) - linearizeChannel(g) - linearizeChannel(b));
 }
 
 export const GENERAL_DELTA = 0.1;
@@ -36,7 +36,7 @@ export const MAX_FLASHES_PER_SECOND = 3;
 
 export const FLASH_WINDOW_MS = 1000;
 
-export const MIN_TRANSITION_MS = 66;
+export const MIN_TRANSITION_MS = 280;
 
 export type QualifyMode = "darker" | "either";
 
@@ -213,6 +213,10 @@ export class FlashLimiter {
   private scalar = 1;
   private lastMs: number | null = null;
   private easeCount = 0;
+  private lastEmittedLum = 0;
+  private lastEmittedRed = 0;
+  private holdLum: number | null = null;
+  private holdRed: number | null = null;
 
   private readonly recoverPerMs = 1 / MIN_TRANSITION_MS;
 
@@ -222,6 +226,10 @@ export class FlashLimiter {
     this.scalar = 1;
     this.lastMs = null;
     this.easeCount = 0;
+    this.lastEmittedLum = 0;
+    this.lastEmittedRed = 0;
+    this.holdLum = null;
+    this.holdRed = null;
   }
 
   get trips(): number {
@@ -246,18 +254,46 @@ export class FlashLimiter {
     const atRedLimit = rCount >= MAX_FLASHES_PER_SECOND;
 
     let target = 1;
-    if (atGeneralLimit && lum > 1e-4) {
-      const emitted = lum * this.scalar;
-      const cap = Math.max(0, emitted - GENERAL_DELTA * 0.5) / lum;
-      target = Math.min(target, Math.max(0, cap));
-    }
-    if (atRedLimit && red && red.saturated && lum > 1e-4) {
-      target = Math.min(target, this.scalar * 0.9);
+    let holdCapActive = false;
+    if (atGeneralLimit) {
+      if (this.holdLum === null) {
+        this.holdLum = this.lastEmittedLum;
+      }
+      if (lum < this.holdLum) {
+        this.holdLum = lum;
+      }
+      const maxAllowedLum = this.holdLum + GENERAL_DELTA * 0.45;
+      if (lum > maxAllowedLum && lum > 1e-4) {
+        target = Math.min(target, Math.max(0, maxAllowedLum / lum));
+        holdCapActive = true;
+      }
+    } else {
+      this.holdLum = null;
     }
 
-    const eased = target < this.scalar - 1e-4;
+    if (atRedLimit && red && red.saturated) {
+      if (this.holdRed === null) {
+        this.holdRed = this.lastEmittedRed;
+      }
+      if (red.value < this.holdRed) {
+        this.holdRed = red.value;
+      }
+      const maxAllowedRed = this.holdRed + RED_DELTA * 0.45;
+      if (red.value > maxAllowedRed && red.value > 1e-4) {
+        target = Math.min(target, Math.max(0, maxAllowedRed / red.value));
+        holdCapActive = true;
+      }
+    } else if (!atRedLimit) {
+      this.holdRed = null;
+    }
+
+    const eased = holdCapActive && target < 0.9999;
     if (target < this.scalar) {
       this.scalar = target;
+    } else if (atGeneralLimit || atRedLimit) {
+      const safeFloor =
+        this.holdLum !== null && lum > 1e-4 ? Math.min(target, this.holdLum / lum) : target;
+      this.scalar = Math.min(target, Math.max(this.scalar + this.recoverPerMs * dt, safeFloor));
     } else {
       this.scalar = Math.min(target, this.scalar + this.recoverPerMs * dt);
     }
@@ -267,10 +303,14 @@ export class FlashLimiter {
     }
 
     const emittedLum = lum * this.scalar;
+    this.lastEmittedLum = emittedLum;
+
     const g = this.general.observe(tMs, emittedLum, emittedLum < DARK_CEILING);
     let r: PairObservation = { countInWindow: rCount, flashCompleted: false };
     if (red) {
-      r = this.red.observe(tMs, red.value * this.scalar, red.saturated);
+      const emittedRed = red.value * this.scalar;
+      this.lastEmittedRed = emittedRed;
+      r = this.red.observe(tMs, emittedRed, red.saturated);
     }
 
     return {
