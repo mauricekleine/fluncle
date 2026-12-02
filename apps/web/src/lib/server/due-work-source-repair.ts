@@ -18,14 +18,16 @@ import {
   type DueWorkStatement,
   type DueWorkSubjectType,
 } from "./due-work";
-import { CATALOGUE_RANK_MATERIAL_REVISION_KEY } from "./catalogue";
+import {
+  CATALOGUE_RANK_MATERIAL_REVISION_KEY,
+  refreshCatalogueRankCorpus,
+} from "./catalogue-rank-state";
 import { getRequestScopedValue } from "./database-request-scope";
 import {
   DUE_WORK_BACKFILLS,
   dueWorkRepairDefinitions,
   FINDING_DUE_WORK_KINDS,
   projectTrackDueWorkSourceRepairs,
-  refreshDueWorkCatalogueRankCorpus,
 } from "./due-work-registry";
 import { DUE_WORK_TRACK_WORK_KIND_INVENTORY } from "./due-work-track-definitions";
 import { DUE_WORK_VENDOR_WORK_KIND_INVENTORY } from "./due-work-vendor-definitions";
@@ -333,7 +335,7 @@ async function advanceCatalogueRankRebuild(
         on conflict(key) do update set value = excluded.value`,
     });
   }
-  const liveCorpus = markerChecked ? undefined : await refreshDueWorkCatalogueRankCorpus(client);
+  const liveCorpus = markerChecked ? undefined : await refreshCatalogueRankCorpus(client);
   const newGeneration = liveCorpus !== undefined && checkpoint?.generation !== liveCorpus;
   const generation = newGeneration ? liveCorpus : checkpoint?.generation;
   if (generation === undefined) {

@@ -3,7 +3,7 @@ import {
   batchDueWorkSourceMutation,
   markDueWorkSourceMaintenanceFromSelectStatements,
 } from "./due-work";
-import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
 import { textDueWorkContinuation } from "./due-work-order";
 import { FILL_ISRC_SQL } from "./isrc";
 import { logEvent } from "./log";
@@ -437,7 +437,7 @@ export async function resolveRecordingMbids(
 ): Promise<RecordingMbidsResolveResult> {
   const batchLimit = Math.max(1, Math.min(limit, MAX_API_BATCH));
   const refreshLimit = Math.max(0, Math.min(isrcRefreshLimit, MAX_ISRC_REFRESH_BATCH));
-  const dueWorkCutoverEnabled = await isDueWorkCutoverEnabled();
+  const dueWorkCutoverEnabled = await isTrackWorkDueCutoverEnabled();
   const db = await getDb();
 
   let prefixStripped = 0;

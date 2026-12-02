@@ -35,7 +35,7 @@ vi.mock("./musicbrainz", async () => {
 
 vi.mock("./log", () => ({ logEvent: vi.fn() }));
 vi.mock("./due-work-cutover", () => ({
-  isDueWorkCutoverEnabled: async () => false,
+  isTrackWorkDueCutoverEnabled: async () => false,
   readPromotedDueWorkPage: vi.fn(),
 }));
 

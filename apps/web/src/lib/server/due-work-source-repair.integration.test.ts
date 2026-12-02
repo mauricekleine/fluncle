@@ -20,7 +20,7 @@ import {
   CATALOGUE_RANK_MATERIAL_REVISION_KEY,
   CATALOGUE_RANK_STATE_KEY,
   catalogueRankCorpusForTrack,
-} from "./catalogue";
+} from "./catalogue-rank-state";
 import { runWithDatabaseRequestScope } from "./database-request-scope";
 import {
   DUE_WORK_READ_DRAIN_BUDGET,
