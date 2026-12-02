@@ -344,7 +344,7 @@ describe("dedupeByRecordingIdentity (the render-time twin fold)", () => {
   });
 });
 
-describe("deriveRemixerNames (the remixer credit, RFC label-lineage-remixer U2)", () => {
+describe("deriveRemixerNames (the remixer credit)", () => {
   it("returns the credited artist a '(X Remix)' title names", () => {
     expect(
       deriveRemixerNames("Nobody Else (Calibre Remix)", ["Marcus Intalex", "Calibre"]),

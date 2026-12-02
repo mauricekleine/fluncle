@@ -1031,7 +1031,7 @@ describe("coverFromJson (the borrowed-cover column shaper)", () => {
   });
 });
 
-describe("getLabelBySlug lineage edges (RFC label-lineage-remixer U1)", () => {
+describe("getLabelBySlug lineage edges", () => {
   async function seedLabelRow(opts: {
     foundedLocation?: string;
     foundingDate?: string;

@@ -105,7 +105,7 @@ Ten prompts author a Fluncle artifact in production. All ten are in the registry
 
 The registry owns the prompts that **author a Fluncle artifact in production**. These are prompts too, and they deliberately stay in the repo:
 
-- **The nightly codebase-audit briefs** (`docs/agents/hermes/scripts/audit/prompts/*.md`, plus `_reviewer.md`) — they must version **with the code they audit**. A brief pointing at a file that moved is a broken brief, and no deploy-free edit can fix that. They are already plain files in a git checkout the box self-freshens, so they change with a push and no rebake.
+- **The nightly codebase-audit briefs** (`docs/agents/hermes/scripts/audit/prompts/*.md`, plus `_reviewer.md`) — they must version **with the code they audit**. A brief pointing at a file that moved is a broken brief, and no deploy-free edit can fix that. They bake into the box image with the sweep scripts (`/opt/hermes-scripts/audit/prompts/`), so a merge to `main` reaches the box on the next pin-watch rebuild, with no separate deploy step.
 - **The video render-queue brief** (`packages/skills/fluncle-video/automation/render-queue.prompt.md`) — same reasoning: it versions with the video kit it drives.
 - **The MCP prompts** (`lib/server/mcp.ts`) — these are prompts Fluncle **serves to other people's agents**. They are a published API surface; changing one is an API change and belongs behind review.
 - **The ChatDnB system prompt** (`FLUNCLE_CHAT_SYSTEM_PROMPT` in `lib/server/chat.ts`) — the admin-gated chat station authors no persisted artifact (nothing to stamp a provenance version onto), and its grounding rules are pinned by tests, so it versions with the code.

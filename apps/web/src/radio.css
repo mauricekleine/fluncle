@@ -2,7 +2,7 @@
    head (docs/client-bundle.md, Rule 2). Every selector is `.radio-*`, so the sheet
    touches nothing else if it stays in the document after a client navigation. */
 
-/* radio.fluncle.com — the cycling observation station (RFC Unit B). Full-screen,
+/* radio.fluncle.com — the cycling observation station. Full-screen,
    dark, cover-led: the finding's clean footage runs full-bleed (landscape on
    desktop, portrait on mobile via the MT crop the JS picks), the spoken
    observation over it, metadata legible at the bottom over a scrim. */

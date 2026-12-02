@@ -115,14 +115,14 @@ bun run --cwd packages/live show --plan <handle-or-logId>
 1. **Pre-flight** — reads the automatable checks and prints each as a deadpan status line (`[clear]` verified · `[hold]` a blocker · `[dark]` unreadable here): the **audio meter-bounce** (captures the M-Track input for 3 s and reads its level — it tells a dead route, a connected-but-silent deck, and a live signal apart, and either of the first two holds the launch), **48 kHz** on the input where the system will tell us (a device off 48 kHz is held **by name**), **disk headroom** (~40 GB floor), and **port availability** (4173 + 4180 free). A `[hold]` stops the launch unless you pass `--force`.
 2. **The bridge** — starts it, waits for `/plan` to answer and the state socket to open.
 3. **The glass** — starts the server, waits for the page.
-4. **Chromium on the show display** — launches the pinned Chromium `--app` fullscreen with the RFC §3 flags (no backgrounding/throttling of an occluded show, its own profile), runs `caffeinate -dis` alongside to hold the machine awake, then **places the window on the show display** (the last display by default; `--display-index N` picks another) and fullscreens it. It then **prints a placement-verification prompt** and waits: press **Enter** to confirm the glass is on the show display, **`p`** to re-place it (display IDs reorder on reconnect — this is the re-place path the RFC demands), **`p N`** to re-place on display N, or **`q`** to stand the rig down.
+4. **Chromium on the show display** — launches the pinned Chromium `--app` fullscreen with its show flags (no backgrounding/throttling of an occluded show, its own profile), runs `caffeinate -dis` alongside to hold the machine awake, then **places the window on the show display** (the last display by default; `--display-index N` picks another) and fullscreens it. It then **prints a placement-verification prompt** and waits: press **Enter** to confirm the glass is on the show display, **`p`** to re-place it (display IDs reorder on reconnect, so this is the re-place path), **`p N`** to re-place on display N, or **`q`** to stand the rig down.
 5. **OBS is yours** — the orchestrator hands OBS to you (arm the capture + record; do the video meter-bounce). `Ctrl-C` (SIGINT) tears the whole rig down: children killed, `caffeinate` released.
 
 Flags: `--plan <handle-or-logId>` loads a planned set — a plan handle (the live flow) or a mixtape logId — so the bridge can fingerprint its tracklist; `--one-mac` the fallback topology; `--display-index N` the show display; `--audio-index N` the avfoundation input to meter; `--check-only` runs pre-flight and launches nothing; `--no-browser` raises the servers without Chromium; `--force` departs past a holding check. `--help` prints them all.
 
 ## The pre-show checklist (every set — ordered, catastrophic-first)
 
-`run show` automates the four checks marked **[auto]**; the rest are hands-and-eyes, in this order (RFC §5). Do not reorder — the earliest items are the ones that silently ruin a whole set.
+`run show` automates the four checks marked **[auto]**; the rest are hands-and-eyes, in this order. Do not reorder — the earliest items are the ones that silently ruin a whole set.
 
 1. **Both laptops on mains.** A set outlasts a battery, and low-power mode throttles the encoder and the render.
 2. **Disk headroom on both machines** — ~40 GB free on the M5 for the `.mov`, room for the REC WAV on the M2. **[auto: the M5 side]**
@@ -140,7 +140,7 @@ Flags: `--plan <handle-or-logId>` loads a planned set — a plan handle (the liv
 
 ## The dress rehearsal protocol (acceptance, not vibes)
 
-Run this once before the first real show, and again after any change to the rig (RFC §5). It is the acceptance gate — a show is not cleared to go live on a rig that has not passed it.
+Run this once before the first real show, and again after any change to the rig. It is the acceptance gate — a show is not cleared to go live on a rig that has not passed it.
 
 - **Full-duration thermal soak** on both machines — 90+ minutes, frame rate and master-audio dropouts logged to the very end. M2 contention (Rekordbox + the FLX4) and M5 contention (glass + OBS + camera) are only real once they have run hot for the length of a set.
 - **Every failure injected live, while actually DJing** — pull the M-Track USB (audio gone), kill Chromium and time the on-air gap to the OBS fallback card and the watchdog relaunch, yank the camera, deliberately trip the flash and red limiters, and the combined single-cable fault (in v2, audio + OSC on one cable). Each must terminate gracefully at the holding scene / last-known state, never a crash or a white-out.

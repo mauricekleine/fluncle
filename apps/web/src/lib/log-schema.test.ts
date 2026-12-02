@@ -898,7 +898,7 @@ describe("mixtapeAlbumJsonLd", () => {
   });
 });
 
-describe("musicRecordingJsonLd remixer contributor (RFC label-lineage-remixer U2)", () => {
+describe("musicRecordingJsonLd remixer contributor", () => {
   it("emits the remixer as a schema.org contributor Role when the title names a credited artist", () => {
     const jsonLd = musicRecordingJsonLd(track, "https://img/cover.jpg");
 
@@ -949,7 +949,7 @@ describe("musicRecordingJsonLd remixer contributor (RFC label-lineage-remixer U2
   });
 });
 
-describe("recordLabelJsonLd lineage (RFC label-lineage-remixer U1)", () => {
+describe("recordLabelJsonLd lineage", () => {
   const base = {
     artists: [],
     name: "Med School",

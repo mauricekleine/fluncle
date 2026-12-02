@@ -51,7 +51,7 @@ A prompt IS code — a bad edit silently degrades every artifact it touches unti
 
 ## Metrics and charts
 
-The read-only stations (Funnel, Usage & cost) render operational metrics, and two rules keep them actionable. **Aggregate, never enumerate:** a chart shows rolled-up shape — per-day, per-stage, per-step, p50/p95 — never one mark per run or per item, because per-run detail does not expose an actionable aggregate. **Prove the query returns rows against real prod data before building UI on it:** a metric read off a working-set column that clears on completion (`locked_at`, a `*_at` that nulls) renders as an empty chart, not an error, so a zero-row result is a query bug to fix, never a state to ship.
+The read-only stations (Funnel, Usage & cost) render operational metrics, and two rules keep them actionable. **Aggregate, never enumerate:** a chart shows rolled-up shape — per-day, per-stage, per-step, p50/p95 — never one mark per run or per item, because per-run detail does not expose an actionable aggregate. **Prove the query returns rows against real prod data before building UI on it:** a metric read off a working-set column that clears on completion (`claim_expires_at`, a `*_at` that nulls) renders as an empty chart, not an error, so a zero-row result is a query bug to fix, never a state to ship.
 
 ## Data loading
 
