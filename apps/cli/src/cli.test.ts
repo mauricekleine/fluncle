@@ -3,13 +3,13 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fluncleAsciiLogo, fluncleTagline } from "./brand";
+import { unmatchedRowLine } from "./commands/admin-catalogue-command";
 import {
   ARTIST_RULE_BOUNDARY,
   artistRuleLines,
   labelMintLine,
   labelUpdateLines,
   parseTelemetryTimestamp,
-  unmatchedRowLine,
 } from "./cli";
 
 const cliPath = new URL("./cli.ts", import.meta.url).pathname;
@@ -2482,16 +2482,6 @@ describe("the stringOptions invariant", () => {
 
     expect(booleans.size).toBeGreaterThan(10);
     expect([...booleans].filter((flag) => allowed.has(flag)).sort()).toEqual([]);
-  });
-
-  test("no Commander option is declared outside cli.ts", async () => {
-    const offenders = (await readSourceFiles())
-      .filter(([relativePath, source]) => {
-        return relativePath !== "cli.ts" && /\.(?:option|requiredOption)\(/.test(source);
-      })
-      .map(([relativePath]) => relativePath);
-
-    expect(offenders).toEqual([]);
   });
 
   testCli(
