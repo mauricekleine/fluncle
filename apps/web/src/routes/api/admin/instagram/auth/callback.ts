@@ -1,15 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { type ApiHandlers, aliasHandlers } from "../../../-alias";
-import { jsonError, verifyState } from "../../../../../lib/server/env";
+import { jsonError } from "../../../../../lib/server/http-errors";
+import {
+  clearedStateCookie,
+  stateIsBoundToThisBrowser,
+  verifyState,
+} from "../../../../../lib/server/oauth-state";
 import {
   exchangeCodeForInstagramToken,
   instagramRedirectUri,
 } from "../../../../../lib/server/instagram";
 import { logEvent } from "../../../../../lib/server/log";
-import {
-  clearedStateCookie,
-  stateIsBoundToThisBrowser,
-} from "../../../../../lib/server/oauth-state";
 
 export const serverHandlers: ApiHandlers = {
   GET: async ({ request }) => {

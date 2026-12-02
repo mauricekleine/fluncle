@@ -3,8 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "dotenv";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
-import { signGrant } from "../../src/lib/server/admin-auth";
-import { ADMIN_COOKIE_NAME } from "../../src/lib/server/env";
+import { ADMIN_COOKIE_NAME, signGrant } from "../../src/lib/server/admin-auth";
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 

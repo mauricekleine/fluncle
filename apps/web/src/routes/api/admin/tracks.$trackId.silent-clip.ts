@@ -1,12 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { type ApiHandlers, aliasHandlers } from "../-alias";
-import { jsonError, requireAdmin } from "../../../lib/server/env";
 import {
   apiErrorResponse,
+  jsonError,
   requireParam,
   trackNotFoundResponse,
 } from "../../../lib/server/http-errors";
+import { requireAdmin } from "../../../lib/server/admin-auth";
 import { trackMedia, videoAudioStripped, videoVersion } from "../../../lib/media";
 import { getTrackByIdOrLogId } from "../../../lib/server/tracks";
 
