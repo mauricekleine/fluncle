@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  anchorSearchQuery,
   detectVersionMismatch,
   parseAnchorReview,
   pickIsrcCandidate,
   verifySearchCandidate,
 } from "./anchor";
+import { anchorSearchQuery } from "./track-match";
 
 describe("anchorSearchQuery", () => {
   it("joins the row's artists then its title, trimmed", () => {
