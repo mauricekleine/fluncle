@@ -14,12 +14,27 @@
       {
         "name": "raw-sonar",
         "patterns": ["apps/web/src/lib/server/sonar.ts"]
+      },
+      {
+        "name": "newsletter-and-rate-limit",
+        "patterns": [
+          "apps/web/src/lib/server/newsletter.ts",
+          "apps/web/src/lib/server/rate-limit.ts"
+        ]
+      },
+      {
+        "name": "public-auth",
+        "patterns": ["apps/web/src/lib/server/public-auth.ts"]
       }
     ],
     "rules": [
       {
         "from": "public-sonar-track-callers",
         "allowTypeOnly": ["raw-sonar"]
+      },
+      {
+        "from": "newsletter-and-rate-limit",
+        "allow": []
       }
     ]
   }

@@ -52,7 +52,7 @@ const subscribeNewsletter = createServerFn({ method: "POST" }).handler(
       throw new Error("Sign in to subscribe.");
     }
 
-    await subscribeToNewsletter({ email: user.email }, request);
+    await subscribeToNewsletter({ email: user.email }, request, user.id);
 
     return { ok: true };
   },

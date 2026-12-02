@@ -34,6 +34,7 @@ import {
 import { listTracksHubPage, toCatalogueTrackListItem } from "../tracks-hub";
 import { resolveLogPageTarget } from "../log-resolver";
 import { subscribeToNewsletter } from "../newsletter";
+import { getPublicSession } from "../public-auth";
 import { chargeRateLimit } from "../rate-limit";
 import { searchArchive } from "../search";
 import { ApiError } from "../api-error";
@@ -1125,13 +1126,16 @@ const submitTrackTool = {
 const subscribeNewsletterTool = {
   ...subscribeNewsletterSpec,
   execute: async (args, ctx) => {
-    if (!ctx.request) {
+    const { request } = ctx;
+
+    if (!request) {
       throw new ApiError("invalid_query", "A request context is required to subscribe", 400);
     }
 
     await subscribeToNewsletter(
       { email: asTrimmedString((args as { email?: unknown }).email) },
-      ctx.request,
+      request,
+      async () => (await getPublicSession(request))?.id,
     );
 
     return { ok: true };
