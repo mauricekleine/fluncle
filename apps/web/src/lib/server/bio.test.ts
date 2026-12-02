@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { maskEntityName } from "./voice-check";
 
 const execute = vi.fn();
 
@@ -21,7 +22,6 @@ const {
   buildEntityFactsQuery,
   fetchEntityFacts,
   gateBioText,
-  maskEntityName,
 } = await import("./bio");
 
 beforeEach(() => {

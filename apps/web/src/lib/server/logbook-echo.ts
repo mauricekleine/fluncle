@@ -1,8 +1,8 @@
-import { type Echo, type NoteEchoThresholds, scoreEcho } from "./note";
+import { type Echo, type EchoThresholds, scoreEcho } from "./prose-comparison";
 import { getSetting } from "./settings";
 import { ApiError } from "./api-error";
 
-const LOGBOOK_ECHO_DEFAULTS: NoteEchoThresholds = {
+const LOGBOOK_ECHO_DEFAULTS: EchoThresholds = {
   maxOverlap: 0.3,
   minPhraseWords: 4,
 };
@@ -18,7 +18,7 @@ function parseDial(raw: string | undefined, fallback: number, min: number, max: 
     : fallback;
 }
 
-export async function getLogbookEchoThresholds(): Promise<NoteEchoThresholds> {
+export async function getLogbookEchoThresholds(): Promise<EchoThresholds> {
   const [phrase, overlap] = await Promise.all([
     getSetting(MIN_PHRASE_WORDS_KEY),
     getSetting(MAX_OVERLAP_KEY),
@@ -47,7 +47,7 @@ export type LogbookEcho = {
 export function scoreLogbookEcho(
   body: string,
   neighbors: readonly LogbookEchoNeighbor[],
-  thresholds: NoteEchoThresholds = LOGBOOK_ECHO_DEFAULTS,
+  thresholds: EchoThresholds = LOGBOOK_ECHO_DEFAULTS,
 ): LogbookEcho {
   const echo: Echo = scoreEcho(
     body,

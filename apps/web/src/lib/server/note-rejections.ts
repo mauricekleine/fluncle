@@ -1,7 +1,8 @@
 import { parseArtistsJson } from "./artists";
 import { getSetting, setSetting } from "./settings";
 import { getDb, typedRow, typedRows } from "./db";
-import { NOTE_ECHO_DEFAULTS, type NoteEcho, type NoteEchoThresholds } from "./note";
+import { type NoteEcho } from "./note";
+import { type EchoThresholds, NOTE_ECHO_DEFAULTS } from "./prose-comparison";
 import { ApiError } from "./api-error";
 import { FINDINGS_FROM } from "./tracks";
 import { fillEmptyNote } from "./track-update";
@@ -17,7 +18,7 @@ function parseDial(raw: string | undefined, fallback: number, min: number, max: 
     : fallback;
 }
 
-export async function getNoteEchoThresholds(): Promise<NoteEchoThresholds> {
+export async function getNoteEchoThresholds(): Promise<EchoThresholds> {
   const [phrase, overlap] = await Promise.all([
     getSetting(MIN_PHRASE_WORDS_KEY),
     getSetting(MAX_OVERLAP_KEY),
@@ -30,8 +31,8 @@ export async function getNoteEchoThresholds(): Promise<NoteEchoThresholds> {
 }
 
 export async function setNoteEchoThresholds(
-  next: Partial<NoteEchoThresholds>,
-): Promise<NoteEchoThresholds> {
+  next: Partial<EchoThresholds>,
+): Promise<EchoThresholds> {
   if (
     next.minPhraseWords !== undefined &&
     (!Number.isInteger(next.minPhraseWords) || next.minPhraseWords < 2 || next.minPhraseWords > 20)
@@ -144,7 +145,7 @@ export async function recordNoteRejection(
   trackId: string,
   note: string,
   echo: NoteEcho,
-  thresholds: NoteEchoThresholds,
+  thresholds: EchoThresholds,
 ): Promise<void> {
   const db = await getDb();
 
