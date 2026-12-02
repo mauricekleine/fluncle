@@ -234,7 +234,7 @@ function arrive(idx: number): void {
   traceLastMs = 0;
   replayExpectedLenMs = e.durationMs || 300000;
 
-  dropEnv.clearArc();
+  dropEnv.reset();
 
   const token = ++arrivalToken;
   const rp = e.replay;
@@ -597,16 +597,21 @@ function frame(): void {
     dropEnv.fireReveal(nowMs);
     console.warn(`[drop] detector fired at ${nowMs.toFixed(0)}ms → reveal`);
   }
+  const bassRx = rx(a.bass);
+  const energyRx = rx(a.energy);
+  const kickRx = rx(a.kick);
   lastDropValue = dropEnv.value(nowMs, a.drop * settle);
+  const buildValue = dropEnv.build(nowMs, kickRx);
+  const dropStateValue = dropEnv.dropState(nowMs, bassRx, energyRx);
 
   const bloomCfg = !bloomEnabled ? null : replayActive ? currentBloom : DEFAULT_BLOOM;
 
   pipeline.render(
     {
-      bass: rx(a.bass),
-      energy: rx(a.energy),
+      bass: bassRx,
+      energy: energyRx,
       holding: holdCur,
-      kick: rx(a.kick),
+      kick: kickRx,
       mid: rx(a.mid),
       palette: basePalette,
       scene: scene % 3,
@@ -620,13 +625,15 @@ function frame(): void {
           active: true,
           fade: effFade,
           inputs: {
-            bass: rx(a.bass),
+            bass: bassRx,
             bassFast: rx(a.bassFast),
+            build: buildValue,
             drop: lastDropValue,
+            dropState: dropStateValue,
             dwellSec,
-            energy: rx(a.energy),
+            energy: energyRx,
             energyFast: rx(a.energyFast),
-            kick: rx(a.kick),
+            kick: kickRx,
             mid: rx(a.mid),
             midFast: rx(a.midFast),
             palette: replayPalette,

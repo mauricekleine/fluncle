@@ -104,6 +104,23 @@ test("buildEnvelope: ramps across pre-drop crescendo window and releases after i
   expect(buildEnvelope(8200, 8000, 0.8)).toBe(0);
 });
 
+test("buildEnvelope: release starts from the same flux-scaled amplitude as impact (never brightens post-impact)", () => {
+  for (const flux of [0, 0.5, 1]) {
+    const expectedPeak = 0.72 + 0.28 * flux;
+    const pre = buildEnvelope(7967, 8000, flux);
+    const atImpact = buildEnvelope(8000, 8000, flux);
+    const after1 = buildEnvelope(8033, 8000, flux);
+    const after2 = buildEnvelope(8067, 8000, flux);
+    const afterEnd = buildEnvelope(8140, 8000, flux);
+
+    expect(atImpact).toBeCloseTo(expectedPeak, 6);
+    expect(pre).toBeLessThan(atImpact);
+    expect(after1).toBeLessThan(atImpact);
+    expect(after2).toBeLessThan(after1);
+    expect(afterEnd).toBe(0);
+  }
+});
+
 test("dropStateEnvelope: 0 before drop, latches high post-drop modulated by bass+energy", () => {
   expect(dropStateEnvelope(9000, undefined, 0.8, 0.8)).toBe(0);
   expect(dropStateEnvelope(7000, 8000, 0.8, 0.8)).toBe(0);

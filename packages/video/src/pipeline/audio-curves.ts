@@ -248,9 +248,21 @@ export function percentile(values: Float32Array, p: number): number {
 
 export function normalizePercentileSoft(
   band: Float32Array,
-  opts: { percentile: number; gamma: number } = { gamma: 0.75, percentile: 0.97 },
+  opts: { percentile: number; gamma: number; minRef?: number } = { gamma: 0.75, percentile: 0.97 },
 ): void {
-  const ref = percentile(band, opts.percentile);
+  let max = 0;
+  for (let i = 0; i < band.length; i++) {
+    if (band[i] > max) {
+      max = band[i];
+    }
+  }
+  if (max <= 0) {
+    band.fill(0);
+    return;
+  }
+  const pct = percentile(band, opts.percentile);
+  const baseRef = pct > 0 ? pct : max;
+  const ref = Math.max(baseRef, opts.minRef ?? 0);
   if (ref <= 0) {
     return;
   }
@@ -267,8 +279,20 @@ export function normalizeBandsShared(
   opts: { percentile: number; gamma: number } = { gamma: 0.7, percentile: 0.97 },
 ): void {
   let total = 0;
+  let max = 0;
   for (const b of bands) {
     total += b.length;
+    for (let i = 0; i < b.length; i++) {
+      if (b[i] > max) {
+        max = b[i];
+      }
+    }
+  }
+  if (max <= 0) {
+    for (const b of bands) {
+      b.fill(0);
+    }
+    return;
   }
   const pool = new Float32Array(total);
   let o = 0;
@@ -276,13 +300,11 @@ export function normalizeBandsShared(
     pool.set(b, o);
     o += b.length;
   }
-  const ref = percentile(pool, opts.percentile);
-  if (ref <= 0) {
-    return;
-  }
+  const pct = percentile(pool, opts.percentile);
+  const ref = pct > 0 ? pct : max;
   for (const b of bands) {
     for (let i = 0; i < b.length; i++) {
-      const v = Math.min(1, b[i] / ref);
+      const v = Math.min(1, Math.max(0, b[i] / ref));
       b[i] = opts.gamma === 1 ? v : Math.pow(v, opts.gamma);
     }
   }

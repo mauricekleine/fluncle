@@ -189,12 +189,12 @@ export const buildEnvelope = (
   if (nowMs <= peak - leadMs || nowMs >= peak + releaseMs) {
     return 0;
   }
+  const amplitude = 0.72 + 0.28 * clamp01(flux);
   if (nowMs <= peak) {
     const t = clamp01((nowMs - (peak - leadMs)) / Math.max(1, leadMs));
-    const ramp = t * t * (0.72 + 0.28 * clamp01(flux));
-    return clamp01(ramp);
+    return clamp01(t * t * amplitude);
   }
-  return clamp01(1 - smoothstep(peak, peak + releaseMs, nowMs));
+  return clamp01((1 - smoothstep(peak, peak + releaseMs, nowMs)) * amplitude);
 };
 
 export const dropStateEnvelope = (

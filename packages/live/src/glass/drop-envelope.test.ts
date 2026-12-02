@@ -3,9 +3,11 @@ import { describe, expect, test } from "bun:test";
 import {
   ARC_CREST_FRACTION,
   ARC_SPAN_MS,
+  BUILD_RELEASE_MS,
   CANONICAL_ARC_SHAPE,
   clamp01,
   DEFAULT_DROP_DETECTOR,
+  DROP_STATE_POST_MS,
   DropDetector,
   DropEnvelope,
   dropPulse,
@@ -150,6 +152,80 @@ describe("DropEnvelope — the live reveal punch (prong 2)", () => {
 
     e.fireReveal(500);
     expect(e.value(500 + REVEAL_SHAPE.riseMs, 0)).toBeGreaterThan(0.95);
+  });
+});
+
+describe("DropEnvelope — build and dropState phase lifecycle", () => {
+  test("before any arc or reveal, build and dropState stay 0 even with active audio", () => {
+    const e = new DropEnvelope();
+    expect(e.build(2000, 0.6)).toBe(0);
+    expect(e.dropState(2000, 0.6, 0.6)).toBe(0);
+  });
+
+  test("reveal opens dropState at peak and stays latched after the reveal pulse expires", () => {
+    const e = new DropEnvelope();
+    const t0 = 1000;
+    expect(e.dropState(t0 - 100, 0.6, 0.6)).toBe(0);
+
+    e.fireReveal(t0);
+    expect(e.dropState(t0, 0.6, 0.6)).toBe(0);
+
+    const peakMs = t0 + REVEAL_SHAPE.riseMs;
+    const expectedLatched = 0.72 + 0.28 * 0.6;
+    expect(e.dropState(peakMs, 0.6, 0.6)).toBeCloseTo(expectedLatched, 6);
+    expect(e.build(peakMs, 0)).toBeCloseTo(0.72, 6);
+    expect(e.build(peakMs + 33, 0)).toBeLessThan(0.72);
+    expect(e.build(peakMs + BUILD_RELEASE_MS, 0)).toBe(0);
+
+    const afterExpiry = peakMs + REVEAL_SHAPE.holdMs + REVEAL_SHAPE.fallMs + 5000;
+    expect(e.value(afterExpiry, 0)).toBe(0);
+    expect(e.revealActive).toBe(false);
+    expect(e.dropState(afterExpiry, 0.6, 0.6)).toBeCloseTo(expectedLatched, 6);
+
+    e.fireReveal(afterExpiry + 100);
+    expect(e.dropState(afterExpiry + 100, 0.6, 0.6)).toBeCloseTo(expectedLatched, 6);
+
+    e.reset();
+    expect(e.dropState(afterExpiry + 200, 0.6, 0.6)).toBe(0);
+    expect(e.build(afterExpiry + 200, 0.6)).toBe(0);
+  });
+
+  test("replay arc ramps build into crest, releases smoothly, and latches dropState past arc expiry", () => {
+    const e = new DropEnvelope();
+    const t0 = 2000;
+    e.triggerArc(t0);
+    const crestMs = t0 + ARC_SPAN_MS * ARC_CREST_FRACTION;
+    const endMs = crestMs + CANONICAL_ARC_SHAPE.holdMs + CANONICAL_ARC_SHAPE.fallMs;
+
+    expect(e.build(t0 + 1000, 0.5)).toBe(0);
+    expect(e.dropState(t0 + 1000, 0.6, 0.6)).toBe(0);
+
+    const earlyBuild = e.build(crestMs - 2000, 0);
+    const lateBuild = e.build(crestMs - 500, 0);
+    const impactBuild = e.build(crestMs, 0);
+    const postBuild = e.build(crestMs + 33, 0);
+    expect(earlyBuild).toBeGreaterThan(0);
+    expect(lateBuild).toBeGreaterThan(earlyBuild);
+    expect(impactBuild).toBeCloseTo(0.72, 6);
+    expect(postBuild).toBeLessThan(impactBuild);
+    expect(e.build(crestMs + BUILD_RELEASE_MS, 0)).toBe(0);
+
+    expect(e.dropState(crestMs + DROP_STATE_POST_MS, 0.6, 0.6)).toBeCloseTo(0.72 + 0.28 * 0.6, 6);
+    expect(e.value(endMs + 5000, 0)).toBe(0);
+    expect(e.arcActive).toBe(false);
+    expect(e.dropState(endMs + 5000, 0.6, 0.6)).toBeCloseTo(0.72 + 0.28 * 0.6, 6);
+
+    e.triggerArc(endMs + 6000);
+    expect(e.dropState(endMs + 6500, 0.6, 0.6)).toBe(0);
+  });
+
+  test("an early reveal during a replay arc latches immediately and suppresses a redundant arc build", () => {
+    const e = new DropEnvelope();
+    e.triggerArc(0);
+    const crestMs = ARC_SPAN_MS * ARC_CREST_FRACTION;
+    e.fireReveal(1000);
+    expect(e.dropState(1000 + REVEAL_SHAPE.riseMs, 0.5, 0.5)).toBeCloseTo(0.72 + 0.28 * 0.5, 6);
+    expect(e.build(crestMs - 500, 0.8)).toBe(0);
   });
 });
 

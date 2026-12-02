@@ -1,3 +1,4 @@
+import { clamp01 } from "../drop-envelope.ts";
 import { type BloomConfig } from "../glsl-runtime.ts";
 import {
   assignTextureUnits,
@@ -65,6 +66,8 @@ export type ReplayFrameInputs = {
   energyFast: number;
   swell: number;
   drop: number;
+  build: number;
+  dropState: number;
   seedRaw: number;
   palette: Float32Array;
   dwellSec: number;
@@ -608,11 +611,8 @@ export class GlassPipeline {
     gl.uniform1f(this.u(p, "u_audioHit"), inp.kick);
     gl.uniform1f(this.u(p, "u_audioSwell"), inp.swell);
     gl.uniform1f(this.u(p, "u_audioDrop"), inp.drop);
-    gl.uniform1f(this.u(p, "u_audioBuild"), Math.min(1, Math.max(0, inp.swell * (1 - inp.drop))));
-    gl.uniform1f(
-      this.u(p, "u_audioDropState"),
-      Math.min(1, Math.max(0, inp.drop * 0.75 + inp.swell * 0.25)),
-    );
+    gl.uniform1f(this.u(p, "u_audioBuild"), clamp01(inp.build));
+    gl.uniform1f(this.u(p, "u_audioDropState"), clamp01(inp.dropState));
     gl.uniform1f(
       this.u(p, "u_audioDisturbance"),
       Math.min(inp.kick * 0.5 + inp.swell * 0.3 + inp.drop * 0.5, 1.2),
@@ -662,7 +662,11 @@ export class GlassPipeline {
                   ? inp.kick
                   : f === "drop"
                     ? inp.drop
-                    : inp.swell;
+                    : f === "build"
+                      ? inp.build
+                      : f === "dropState"
+                        ? inp.dropState
+                        : inp.swell;
         gl.uniform1f(l, v);
       }
     }

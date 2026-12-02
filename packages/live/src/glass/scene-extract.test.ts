@@ -255,3 +255,51 @@ describe("rejections (still not replayable — the free fallback covers them)", 
     expect(s.layers).toHaveLength(0);
   });
 });
+
+describe("usesDrop detection for drop and phase uniforms", () => {
+  test("recognizes u_audioBuild-only and u_audioDropState-only replayable shaders as drop consumers", () => {
+    const buildOnly = `
+const F = /* glsl */ \`
+void main() { gl_FragColor = vec4(vec3(u_audioBuild), 1.0); }\`;
+export const C = () => (<ShaderLayer fragmentShader={F} />);
+`;
+    const dropStateOnly = `
+const F = /* glsl */ \`
+void main() { gl_FragColor = vec4(vec3(u_audioDropState), 1.0); }\`;
+export const C = () => (<ShaderLayer fragmentShader={F} />);
+`;
+    const phaseBoth = `
+const F = /* glsl */ \`
+void main() { gl_FragColor = vec4(vec3(u_audioBuild + u_audioDropState), 1.0); }\`;
+export const C = () => (<ShaderLayer fragmentShader={F} />);
+`;
+    expect(extractScene(buildOnly).usesDrop).toBe(true);
+    expect(extractScene(dropStateOnly).usesDrop).toBe(true);
+    expect(extractScene(phaseBoth).usesDrop).toBe(true);
+  });
+
+  test("recognizes custom uniform aliases driven by reactivity.build and reactivity.dropState", () => {
+    const customPhase = `
+const F = /* glsl */ \`
+uniform float u_preTension;
+uniform float u_openLatch;
+void main() { gl_FragColor = vec4(vec3(u_preTension + u_openLatch), 1.0); }\`;
+export const C = () => (
+  <ShaderLayer
+    fragmentShader={F}
+    uniforms={{ u_preTension: reactivity.build, u_openLatch: reactivity.dropState }}
+  />
+);
+`;
+    const s = extractScene(customPhase);
+    expect(s.replayable).toBe(true);
+    expect(s.usesDrop).toBe(true);
+    const byField = Object.fromEntries(s.customUniforms.map((c) => [c.name, c.params?.field]));
+    expect(byField.u_preTension).toBe("build");
+    expect(byField.u_openLatch).toBe("dropState");
+  });
+
+  test("leaves usesDrop false for a shader that reads only swell/energy", () => {
+    expect(extractScene(plate).usesDrop).toBe(false);
+  });
+});

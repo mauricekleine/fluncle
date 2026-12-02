@@ -474,6 +474,8 @@ const DROP_MIN_RISE = 0.08;
 const DROP_MIN_POST = 0.14;
 const DROP_MIN_REL_RISE = 0.18;
 const DROP_MIN_SUSTAIN_RATIO = 0.45;
+const CARRIED_DROP_MATCH_MS = 500;
+const FINE_BAND_REF_FLOOR = 0.1;
 
 export function pickClipDrops(
   bass: Float32Array,
@@ -635,20 +637,23 @@ export async function analyzeAudio(
   );
 
   let startMs = 0;
+  let selectedFullDrop: DropCandidate | undefined;
   if (fullDrops.length > 0 && windowMs < totalMs) {
-    const bestDropMs = fullDrops[0].timeMs;
+    selectedFullDrop = fullDrops[0];
+    const bestDropMs = selectedFullDrop.timeMs;
     const barMs = (60_000 / Math.max(60, bpm)) * 4;
     const preRollMs = Math.max(
       2_800,
       Math.min(6_000, Math.round(barMs * 3), Math.round(windowMs * 0.35)),
     );
     const rawStart = Math.max(0, Math.min(bestDropMs - preRollMs, totalMs - windowMs));
+    const eligibleDownbeats = fullDownbeats.filter((d) => d <= bestDropMs);
     startMs =
-      fullDownbeats.length > 0
+      eligibleDownbeats.length > 0
         ? Math.max(
             0,
             Math.min(
-              snapTimeToGrid(rawStart, fullDownbeats, Math.round(barMs * 0.5)),
+              snapTimeToGrid(rawStart, eligibleDownbeats, Math.round(barMs * 0.5)),
               totalMs - windowMs,
             ),
           )
@@ -710,6 +715,21 @@ export async function analyzeAudio(
   const midWin = new Float32Array(slice(bands.mid));
   const trebleWin = new Float32Array(slice(bands.high));
   const fluxWin = new Float32Array(slice(bands.superflux));
+  const bandScale = (arr: Float32Array): number => {
+    const p = percentile(arr, 0.97);
+    if (p > 0) {
+      return p;
+    }
+    let max = 0;
+    for (let i = 0; i < arr.length; i++) {
+      if (arr[i] > max) {
+        max = arr[i];
+      }
+    }
+    return max;
+  };
+  const fineBandMinRef =
+    Math.hypot(bandScale(bassWin), bandScale(midWin), bandScale(trebleWin)) * FINE_BAND_REF_FLOOR;
   normalizeInPlace(energyWin);
   normalizeBandsShared([bassWin, midWin, trebleWin]);
   normalizePercentileSoft(fluxWin, { gamma: 0.85, percentile: 0.98 });
@@ -720,10 +740,10 @@ export async function analyzeAudio(
   const kickWin = new Float32Array(slice(kickEmph));
   const snareWin = new Float32Array(slice(snareEmph));
   const airWin = new Float32Array(slice(bands.air));
-  normalizePercentileSoft(subWin, { gamma: 0.75, percentile: 0.97 });
-  normalizePercentileSoft(kickWin, { gamma: 0.75, percentile: 0.97 });
-  normalizePercentileSoft(snareWin, { gamma: 0.75, percentile: 0.97 });
-  normalizePercentileSoft(airWin, { gamma: 0.75, percentile: 0.97 });
+  normalizePercentileSoft(subWin, { gamma: 0.75, minRef: fineBandMinRef, percentile: 0.97 });
+  normalizePercentileSoft(kickWin, { gamma: 0.75, minRef: fineBandMinRef, percentile: 0.97 });
+  normalizePercentileSoft(snareWin, { gamma: 0.75, minRef: fineBandMinRef, percentile: 0.97 });
+  normalizePercentileSoft(airWin, { gamma: 0.75, minRef: fineBandMinRef, percentile: 0.97 });
 
   const toCurve = (win: Float32Array): EnergySample[] =>
     Array.from(win, (v, i) => ({
@@ -749,7 +769,23 @@ export async function analyzeAudio(
   );
 
   const rawDropCandidates = pickClipDrops(bassWin, fluxWin, hopMs);
-  const snappedDrops = rawDropCandidates.map((c) => {
+  let mergedDropCandidates = rawDropCandidates;
+  if (selectedFullDrop !== undefined) {
+    const relTimeMs = Math.round(selectedFullDrop.timeMs - startMs);
+    if (relTimeMs >= 0 && relTimeMs < durationMs) {
+      const covered =
+        relTimeMs >= DROP_MIN_START_MS &&
+        rawDropCandidates.some((c) => Math.abs(c.timeMs - relTimeMs) <= CARRIED_DROP_MATCH_MS);
+      if (!covered) {
+        const carried: DropCandidate = { score: selectedFullDrop.score, timeMs: relTimeMs };
+        mergedDropCandidates = [
+          carried,
+          ...rawDropCandidates.filter((c) => Math.abs(c.timeMs - relTimeMs) >= DROP_MIN_SPACING_MS),
+        ].slice(0, DROP_MAX_CANDIDATES);
+      }
+    }
+  }
+  const snappedDrops = mergedDropCandidates.map((c) => {
     const snapped =
       bpmConfidence >= 0.35 && beatGrid.length > 0
         ? snapTimeToGrid(c.timeMs, beatGrid, 220)
