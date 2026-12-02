@@ -1,12 +1,8 @@
-import {
-  type AttentionQueue,
-  type AttentionResponse,
-  type AttentionSource,
-} from "@fluncle/contracts";
-import { adminApiGet } from "../api";
+import { type AttentionQueue, type AttentionSource } from "@fluncle/contracts";
+import { adminContractRequest } from "../admin-contract-api";
 
-export async function attentionQueueCommand(): Promise<AttentionQueue> {
-  const response = await adminApiGet<AttentionResponse>("/api/v1/admin/attention");
+export async function attentionQueueCommand() {
+  const response = await adminContractRequest("get_attention", {});
 
   return response.attention;
 }

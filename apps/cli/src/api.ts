@@ -40,18 +40,17 @@ export async function publicApiPost<T>(path: string, body?: unknown): Promise<T>
 }
 
 export async function adminApiGet<T>(path: string): Promise<T> {
-  return apiRequest<T>(path, {
-    headers: adminHeaders(),
-  });
+  return adminRequest<T>(path);
 }
 
 export async function adminApiPost<T>(path: string, body?: unknown): Promise<T> {
+  if (body === undefined) {
+    return adminRequest<T>(path, "POST");
+  }
+
   return apiRequest<T>(path, {
-    body: body === undefined ? undefined : JSON.stringify(body),
-    headers: {
-      ...adminHeaders(),
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-    },
+    body: JSON.stringify(body),
+    headers: { ...adminHeaders(), "Content-Type": "application/json" },
     method: "POST",
   });
 }
@@ -91,6 +90,12 @@ export async function adminApiDelete<T>(path: string): Promise<T> {
     headers: adminHeaders(),
     method: "DELETE",
   });
+}
+
+export async function adminRequest<T>(path: string, method?: "POST"): Promise<T> {
+  const headers = adminHeaders();
+
+  return apiRequest<T>(path, method ? { body: undefined, headers, method } : { headers });
 }
 
 function adminHeaders(): Record<string, string> {

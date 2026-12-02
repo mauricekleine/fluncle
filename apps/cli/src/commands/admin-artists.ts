@@ -120,54 +120,6 @@ export async function artistsBioQueueCommand(limit: number): Promise<EntityBioWo
   return response.artists;
 }
 
-export type UnresolvedArtist = {
-  id: string;
-  name: string;
-};
-
-export type ArtistsResolveQueueResult = {
-  artists: UnresolvedArtist[];
-  nextCursor: string | null;
-  ok: boolean;
-};
-
-export type ResolvedArtistSocial = {
-  platform: string;
-  source: string;
-  url: string;
-};
-
-export type ArtistResolveResult = {
-  artistId: string;
-
-  mbid: string | null;
-  ok: boolean;
-
-  rateLimited: boolean;
-  socials: ResolvedArtistSocial[];
-  socialsCount: number;
-  wikidataQid: string | null;
-};
-
-export async function listArtistsCommand(
-  limit: number,
-  cursor?: string,
-): Promise<ArtistsResolveQueueResult> {
-  const params = new URLSearchParams({ limit: String(limit) });
-
-  if (cursor) {
-    params.set("cursor", cursor);
-  }
-
-  return adminApiGet<ArtistsResolveQueueResult>(`/api/v1/admin/artists?${params.toString()}`);
-}
-
-export async function resolveArtistCommand(artistId: string): Promise<ArtistResolveResult> {
-  return adminApiPost<ArtistResolveResult>(
-    `/api/v1/admin/artists/${encodeURIComponent(artistId)}/resolve`,
-  );
-}
-
 export type RankArtistsSummary = {
   centroidsComputed: number;
   centroidsRemoved: number;
