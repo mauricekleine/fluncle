@@ -658,6 +658,21 @@ mod tests {
     use crate::server::AppState;
     use crate::state::{StateStore, WorkerReconcile};
 
+    #[test]
+    fn worker_decoding_does_not_depend_on_the_durable_state_store() {
+        let file = include_str!("source.rs");
+        let production = file
+            .split("#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("source.rs has production code before its test module");
+        for forbidden in ["crate::state", "super::state", "crate::{state"] {
+            assert!(
+                !production.contains(forbidden),
+                "source.rs production code must not reach the state store through `{forbidden}`; move shared wire rules into artifact.rs"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn worker_mode_opens_without_replica_configuration_or_file() {
         let api =
