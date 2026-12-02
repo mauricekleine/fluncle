@@ -9,7 +9,7 @@ import {
   logbookBodyEchoError,
   scoreLogbookEcho,
 } from "./logbook-echo";
-import { maskSubjectNames, scanObservationScript } from "./observation";
+import { maskSubjectNames, scanObservationScript } from "./voice-check";
 import { ApiError } from "./api-error";
 
 const BODY_MIN_PROSE_CHARS = 80;

@@ -13,10 +13,10 @@ import {
 import {
   APPLE_EDITORIAL_SNIPPET_LABEL,
   buildContextDistilUserContent,
-  longestVerbatimTokenSpan,
   noteEchoesAppleEditorial,
   stripEditorialHtml,
 } from "../src/lib/server/observation";
+import { longestVerbatimTokenSpan } from "../src/lib/server/prose-comparison";
 import { PROMPT_REGISTRY, resolvePrompt } from "../src/lib/server/prompts";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
