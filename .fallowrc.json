@@ -24,6 +24,14 @@
         "patterns": ["apps/cli/src/commands/admin-catalogue.ts"]
       },
       {
+        "name": "track-work",
+        "patterns": ["apps/web/src/lib/server/track-work.ts"]
+      },
+      {
+        "name": "anchor-resolver",
+        "patterns": ["apps/web/src/lib/server/anchor.ts"]
+      },
+      {
         "name": "newsletter-and-rate-limit",
         "patterns": [
           "apps/web/src/lib/server/newsletter.ts",
@@ -91,7 +99,9 @@
           "web-admin-auth-and-storage",
           "web-runtime-env",
           "due-work",
-          "catalogue"
+          "catalogue",
+          "anchor-resolver",
+          "track-work"
         ]
       },
       {
@@ -100,7 +110,7 @@
       },
       {
         "from": "admin-tracks-orpc",
-        "allow": ["track-editorial", "web-and-hermes-runtime", "web-and-hermes-tests"]
+        "allow": ["track-editorial", "web-and-hermes-runtime", "web-and-hermes-tests", "track-work"]
       },
       {
         "from": "web-runtime-env",
@@ -108,7 +118,11 @@
       },
       {
         "from": "due-work",
-        "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime"]
+        "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime", "track-work"]
+      },
+      {
+        "from": "track-work",
+        "allow": ["web-admin-auth-and-storage", "catalogue", "due-work", "web-and-hermes-runtime"]
       },
       {
         "allow": [],

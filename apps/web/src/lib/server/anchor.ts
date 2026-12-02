@@ -40,7 +40,7 @@ import {
   type ReleaseLinkResult,
 } from "./anchor-release-links";
 import { updateTrackDuplicateIsrcStatement } from "./track-duplicate-keys";
-import { ANCHOR_MAX_ATTEMPTS } from "./track-work";
+import { ANCHOR_MAX_ATTEMPTS } from "./anchor-eligibility";
 import {
   fetchTrackMetadata,
   findSpotifyTrackByIsrc,
@@ -48,15 +48,11 @@ import {
   type SpotifyAlbumTrack,
   type TrackSearchResult,
 } from "./spotify";
-import { canonicalizeSearchTitle, matchKey, normalizeArtists, splitTitle } from "./track-match";
+import { anchorSearchQuery, matchKey, normalizeArtists, splitTitle } from "./track-match";
 
 export const ANCHOR_DURATION_TOLERANCE_MS = 3000;
 
 export const ANCHOR_SUBSET_DURATION_TOLERANCE_MS = 1000;
-
-export function anchorSearchQuery(artists: string[], title: string): string {
-  return [...artists, canonicalizeSearchTitle(title)].join(" ").trim();
-}
 
 export type AnchorArtist = { id?: null | string; name: string };
 

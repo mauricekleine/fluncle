@@ -6,7 +6,7 @@ import {
   type IdentityRecording,
   type IdentityState,
 } from "@/lib/server/identity-envelope";
-import { type AnchorRefusalReason } from "@/lib/server/track-work";
+import { type AnchorRefusalReason } from "@/lib/server/anchor-eligibility";
 
 const IDENTIFIER_ROWS = [
   { key: "isrc", label: "ISRC" },
