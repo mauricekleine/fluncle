@@ -10,8 +10,8 @@ use sha2::{Digest, Sha256};
 
 use crate::artifact::validate_contract;
 use crate::artifact::{
-    canonical_payload, canonical_sonar_payload, sha256_hex, snapshot_item_digest, ArtifactClient,
-    SonarPayload, ValidatedBatch, ValidatedOperation,
+    canonical_payload, canonical_sonar_payload, centroid_digest, sha256_hex, snapshot_item_digest,
+    ArtifactClient, SonarPayload, ValidatedBatch, ValidatedOperation,
 };
 use crate::decode::decode_le_f32;
 use crate::index::{Index, IndexBuilder};
@@ -1440,12 +1440,6 @@ fn value_digest(payload_json: &str, blob: &[u8]) -> String {
 
 fn delete_value_digest() -> String {
     value_digest("{}", &[])
-}
-
-pub(crate) fn centroid_digest(id: &str, blob: &[u8]) -> String {
-    let id_len = u64::try_from(id.len()).unwrap_or(u64::MAX).to_be_bytes();
-    let blob_len = u64::try_from(blob.len()).unwrap_or(u64::MAX).to_be_bytes();
-    sha256_hex(&[&id_len, id.as_bytes(), &blob_len, blob])
 }
 
 struct ManifestTimes {

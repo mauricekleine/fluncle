@@ -6,13 +6,13 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use tracing::warn;
 
+use crate::artifact::centroid_digest;
 use crate::artifact::{
     canonical_sonar_payload, extend_digest, snapshot_item_digest, ArtifactClient, SonarPayload,
     EMPTY_DIGEST, FORMAT_VERSION, STREAM, STREAM_VERSION,
 };
 use crate::decode::{decode_le_f32, BLOB_LEN};
 use crate::replica::{LocalSnapshotPage, Replica, SourceCentroid, SourceTrack, SyncStats};
-use crate::state::centroid_digest;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SourceMode {
@@ -657,6 +657,21 @@ mod tests {
     use crate::replica::{Replica, SourceCentroid, SourceRevision, SourceTrack};
     use crate::server::AppState;
     use crate::state::{StateStore, WorkerReconcile};
+
+    #[test]
+    fn worker_decoding_does_not_depend_on_the_durable_state_store() {
+        let file = include_str!("source.rs");
+        let production = file
+            .split("#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("source.rs has production code before its test module");
+        for forbidden in ["crate::state", "super::state", "crate::{state"] {
+            assert!(
+                !production.contains(forbidden),
+                "source.rs production code must not reach the state store through `{forbidden}`; move shared wire rules into artifact.rs"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn worker_mode_opens_without_replica_configuration_or_file() {

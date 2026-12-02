@@ -1,6 +1,5 @@
-import { hashRequestPart } from "./public-auth";
-import { consumeRateLimit, enforceRateLimit } from "./rate-limit";
 import { jsonError } from "./http-errors";
+import { consumeRateLimit, enforceRateLimit, hashRequestPart } from "./rate-limit";
 
 const HOUR_MS = 60 * 60 * 1000;
 

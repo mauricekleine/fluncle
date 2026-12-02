@@ -4,11 +4,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { type PlanEntry, type PlanTexture } from "../contract";
-import {
-  extractScene,
-  resolveSceneTextureUrls,
-  type SceneTexture,
-} from "../glass/scene-extract.ts";
+import { type SceneTexture } from "../glass/scene-extract.ts";
+import { readPlanArtifacts } from "../plan-artifacts.ts";
 
 function toPlanTextures(textures: SceneTexture[]): PlanTexture[] {
   return textures.flatMap((t) => (t.url ? [{ name: t.name, source: t.source, url: t.url }] : []));
@@ -225,79 +222,45 @@ async function enrich(member: PlanMember): Promise<PlanEntry> {
     videoVehicle: member.videoVehicle,
   };
 
-  let artworkUrl: string | null = null;
-  try {
-    const res = await fetch(`${FOUND_BASE}/${member.logId}/props.json`);
-    if (res.ok) {
-      const p = (await res.json()) as {
-        palette?: PlanEntry["palette"];
-        seed?: number;
-        track?: {
-          title?: string;
-          artists?: string[];
-          discoveredAt?: string;
-          durationMs?: number;
-          artworkUrl?: string;
-        };
-      };
-      entry.palette = p.palette ?? entry.palette;
-      entry.seed = p.seed ?? entry.seed;
-      entry.title = p.track?.title ?? entry.title;
-      entry.artists = p.track?.artists ?? entry.artists;
-      entry.foundAt = p.track?.discoveredAt ?? entry.foundAt;
-      entry.durationMs = p.track?.durationMs ?? entry.durationMs;
-      artworkUrl = p.track?.artworkUrl ?? null;
-    }
-  } catch {}
+  const { props, scenePalette, composition } = await readPlanArtifacts(FOUND_BASE, member.logId);
+  if (props != null) {
+    entry.palette = props.palette ?? entry.palette;
+    entry.seed = props.seed ?? entry.seed;
+    entry.title = props.track?.title ?? entry.title;
+    entry.artists = props.track?.artists ?? entry.artists;
+    entry.foundAt = props.track?.discoveredAt ?? entry.foundAt;
+    entry.durationMs = props.track?.durationMs ?? entry.durationMs;
+  }
+  if (scenePalette) {
+    entry.scenePalette = scenePalette;
+  }
 
-  try {
-    const res = await fetch(`${FOUND_BASE}/${member.logId}/scene.json`);
-    if (res.ok) {
-      const sc = (await res.json()) as { palette?: string[] };
-      if (Array.isArray(sc.palette) && sc.palette.length >= 4) {
-        entry.scenePalette = sc.palette;
-      }
-    }
-  } catch {}
-
-  try {
-    const res = await fetch(`${FOUND_BASE}/${member.logId}/composition.tsx`);
-    if (res.ok) {
-      const scene = resolveSceneTextureUrls(
-        extractScene(await res.text()),
-        member.logId,
-        artworkUrl,
-        FOUND_BASE,
-      );
-      entry.replay = {
-        bloom: scene.bloom,
-        body: scene.body,
-        customUniforms: scene.customUniforms,
-        dropShape: scene.dropShape,
-        layers: scene.layers.map((layer) => ({
-          blend: layer.blend,
-          body: layer.body,
-          customUniforms: layer.customUniforms,
-          textures: toPlanTextures(layer.textures),
-        })),
-        reason: scene.reason,
-        replayable: scene.replayable,
-        textures: toPlanTextures(scene.textures),
-        usesDrop: scene.usesDrop,
-      };
-    } else {
-      entry.replay = {
-        customUniforms: [],
-        layers: [],
-        reason: "composition.tsx unavailable",
-        replayable: false,
-      };
-    }
-  } catch {
+  if (composition.status === "read") {
+    const { scene } = composition;
+    entry.replay = {
+      bloom: scene.bloom,
+      body: scene.body,
+      customUniforms: scene.customUniforms,
+      dropShape: scene.dropShape,
+      layers: scene.layers.map((layer) => ({
+        blend: layer.blend,
+        body: layer.body,
+        customUniforms: layer.customUniforms,
+        textures: toPlanTextures(layer.textures),
+      })),
+      reason: scene.reason,
+      replayable: scene.replayable,
+      textures: toPlanTextures(scene.textures),
+      usesDrop: scene.usesDrop,
+    };
+  } else {
     entry.replay = {
       customUniforms: [],
       layers: [],
-      reason: "composition.tsx fetch failed",
+      reason:
+        composition.status === "failed"
+          ? "composition.tsx fetch failed"
+          : "composition.tsx unavailable",
       replayable: false,
     };
   }

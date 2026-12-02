@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { waitUntil } from "cloudflare:workers";
 import { expo } from "@better-auth/expo";
 import { betterAuth, type Auth, type BetterAuthOptions } from "better-auth";
@@ -154,8 +154,13 @@ function isUniqueViolation(error: unknown): boolean {
 async function autoSubscribeAtSignup(email: string, ctx: unknown): Promise<void> {
   try {
     const { subscribeToNewsletter } = await import("./newsletter");
+    const request = requestFromHookContext(ctx);
 
-    await subscribeToNewsletter({ email }, requestFromHookContext(ctx));
+    await subscribeToNewsletter(
+      { email },
+      request,
+      async () => (await getPublicSession(request))?.id,
+    );
   } catch (error) {
     console.error("auto-subscribe at sign-up failed", error);
   }
@@ -536,10 +541,4 @@ export function requireJsonMutation(request: Request, user: PublicUser): Respons
   }
 
   return undefined;
-}
-
-export function hashRequestPart(value: string | null | undefined): string | undefined {
-  const normalized = value?.trim();
-
-  return normalized ? createHash("sha256").update(normalized).digest("hex") : undefined;
 }

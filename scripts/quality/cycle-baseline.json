@@ -114,20 +114,6 @@
       "id": "dc1:circular-dependency:edaff01d935d8d89",
       "issue": 1970,
       "files": ["apps/web/src/lib/server/anchor.ts", "apps/web/src/lib/server/track-work.ts"]
-    },
-    {
-      "id": "dc1:circular-dependency:dbe4cbcaa4adba06",
-      "issue": 1972,
-      "files": ["apps/web/src/lib/server/newsletter.ts", "apps/web/src/lib/server/public-auth.ts"]
-    },
-    {
-      "id": "dc1:circular-dependency:0660d3fbf60ce9ac",
-      "issue": 1972,
-      "files": [
-        "apps/web/src/lib/server/newsletter.ts",
-        "apps/web/src/lib/server/rate-limit.ts",
-        "apps/web/src/lib/server/public-auth.ts"
-      ]
     }
   ]
 }
