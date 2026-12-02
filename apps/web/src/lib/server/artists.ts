@@ -6,7 +6,7 @@ import { publicTrackOk, publicTrackWhere } from "../../db/public-track-visibilit
 import { type ArtistSocialPlatform, ARTIST_SOCIAL_PLATFORMS } from "../artist-socials";
 import { SIMILAR_ARTISTS_LIMIT, listSimilarArtistNeighbours } from "./artist-dossier";
 import { validateSocialUrlForPlatform } from "./artist-resolution";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { bioBypassColumns } from "./bio-review";
 import { restaleCatalogueRankStatements } from "./catalogue-rank-restale";
 import { getDb, typedRows } from "./db";

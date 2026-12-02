@@ -16,7 +16,18 @@
 # THE BASE: oven/bun on Debian trixie, DIGEST-PINNED so a cached layer can never sit on a
 # silently-drifted base. hermes-pin-drift.sh reads the bun pin from the tag on the FROM line
 # and, on a safe same-major bump, rewrites the tag together with its re-resolved digest.
-FROM oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa
+FROM oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa AS hermes-base
+
+FROM hermes-base AS sweep-bundles
+WORKDIR /build
+COPY apps/web/scripts/ apps/web/scripts/
+COPY apps/web/src/lib/ apps/web/src/lib/
+COPY docs/agents/hermes/scripts/ docs/agents/hermes/scripts/
+RUN bun build --target=bun --external @libsql/client docs/agents/hermes/scripts/device-mirror.ts --outfile=/bundles/device-mirror.ts \
+ && bun build --target=bun apps/web/scripts/derive-device-db.ts --outfile=/bundles/derive-device-db.ts \
+ && bun build --target=bun docs/agents/hermes/scripts/backup-sweep.ts --outfile=/bundles/backup-sweep.ts
+
+FROM hermes-base
 
 # Node + npm — Claude Code installs through npm and runs on node, and the audit agent drives
 # the repo's node tooling. Copied from the matching Debian-trixie node image so the binary
@@ -261,31 +272,11 @@ RUN arch="$(uname -m)" \
 # workspace package does not exist on the box), and clip-drip-sweep.sh (an un-deployed cron). Keep
 # provision-rave-03.sh — it is NOT operator-only: render-conductor.sh execs it as a sibling
 # (`$SCRIPT_DIR/provision-rave-03.sh`) on a render-box cold start, so the render timer needs it
-# baked here too. The two device-mirror development shims and the backup sweep's db-dump shim are
-# overwritten immediately afterward by their canonical modules from apps/web; this keeps the box
-# scripts self-contained without duplicating the device whitelist, the anchored-cut SQL, or the
-# dump format. The complete local deriver is copied under its repository-relative tree because its
-# imports deliberately share those same canonical files.
+# baked here too.
 # World-readable + exec so the non-root hermes user runs them.
 COPY docs/agents/hermes/scripts/ /opt/hermes-scripts/
-COPY apps/web/src/lib/catalogue-eligibility.ts \
-     apps/web/scripts/lib/device-db-schema.ts \
-     /opt/hermes-scripts/
-COPY apps/web/src/lib/server/db-dump.ts /opt/hermes-scripts/db-dump.ts
-# The device deriver is baked under its REPOSITORY-RELATIVE tree, because its imports reach
-# sideways into apps/web (`../../src/lib/...`) and only that tree shape resolves them. Every file
-# in its import closure is listed here, and device-bake-closure.test.ts walks that closure against
-# this list so a new import fails the PR instead of the box's hourly device-mirror run. The flat
-# /opt/hermes-scripts copy is a shim onto this tree rather than a second copy of the deriver, so a
-# relative import can never resolve against /opt/hermes-scripts/../../ (that is `/`).
-COPY apps/web/scripts/derive-device-db.ts /opt/hermes-device/apps/web/scripts/derive-device-db.ts
-COPY apps/web/scripts/lib/device-db-derivation.ts \
-     apps/web/scripts/lib/device-db-schema.ts \
-     /opt/hermes-device/apps/web/scripts/lib/
-COPY apps/web/src/lib/catalogue-eligibility.ts /opt/hermes-device/apps/web/src/lib/catalogue-eligibility.ts
-COPY apps/web/src/lib/server/artist-visibility.ts /opt/hermes-device/apps/web/src/lib/server/artist-visibility.ts
-RUN printf '%s\n' 'export * from "/opt/hermes-device/apps/web/scripts/lib/device-db-derivation";' \
-      >/opt/hermes-scripts/device-db-derivation.ts
+COPY --from=sweep-bundles /bundles/device-mirror.ts /bundles/backup-sweep.ts /opt/hermes-scripts/
+COPY --from=sweep-bundles /bundles/derive-device-db.ts /opt/hermes-device/apps/web/scripts/derive-device-db.ts
 ENV DEVICE_DERIVE_SCRIPT=/opt/hermes-device/apps/web/scripts/derive-device-db.ts
 RUN rm -f /opt/hermes-scripts/*.test.ts \
           /opt/hermes-scripts/bunfig.toml \

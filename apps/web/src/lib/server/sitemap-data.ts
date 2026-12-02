@@ -36,7 +36,7 @@ import {
   maxArtistSitemapLastmod,
   parseArtistsJson,
 } from "./artists";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { getDb, typedRows } from "./db";
 import {
   countPublicIndexableGalaxies,

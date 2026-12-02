@@ -13,7 +13,7 @@ import {
   materializeSelectedTrackIdsSql,
   selectDeviceRowsSql,
 } from "./device-db-derivation";
-import { DEVICE_DB_COLUMNS, DEVICE_SOURCE_TABLES } from "./device-db-schema";
+import { DEVICE_DB_COLUMNS, DEVICE_SOURCE_TABLES } from "../../src/lib/device-db-schema";
 
 let db: Client;
 

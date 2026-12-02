@@ -4,7 +4,7 @@ import { Data, Effect, Schedule } from "effect";
 import { runServerEffect } from "./effect/runtime";
 import { publicTrackWhere } from "../../db/public-track-visibility";
 import { parseArtistsJson } from "./artists";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { getDb, typedRow, typedRows } from "./db";
 import { readOptionalEnv } from "./env";
 import { renderFollowDigestEmail, type FollowDigestRelease } from "./follow-digest-email";

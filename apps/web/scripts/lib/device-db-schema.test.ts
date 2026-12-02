@@ -7,7 +7,7 @@ import {
   DEVICE_DB_COLUMNS,
   DEVICE_SOURCE_TABLES,
   DEVICE_SYNC_META_COLUMNS,
-} from "./device-db-schema";
+} from "../../src/lib/device-db-schema";
 
 const LIVE_TABLES = [tracks, findings, artists, labels, albums, trackArtists] as const;
 

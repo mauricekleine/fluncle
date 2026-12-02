@@ -1,4 +1,4 @@
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { getDb } from "./db";
 import { logEvent } from "./log";
 
