@@ -16,6 +16,14 @@
         "patterns": ["apps/web/scripts/**"]
       },
       {
+        "name": "cli-entry",
+        "patterns": ["apps/cli/src/cli.ts"]
+      },
+      {
+        "name": "cli-catalogue-requests",
+        "patterns": ["apps/cli/src/commands/admin-catalogue.ts"]
+      },
+      {
         "name": "track-work",
         "patterns": ["apps/web/src/lib/server/track-work.ts"]
       },
@@ -115,6 +123,10 @@
       {
         "from": "track-work",
         "allow": ["web-admin-auth-and-storage", "catalogue", "due-work", "web-and-hermes-runtime"]
+      },
+      {
+        "allow": [],
+        "from": "cli-entry"
       }
     ]
   }
