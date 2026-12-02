@@ -76,13 +76,10 @@ async function dispatch(request: Request): Promise<Response> {
   }
 
   const cachePolicy = edgeCachePolicyFor(url.pathname, url.search);
+  const isPublicHtmlPage = isPublicHtmlPagePath(url.pathname);
   const acceptsHtml = acceptHeaderAdmitsHtml(request.headers.get("accept"));
 
-  if (
-    isPublicHtmlPagePath(url.pathname) &&
-    (request.method === "GET" || request.method === "HEAD") &&
-    !acceptsHtml
-  ) {
+  if (isPublicHtmlPage && (request.method === "GET" || request.method === "HEAD") && !acceptsHtml) {
     return Response.json(
       {
         code: "not_acceptable",
@@ -93,6 +90,15 @@ async function dispatch(request: Request): Promise<Response> {
     );
   }
 
+  const canTranslateTransientFailure = cachePolicy !== undefined || isPublicHtmlPage;
+  const render = async () =>
+    withTransientDatabaseFailure(
+      request,
+      await handler.fetch(request),
+      canTranslateTransientFailure,
+    );
+
+  let response: Response;
   if (
     cachePolicy &&
     !subdomainSurfaceRoute(url.hostname) &&
@@ -100,27 +106,19 @@ async function dispatch(request: Request): Promise<Response> {
     !hasAdminCookie(request) &&
     (cachePolicy.contentType !== "text/html" || acceptsHtml)
   ) {
-    const cached = await withEdgeCache(
-      request,
-      async () => withTransientDatabaseFailure(request, await handler.fetch(request)),
-      cachePolicy,
-    );
+    response = await withEdgeCache(request, render, cachePolicy);
+  } else {
+    response = await render();
 
-    const located = appendOnionLocation(cached, url);
-
-    return url.pathname === "/" ? appendAgentLinkHeaders(located) : located;
-  }
-
-  let response = withTransientDatabaseFailure(request, await handler.fetch(request));
-
-  if (
-    isPublicHtmlPagePath(url.pathname) &&
-    hasAdminCookie(request) &&
-    response.headers.get("content-type")?.includes("text/html") &&
-    !response.headers.has("cache-control")
-  ) {
-    response = new Response(response.body, response);
-    response.headers.set("Cache-Control", "private, no-store");
+    if (
+      isPublicHtmlPage &&
+      hasAdminCookie(request) &&
+      response.headers.get("content-type")?.includes("text/html") &&
+      !response.headers.has("cache-control")
+    ) {
+      response = new Response(response.body, response);
+      response.headers.set("Cache-Control", "private, no-store");
+    }
   }
 
   const located = appendOnionLocation(response, url);

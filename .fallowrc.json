@@ -3,9 +3,35 @@
   "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"],
   "boundaries": {
     "zones": [
-      { "name": "due-work", "patterns": ["apps/web/src/lib/server/due-work-*.ts"] },
-      { "name": "catalogue", "patterns": ["apps/web/src/lib/server/catalogue.ts"] }
+      {
+        "name": "due-work",
+        "patterns": ["apps/web/src/lib/server/due-work-*.ts"]
+      },
+      {
+        "name": "catalogue",
+        "patterns": ["apps/web/src/lib/server/catalogue.ts"]
+      },
+      {
+        "name": "newsletter-and-rate-limit",
+        "patterns": [
+          "apps/web/src/lib/server/newsletter.ts",
+          "apps/web/src/lib/server/rate-limit.ts"
+        ]
+      },
+      {
+        "name": "public-auth",
+        "patterns": ["apps/web/src/lib/server/public-auth.ts"]
+      }
     ],
-    "rules": [{ "from": "due-work", "allow": [] }]
+    "rules": [
+      {
+        "from": "due-work",
+        "allow": []
+      },
+      {
+        "from": "newsletter-and-rate-limit",
+        "allow": []
+      }
+    ]
   }
 }
