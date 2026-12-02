@@ -2,14 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import {
   type ArchiveAffinity,
-  catalogueRankCorpusForTrack,
   capturePriorityFor,
   diversifyRanked,
   type DiversitySignals,
   DUPLICATE_CAPTURE_TIER,
+} from "./catalogue";
+import {
+  catalogueRankCorpusForTrack,
   qualifiedArtistsDigest,
   rankCorpus,
-} from "./catalogue";
+} from "./catalogue-rank-state";
 
 const KRAKOTA_ID = "artist-krakota";
 

@@ -1584,7 +1584,7 @@ const DOMINANT_REGRESSION_EXTRA_VITEST_PATHS = [
   "src/lib/server/due-work-cutover-consumers.test.ts",
   "src/lib/server/due-work-finding-bio-cutover.integration.test.ts",
   "src/lib/server/due-work-image-cutovers.integration.test.ts",
-  "src/lib/server/due-work-vendor-core-cutover.integration.test.ts",
+  "src/lib/server/catalogue-vendor-core-cutover.integration.test.ts",
   "src/lib/server/health-receipt-cutover.integration.test.ts",
 ] as const;
 

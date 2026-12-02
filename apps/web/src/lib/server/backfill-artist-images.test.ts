@@ -27,7 +27,7 @@ vi.mock("./db", async () => {
   };
 });
 
-vi.mock("./due-work-cutover", () => ({ isDueWorkCutoverEnabled: async () => false }));
+vi.mock("./due-work-cutover", () => ({ isTrackWorkDueCutoverEnabled: async () => false }));
 
 vi.mock("./artist-images", () => ({ fetchArtistImages }));
 
