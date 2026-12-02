@@ -3,16 +3,16 @@ import { env } from "cloudflare:workers";
 
 import { type ApiHandlers, aliasHandlers } from "../-alias";
 import {
-  jsonError,
-  requireAdmin,
-  requireAdminMutationOrigin,
-  requireOperator,
-} from "../../../lib/server/env";
-import {
   apiErrorResponse,
+  jsonError,
   requireParam,
   trackNotFoundResponse,
 } from "../../../lib/server/http-errors";
+import {
+  requireAdmin,
+  requireAdminMutationOrigin,
+  requireOperator,
+} from "../../../lib/server/admin-auth";
 import {
   archivePreviewForTrack,
   getPreviewArchiveMetadata,

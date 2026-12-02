@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { type ApiHandlers, aliasHandlers } from "./-alias";
 import { parseChatRequest, streamChat } from "../../lib/server/chat";
-import { jsonError } from "../../lib/server/env";
+import { jsonError } from "../../lib/server/http-errors";
 import { requireJsonMutation, requirePublicUser } from "../../lib/server/public-auth";
 import { enforceRateLimit } from "../../lib/server/rate-limit";
 

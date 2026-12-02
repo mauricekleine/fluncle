@@ -1,6 +1,11 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { signOauthHandoff, signOauthState } from "./env";
-import { handoffUrl, mintHandoffTicket, readHandoffTicket } from "./oauth-handoff";
+import {
+  handoffUrl,
+  mintHandoffTicket,
+  readHandoffTicket,
+  signOauthHandoff,
+} from "./oauth-handoff";
+import { signOauthState } from "./oauth-state";
 
 const SESSION_SECRET = "test-session-secret-oauth-handoff";
 
@@ -24,6 +29,16 @@ describe("readHandoffTicket", () => {
     ] as const) {
       expect(await readHandoffTicket(await mintHandoffTicket(purpose))).toBe(purpose);
     }
+  });
+
+  it("accepts a ticket in the v1 signing format", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-22T12:00:00.000Z"));
+
+    const ticket =
+      "eyJpYXQiOjE3ODIxMjk2MDAwMDAsInB1cnBvc2UiOiJ5b3V0dWJlLWF1dGgifQ.j-Epb7Sp2xNwlSUHlbYTvYmwuEXkI-uC-P1WkcOqZLw";
+
+    expect(await readHandoffTicket(ticket)).toBe("youtube-auth");
   });
 
   it("refuses a missing, empty, or garbage ticket", async () => {

@@ -5,6 +5,7 @@ import { basename, join, relative } from "node:path";
 const SERVER_DIR = import.meta.dirname;
 
 const SETTINGS_INVENTORY = {
+  "admin-auth.ts": ["admin_grant_epoch"],
   "anchor-apify.ts": [
     "anchor_apify_daily_rows",
     "anchor_apify_disabled_at",
@@ -31,7 +32,6 @@ const SETTINGS_INVENTORY = {
   "crawl-cutover.ts": ["crawl_box_fetch_enabled", "crawl_due_cutover_enabled"],
   "crawl-plausibility.ts": ["crawl_plausibility_hold_enabled"],
   "due-work-cutover.ts": ["track_work_due_cutover_enabled"],
-  "env.ts": ["admin_grant_epoch"],
   "follow-digest.ts": ["follow_digest_paused"],
   "frontier-playlist.ts": ["frontier.minting"],
   "health-receipt-cutover.ts": ["health_snapshot_receipts_enabled"],
