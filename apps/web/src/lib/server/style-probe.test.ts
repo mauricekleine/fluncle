@@ -10,10 +10,15 @@ vi.mock("./db", async (importOriginal) => {
   return { ...actual, getDb: async () => ({ execute }) };
 });
 
+vi.mock("./sonar-config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sonar-config")>()),
+  isSonarSonicEnabled,
+}));
+
 vi.mock("./sonar", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sonar")>();
 
-  return { ...actual, isSonarSonicEnabled, searchSonar };
+  return { ...actual, searchSonar };
 });
 
 import { rankTrackIdsByProbe, STYLE_FUTURE_EXCLUDE_CAP } from "./style-probe";

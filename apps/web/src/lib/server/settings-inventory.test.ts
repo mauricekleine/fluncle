@@ -44,7 +44,7 @@ const SETTINGS_INVENTORY = {
   ],
   "public-projection-cutover.ts": ["public_projection_cutover_enabled"],
   "publish-advance.ts": ["publish_advance_paused"],
-  "sonar.ts": [
+  "sonar-config.ts": [
     "sonar_artists_enabled",
     "sonar_log_enabled",
     "sonar_mix_enabled",

@@ -16,6 +16,18 @@
         "patterns": ["apps/web/scripts/**"]
       },
       {
+        "name": "public-sonar-track-callers",
+        "patterns": [
+          "apps/web/src/lib/server/search.ts",
+          "apps/web/src/lib/server/track-page.ts",
+          "apps/web/src/lib/server/style-probe.ts"
+        ]
+      },
+      {
+        "name": "raw-sonar",
+        "patterns": ["apps/web/src/lib/server/sonar.ts"]
+      },
+      {
         "name": "cli-entry",
         "patterns": ["apps/cli/src/cli.ts"]
       },
@@ -101,7 +113,9 @@
           "due-work",
           "catalogue",
           "anchor-resolver",
-          "track-work"
+          "track-work",
+          "public-sonar-track-callers",
+          "raw-sonar"
         ]
       },
       {
@@ -127,6 +141,11 @@
       {
         "allow": [],
         "from": "cli-entry"
+      },
+      {
+        "from": "public-sonar-track-callers",
+        "allowTypeOnly": ["raw-sonar"],
+        "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime"]
       }
     ]
   }
