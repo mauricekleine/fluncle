@@ -17,7 +17,7 @@ import {
   type DeviceSourceTable,
   deviceDbClosureChecksSql,
   quoteDeviceDbIdentifier,
-} from "./device-db-derivation";
+} from "../../../../apps/web/src/lib/device-db-schema";
 import {
   runDatabaseAdmissionPhaseAsync,
   stopDatabaseAdmissionPhases,

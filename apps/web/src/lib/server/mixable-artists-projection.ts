@@ -1,6 +1,6 @@
 import { type MixArtist } from "@fluncle/contracts";
 import { type Client } from "@libsql/client/web";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { typedRows } from "./db";
 
 export const MIXABLE_ARTISTS_PROJECTION_STATE_KEY = "mixable_artists_projection_v1_state";

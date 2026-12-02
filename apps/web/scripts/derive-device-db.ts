@@ -11,20 +11,20 @@ import {
   createDeviceTableSql,
   type DeviceDbCut,
   type DeviceDbSqliteColumn,
-  DEVICE_DB_INDEXES,
-  deviceDbClosureChecksSql,
   insertDeviceTableSql,
   materializeSelectedTrackIdsSql,
-  quoteDeviceDbIdentifier,
   selectDeviceRowsSql,
 } from "./lib/device-db-derivation";
 import {
   DEVICE_DB_COLUMNS,
+  DEVICE_DB_INDEXES,
   DEVICE_DB_SCHEMA_VERSION,
   DEVICE_SOURCE_TABLES,
   DEVICE_SYNC_META_COLUMNS,
   type DeviceSourceTable,
-} from "./lib/device-db-schema";
+  deviceDbClosureChecksSql,
+  quoteDeviceDbIdentifier,
+} from "../src/lib/device-db-schema";
 
 export type DerivationArgs = {
   cut: DeviceDbCut;

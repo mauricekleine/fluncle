@@ -16,7 +16,7 @@ import {
 import { parseArtistsJson } from "./artists";
 import { bestAlbumCoverUrl } from "../media";
 import { hasPreviewSource } from "../track-preview";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { getDb, typedRows } from "./db";
 import { dedupeByRecordingIdentity, type RecordingIdentity } from "./track-match";
 import { type CatalogueTrackItem, getGraphFindingsByIds } from "./tracks";

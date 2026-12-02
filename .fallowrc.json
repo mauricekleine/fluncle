@@ -4,6 +4,37 @@
   "boundaries": {
     "zones": [
       {
+        "name": "web-and-hermes-tests",
+        "patterns": [
+          "apps/web/src/**/*.test.*",
+          "apps/web/src/lib/server/integration-db.ts",
+          "docs/agents/hermes/scripts/**/*.test.*"
+        ]
+      },
+      {
+        "name": "web-scripts",
+        "patterns": ["apps/web/scripts/**"]
+      },
+      {
+        "name": "note-and-logbook",
+        "patterns": ["apps/web/src/lib/server/note.ts", "apps/web/src/lib/server/logbook.ts"]
+      },
+      {
+        "name": "observation-generation",
+        "patterns": ["apps/web/src/lib/server/observation.ts"]
+      },
+      {
+        "name": "newsletter-and-rate-limit",
+        "patterns": [
+          "apps/web/src/lib/server/newsletter.ts",
+          "apps/web/src/lib/server/rate-limit.ts"
+        ]
+      },
+      {
+        "name": "public-auth",
+        "patterns": ["apps/web/src/lib/server/public-auth.ts"]
+      },
+      {
         "name": "admin-tracks-orpc",
         "patterns": ["apps/web/src/lib/server/orpc/admin-tracks.ts"]
       },
@@ -20,25 +51,6 @@
           "apps/web/src/lib/server/observation-rejections.ts",
           "apps/web/src/lib/server/observation-render.ts"
         ]
-      },
-      {
-        "name": "newsletter-and-rate-limit",
-        "patterns": [
-          "apps/web/src/lib/server/newsletter.ts",
-          "apps/web/src/lib/server/rate-limit.ts"
-        ]
-      },
-      {
-        "name": "public-auth",
-        "patterns": ["apps/web/src/lib/server/public-auth.ts"]
-      },
-      {
-        "name": "note-and-logbook",
-        "patterns": ["apps/web/src/lib/server/note.ts", "apps/web/src/lib/server/logbook.ts"]
-      },
-      {
-        "name": "observation-generation",
-        "patterns": ["apps/web/src/lib/server/observation.ts"]
       },
       {
         "name": "web-runtime-env",
@@ -59,20 +71,38 @@
       {
         "name": "catalogue",
         "patterns": ["apps/web/src/lib/server/catalogue.ts"]
+      },
+      {
+        "name": "web-and-hermes-runtime",
+        "patterns": ["apps/web/src/**", "docs/agents/hermes/scripts/**"]
       }
     ],
     "rules": [
       {
-        "allow": ["track-editorial"],
-        "from": "admin-tracks-orpc"
+        "from": "web-and-hermes-runtime",
+        "allow": [
+          "web-and-hermes-runtime",
+          "web-and-hermes-tests",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-admin-auth-and-storage",
+          "web-runtime-env",
+          "due-work",
+          "catalogue",
+          "note-and-logbook",
+          "observation-generation"
+        ]
       },
       {
         "from": "newsletter-and-rate-limit",
-        "allow": []
+        "allow": ["web-and-hermes-runtime", "web-and-hermes-tests"]
       },
       {
-        "from": "note-and-logbook",
-        "allow": ["web-admin-auth-and-storage"]
+        "from": "admin-tracks-orpc",
+        "allow": ["track-editorial", "web-and-hermes-runtime", "web-and-hermes-tests"]
       },
       {
         "from": "web-runtime-env",
@@ -80,7 +110,11 @@
       },
       {
         "from": "due-work",
-        "allow": ["web-admin-auth-and-storage"]
+        "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime"]
+      },
+      {
+        "from": "note-and-logbook",
+        "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime"]
       }
     ]
   }
