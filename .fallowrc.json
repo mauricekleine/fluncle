@@ -39,6 +39,18 @@
           "apps/web/src/lib/server/observation-rejections.ts",
           "apps/web/src/lib/server/observation-render.ts"
         ]
+      },
+      {
+        "name": "web-runtime-env",
+        "patterns": ["apps/web/src/lib/server/env.ts"]
+      },
+      {
+        "name": "web-admin-auth-and-storage",
+        "patterns": [
+          "apps/web/src/lib/server/admin-auth.ts",
+          "apps/web/src/lib/server/db.ts",
+          "apps/web/src/lib/server/settings.ts"
+        ]
       }
     ],
     "rules": [
@@ -53,6 +65,10 @@
       {
         "allow": ["track-editorial"],
         "from": "admin-tracks-orpc"
+      },
+      {
+        "from": "web-runtime-env",
+        "allow": []
       }
     ]
   }

@@ -1,4 +1,6 @@
-import { hasBearerHeader, signOauthHandoff, verifyOauthHandoff } from "./env";
+import { hasBearerHeader } from "./admin-auth";
+import { deriveSigningSubkey, signWithKey, verifyWithKey } from "./auth-signing";
+import { readEnv } from "./env";
 import { apiErrorResponse } from "./http-errors";
 import { buildInstagramAuthUrl, instagramRedirectUri } from "./instagram";
 import { buildMixcloudAuthUrl, mixcloudRedirectUri } from "./mixcloud";
@@ -26,6 +28,21 @@ export type OauthConnectPurpose = keyof typeof HANDOFF_FLOWS;
 
 function isConnectPurpose(value: unknown): value is OauthConnectPurpose {
   return typeof value === "string" && Object.hasOwn(HANDOFF_FLOWS, value);
+}
+
+const OAUTH_HANDOFF_MAX_AGE_MS = 10 * 60 * 1000;
+const OAUTH_HANDOFF_KEY_LABEL = "fluncle/oauth-handoff/v1";
+
+async function oauthHandoffSigningKey(): Promise<Buffer> {
+  return deriveSigningSubkey(await readEnv("ADMIN_SESSION_SECRET"), OAUTH_HANDOFF_KEY_LABEL);
+}
+
+export async function signOauthHandoff(payload: Record<string, string | number>): Promise<string> {
+  return signWithKey(await oauthHandoffSigningKey(), payload);
+}
+
+async function verifyOauthHandoff(token: string): Promise<Record<string, unknown>> {
+  return verifyWithKey(await oauthHandoffSigningKey(), token, OAUTH_HANDOFF_MAX_AGE_MS);
 }
 
 export async function mintHandoffTicket(purpose: OauthConnectPurpose): Promise<string> {

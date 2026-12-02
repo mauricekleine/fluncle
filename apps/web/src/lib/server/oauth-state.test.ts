@@ -1,10 +1,10 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { verifyState } from "./env";
 import {
   clearedStateCookie,
   mintOauthState,
   stateCookieName,
   stateIsBoundToThisBrowser,
+  verifyState,
 } from "./oauth-state";
 
 const SESSION_SECRET = "test-session-secret-oauth-state";

@@ -2,7 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { type ApiHandlers, aliasHandlers } from "../-alias";
 import { parseChatRequest, streamChat } from "../../../lib/server/chat";
-import { jsonError, requireAdmin, requireAdminMutationOrigin } from "../../../lib/server/env";
+import { jsonError } from "../../../lib/server/http-errors";
+import { requireAdmin, requireAdminMutationOrigin } from "../../../lib/server/admin-auth";
 
 export const serverHandlers: ApiHandlers = {
   POST: async ({ request }) => {

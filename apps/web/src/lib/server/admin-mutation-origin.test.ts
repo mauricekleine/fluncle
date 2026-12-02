@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ADMIN_COOKIE_NAME, ADMIN_GRANT_EPOCH_KEY, requireAdminMutationOrigin } from "./env";
+import { ADMIN_COOKIE_NAME, ADMIN_GRANT_EPOCH_KEY, requireAdminMutationOrigin } from "./admin-auth";
 import {
   AGENT_TOKEN,
   apiUrl,

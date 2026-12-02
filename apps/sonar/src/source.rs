@@ -651,7 +651,7 @@ mod tests {
     use tempfile::tempdir;
 
     use crate::artifact::{canonical_payload, ValidatedBatch, ValidatedEvent, ValidatedOperation};
-    use crate::consumer::{published, Consumer};
+    use crate::consumer::Consumer;
     use crate::decode::BLOB_LEN;
     use crate::index::TrackMeta;
     use crate::replica::{Replica, SourceCentroid, SourceRevision, SourceTrack};
@@ -1405,12 +1405,12 @@ mod tests {
         fake.bump_each_status.store(true, Ordering::SeqCst);
         fake.tracks.lock().unwrap().insert("a".into(), track);
         let (worker, task) = start(fake).await;
-        let app = AppState::from_snapshot(published(&original), "secret".into());
+        let app = AppState::from_snapshot((&original).into(), "secret".into());
         let consumer =
             Consumer::with_source(worker.api.clone(), Source::Worker(worker), store, 10, 10)
                 .unwrap();
         consumer.reconcile_local(&app).await.unwrap();
-        let served = app.snapshot.load();
+        let served = app.snapshot();
         assert!(served.baseline_seq > 3);
         assert_eq!(served.tracks.len(), 1);
         assert!(
@@ -1522,18 +1522,15 @@ mod tests {
             .unwrap()
             .insert(old[0].id.clone(), old[0].clone());
         let (worker, task) = start(fake.clone()).await;
-        let app = AppState::from_snapshot(published(&original), "secret".into())
+        let app = AppState::from_snapshot((&original).into(), "secret".into())
             .with_source(SourceMode::Worker);
         let consumer =
             Consumer::with_source(worker.api.clone(), Source::Worker(worker), store, 10, 10)
                 .unwrap();
         consumer.reconcile_local(&app).await.unwrap();
-        assert_eq!(app.snapshot.load().tracks.len(), 1);
+        assert_eq!(app.snapshot().tracks.len(), 1);
         assert!(fake.checkpoint_calls.load(Ordering::SeqCst) > 0);
-        assert_eq!(
-            app.rebuild_cause.load(Ordering::SeqCst),
-            crate::server::RebuildCause::ReconcileGuard as u64
-        );
+        assert_eq!(app.rebuild_cause(), "reconcile_guard");
         task.abort();
     }
 
@@ -1609,7 +1606,7 @@ mod tests {
         fake.reregister_on_listing.store(true, Ordering::SeqCst);
         fake.tracks.lock().unwrap().insert("a".into(), old);
         let (worker, task) = start(fake).await;
-        let app = AppState::from_snapshot(published(&original), "secret".into())
+        let app = AppState::from_snapshot((&original).into(), "secret".into())
             .with_source(SourceMode::Worker);
         let consumer =
             Consumer::with_source(worker.api.clone(), Source::Worker(worker), store, 10, 10)
@@ -1668,7 +1665,7 @@ mod tests {
         fake.reregister_on_second_status
             .store(true, Ordering::SeqCst);
         let (worker, task) = start(fake).await;
-        let app = AppState::from_snapshot(published(&original), "secret".into());
+        let app = AppState::from_snapshot((&original).into(), "secret".into());
         let consumer = Consumer::new(worker.api.clone(), replica, store, 10, 10).unwrap();
         assert!(consumer
             .reconcile_local(&app)
@@ -1822,14 +1819,14 @@ mod tests {
             .unwrap()
             .insert("a".into(), track("a", 1, true, 1.0));
         let (worker, task) = start(fake.clone()).await;
-        let app = AppState::from_snapshot(published(&original), "secret".into());
+        let app = AppState::from_snapshot((&original).into(), "secret".into());
         let consumer =
             Consumer::with_source(worker.api.clone(), Source::Worker(worker), store, 10, 10)
                 .unwrap();
         fake.fail_centroid_listing.store(true, Ordering::SeqCst);
         assert!(consumer.reconcile_local(&app).await.is_err());
         assert_eq!(
-            app.snapshot.load().artifact_digest,
+            app.snapshot().artifact_digest,
             original.manifest.artifact_digest
         );
         assert_eq!(
@@ -1846,7 +1843,7 @@ mod tests {
         fake.bad_centroid_schema.store(true, Ordering::SeqCst);
         assert!(consumer.reconcile_local(&app).await.is_err());
         assert_eq!(
-            app.snapshot.load().artifact_digest,
+            app.snapshot().artifact_digest,
             original.manifest.artifact_digest
         );
         task.abort();
@@ -1881,7 +1878,7 @@ mod tests {
             .unwrap()
             .insert("a".into(), replica_track.clone());
         let (worker, task) = start(fake.clone()).await;
-        let app = AppState::from_snapshot(published(&original), "secret".into())
+        let app = AppState::from_snapshot((&original).into(), "secret".into())
             .with_source(SourceMode::Shadow);
         let consumer = Consumer::with_source(
             worker.api.clone(),

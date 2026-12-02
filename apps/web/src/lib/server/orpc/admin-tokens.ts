@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import { revokeAdminGrants } from "../env";
+import { revokeAdminGrants } from "../admin-auth";
 import { lastfmGetSession, lastfmGetToken } from "../lastfm";
 import { getMixcloudAccessToken } from "../mixcloud";
 import { adminAuth, operatorGuard } from "../orpc-auth";

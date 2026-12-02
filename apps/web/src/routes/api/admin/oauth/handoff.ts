@@ -1,12 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { type ApiHandlers, aliasHandlers } from "../../-alias";
-import {
-  ADMIN_COOKIE_NAME,
-  jsonError,
-  readCookie,
-  verifyAdminGrant,
-} from "../../../../lib/server/env";
-import { apiErrorResponse } from "../../../../lib/server/http-errors";
+import { hasValidAdminCookie } from "../../../../lib/server/admin-auth";
+import { apiErrorResponse, jsonError } from "../../../../lib/server/http-errors";
 import { providerRedirect, readHandoffTicket } from "../../../../lib/server/oauth-handoff";
 
 export const serverHandlers: ApiHandlers = {
@@ -19,7 +14,7 @@ export const serverHandlers: ApiHandlers = {
       return jsonError(400, "invalid_handoff", "This connect link is expired or invalid");
     }
 
-    if (!(await verifyAdminGrant(readCookie(request.headers.get("cookie"), ADMIN_COOKIE_NAME)))) {
+    if (!(await hasValidAdminCookie(request))) {
       return new Response(null, {
         headers: { Location: `/admin/login?handoff=${encodeURIComponent(token)}` },
         status: 302,
