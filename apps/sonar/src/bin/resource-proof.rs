@@ -18,7 +18,6 @@ use serde_json::{json, Value as JsonValue};
 use sonar::artifact::{
     sha256_hex, SonarPayload, ValidatedBatch, ValidatedEvent, ValidatedOperation,
 };
-use sonar::consumer::published;
 use sonar::decode::BLOB_LEN;
 use sonar::index::TrackMeta;
 use sonar::replica::Replica;
@@ -208,7 +207,7 @@ async fn run_profile(profile: Profile) -> Result<JsonValue> {
         .await?;
     let initial_window = single_window(initial_started_at, millis(initial_started));
     let initial_digest = initial.manifest.artifact_digest.clone();
-    let app = AppState::from_snapshot(published(&initial), "resource-proof".into());
+    let app = AppState::from_snapshot((&initial).into(), "resource-proof".into());
     drop(initial);
     let rss_after_initial = peak_rss_bytes()?;
 
@@ -229,20 +228,20 @@ async fn run_profile(profile: Profile) -> Result<JsonValue> {
         let candidate = delta_store.apply_batch(&delta, now_unix()).await?;
         apply_samples.push(millis(delta_started));
 
-        let held = (sample == 0).then(|| app.snapshot.load_full());
+        let held = (sample == 0).then(|| app.snapshot());
         let publish_started = Instant::now();
-        app.publish(published(&candidate))?;
+        app.publish((&candidate).into())?;
         publish_samples.push(millis(publish_started));
         if let Some(old_snapshot) = held {
             overlap_rss_bytes = peak_rss_bytes()?;
-            third_publish_refused = app.publish(published(&candidate)).is_err();
+            third_publish_refused = app.publish((&candidate).into()).is_err();
             if !third_publish_refused {
                 bail!(
                     "third generation publish was accepted while the retired generation was held"
                 );
             }
             drop(old_snapshot);
-            app.publish(published(&candidate))
+            app.publish((&candidate).into())
                 .context("publishing after retired generation release")?;
         }
         delta_store
@@ -274,7 +273,7 @@ async fn run_profile(profile: Profile) -> Result<JsonValue> {
             diagnose_parity(&delta_state_path, &source_path).await?
         );
     }
-    app.publish(published(&rebuilt))?;
+    app.publish((&rebuilt).into())?;
     drop(changed);
     let rss_after_full_rebuild = peak_rss_bytes()?;
     rebuild_store.checkpoint_truncate().await?;
@@ -296,7 +295,7 @@ async fn run_profile(profile: Profile) -> Result<JsonValue> {
     if !recovery_parity {
         bail!("corruption recovery digest diverged from the full local rebuild");
     }
-    app.publish(published(&recovered))?;
+    app.publish((&recovered).into())?;
     recovered_store.checkpoint_truncate().await?;
     let recovery_sizes = file_sizes(&rebuild_state_path)?;
     let rss_after_recovery = peak_rss_bytes()?;

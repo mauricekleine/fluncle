@@ -2017,7 +2017,7 @@ mod tests {
         assert!(migrated.staged_manifest().await.unwrap().is_none());
 
         let app = std::sync::Arc::new(crate::server::AppState::from_snapshot(
-            crate::consumer::published(&stored),
+            (&stored).into(),
             "secret".into(),
         ));
         let response = tower::ServiceExt::oneshot(
