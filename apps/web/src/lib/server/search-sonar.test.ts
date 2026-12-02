@@ -173,6 +173,17 @@ describe("rankTracksByVector — the sonar route (dark)", () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
+  it("flag ON but Sonar unavailable: returns the explicit sentinel without a vector fallback", async () => {
+    isSonarSonicEnabled.mockResolvedValue(true);
+    searchSonar.mockResolvedValue(null);
+    execute.mockResolvedValue({ rows: [row("t9")] });
+
+    const hits = await rankTracksByVector(PROBE, NO_FILTERS, undefined, 5);
+
+    expect(hits).toBeNull();
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])(
     "reports unavailable when only one Sonar pool is unavailable (has_finding: %s)",
     async (unavailableFindings) => {
