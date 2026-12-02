@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const enforceRateLimit = vi.fn<(input: { action: string }) => Promise<Response | undefined>>();
 const consumeRateLimit = vi.fn<(input: { action: string; bucket: string }) => Promise<boolean>>();
 
-vi.mock("./rate-limit", () => ({
+vi.mock("./rate-limit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./rate-limit")>()),
   consumeRateLimit: (input: { action: string; bucket: string }) => consumeRateLimit(input),
   enforceRateLimit: (input: { action: string }) => enforceRateLimit(input),
 }));

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { runWithDatabaseRequestScope } from "./database-request-scope";
 import { noteTransientDatabaseFailure } from "./db";
+import { edgeCachePolicyFor, isPublicHtmlPagePath } from "./edge-cache";
 import { withTransientDatabaseFailure } from "./transient-failure";
 
 describe("withTransientDatabaseFailure", () => {
@@ -14,14 +15,16 @@ describe("withTransientDatabaseFailure", () => {
   ] as const)(
     "rewrites %s %s errors with status %s and preserves the body and headers",
     async (path, method, status) => {
+      const request = new Request(`https://www.fluncle.com${path}`, { method });
       const response = runWithDatabaseRequestScope(() => {
         noteTransientDatabaseFailure();
         return withTransientDatabaseFailure(
-          new Request(`https://www.fluncle.com${path}`, { method }),
+          request,
           new Response("render error", {
             headers: { "Cache-Control": "public", "content-type": "text/html", "x-test": "kept" },
             status,
           }),
+          isEligible(request),
         );
       });
       expect(response.status).toBe(503);
@@ -49,12 +52,13 @@ describe("withTransientDatabaseFailure", () => {
         noteTransientDatabaseFailure();
       }
       const response = new Response("original", { status });
-      expect(
-        withTransientDatabaseFailure(
-          new Request(`https://www.fluncle.com${path}`, { method }),
-          response,
-        ),
-      ).toBe(response);
+      const request = new Request(`https://www.fluncle.com${path}`, { method });
+      expect(withTransientDatabaseFailure(request, response, isEligible(request))).toBe(response);
     });
   });
 });
+
+function isEligible(request: Request): boolean {
+  const { pathname, search } = new URL(request.url);
+  return edgeCachePolicyFor(pathname, search) !== undefined || isPublicHtmlPagePath(pathname);
+}

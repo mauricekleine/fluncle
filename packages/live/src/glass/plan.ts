@@ -1,5 +1,5 @@
+import { readPlanArtifacts } from "../plan-artifacts.ts";
 import { type Scene } from "./scene-extract.ts";
-import { extractScene, resolveSceneTextureUrls } from "./scene-extract.ts";
 
 export type PlanEntry = {
   logId: string;
@@ -64,70 +64,31 @@ export async function buildPlan(): Promise<PlanEntry[]> {
   const vehicleMap = await fetchVehicleMap();
   const out = await Promise.all(
     tracklist.map(async (t): Promise<PlanEntry> => {
-      let palette: unknown = null;
-      let seed: number | null = null;
-      let title = t.title ?? "";
-      let artists = t.artists ?? [];
-      let foundAt: string | null = null;
-      let durationMs: number | null = t.durationMs ?? null;
-      let artworkUrl: string | null = null;
-      try {
-        const r = await fetch(`https://found.fluncle.com/${t.logId}/props.json`);
-        if (r.ok) {
-          const p = (await r.json()) as {
-            palette?: unknown;
-            seed?: number;
-            track?: {
-              title?: string;
-              artists?: string[];
-              discoveredAt?: string;
-              durationMs?: number;
-              artworkUrl?: string;
+      const { props, scenePalette, composition } = await readPlanArtifacts(
+        "https://found.fluncle.com",
+        t.logId,
+      );
+      const replay: Scene =
+        composition.status === "read"
+          ? composition.scene
+          : {
+              customUniforms: [],
+              layers: [],
+              reason: "composition.tsx unavailable",
+              replayable: false,
+              textures: [],
+              usesDrop: false,
             };
-          };
-          palette = p.palette ?? null;
-          seed = p.seed ?? null;
-          title = p.track?.title ?? title;
-          artists = p.track?.artists ?? artists;
-          foundAt = p.track?.discoveredAt ?? null;
-          durationMs = p.track?.durationMs ?? durationMs;
-          artworkUrl = p.track?.artworkUrl ?? null;
-        }
-      } catch {}
-      let scenePalette: string[] | undefined;
-      try {
-        const sr = await fetch(`https://found.fluncle.com/${t.logId}/scene.json`);
-        if (sr.ok) {
-          const sc = (await sr.json()) as { palette?: string[] };
-          if (Array.isArray(sc.palette) && sc.palette.length >= 4) {
-            scenePalette = sc.palette;
-          }
-        }
-      } catch {}
-      let replay: Scene = {
-        customUniforms: [],
-        layers: [],
-        reason: "composition.tsx unavailable",
-        replayable: false,
-        textures: [],
-        usesDrop: false,
-      };
-      try {
-        const cr = await fetch(`https://found.fluncle.com/${t.logId}/composition.tsx`);
-        if (cr.ok) {
-          replay = resolveSceneTextureUrls(extractScene(await cr.text()), t.logId, artworkUrl);
-        }
-      } catch {}
       return {
-        artists,
-        durationMs,
-        foundAt,
+        artists: props?.track?.artists ?? t.artists ?? [],
+        durationMs: props?.track?.durationMs ?? t.durationMs ?? null,
+        foundAt: props?.track?.discoveredAt ?? null,
         logId: t.logId,
-        palette,
+        palette: props?.palette ?? null,
         replay,
         scenePalette,
-        seed,
-        title,
+        seed: props?.seed ?? null,
+        title: props?.track?.title ?? t.title ?? "",
         videoVehicle: vehicleMap[t.logId] ?? null,
       };
     }),
