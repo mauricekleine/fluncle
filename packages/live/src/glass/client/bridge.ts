@@ -3,6 +3,43 @@ import { type ShowCommand, type ShowState } from "../../contract.ts";
 
 export type BridgeStatus = "off" | "connecting" | "live";
 
+export type LocalDisplayControls = {
+  blackout: boolean;
+  intensity: number;
+  lastOperatorRev: number;
+};
+
+export function applyOperatorSnapshot(
+  current: LocalDisplayControls,
+  snapshot: ShowState,
+): { next: LocalDisplayControls; changed: boolean } {
+  if (snapshot.operatorControl?.authorized !== true) {
+    return { changed: false, next: current };
+  }
+  const rev = snapshot.operatorControl.rev;
+  if (!Number.isFinite(rev) || rev <= current.lastOperatorRev) {
+    return { changed: false, next: current };
+  }
+  let blackout = current.blackout;
+  let intensity = current.intensity;
+  let changed = false;
+  if (blackout !== snapshot.blackout) {
+    blackout = snapshot.blackout;
+    changed = true;
+  }
+  if (Number.isFinite(snapshot.intensity)) {
+    const nextIntensity = Math.min(1.6, Math.max(0.4, snapshot.intensity));
+    if (Math.abs(intensity - nextIntensity) > 1e-3) {
+      intensity = nextIntensity;
+      changed = true;
+    }
+  }
+  return {
+    changed,
+    next: { blackout, intensity, lastOperatorRev: rev },
+  };
+}
+
 type MelCommand = { cmd: "mel"; t: number; frame: number[]; rms?: number };
 type OutboundCommand = ShowCommand | MelCommand;
 
@@ -18,8 +55,10 @@ export class BridgeClient {
   onState: ((s: ShowState) => void) | null = null;
   onStatus: ((s: BridgeStatus) => void) | null = null;
 
-  constructor(host = "localhost", port: number = BRIDGE_PORT) {
-    this.url = `ws://${host}:${port}${BRIDGE_WS_PATH}`;
+  constructor(host = "localhost", port: number = BRIDGE_PORT, token?: string | null) {
+    const trimmed = token?.trim();
+    const query = trimmed && trimmed.length > 0 ? `?token=${encodeURIComponent(trimmed)}` : "";
+    this.url = `ws://${host}:${port}${BRIDGE_WS_PATH}${query}`;
   }
 
   private setStatus(s: BridgeStatus): void {

@@ -86,6 +86,8 @@ export type ShowState = {
 
   blackout: boolean;
 
+  operatorControl?: { authorized: boolean; rev: number };
+
   current?: { logId: string; title: string; artists: string[] };
 };
 

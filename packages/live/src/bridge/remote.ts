@@ -117,10 +117,15 @@ export const REMOTE_HTML = `<!doctype html><html lang="en"><head>
   var ws=null, connected=false, plan=[];
   function send(cmd){ if(ws&&ws.readyState===1){ ws.send(JSON.stringify(cmd)); } }
 
-  // ---- WebSocket to /state on this same origin ----
+  var params = new URLSearchParams(location.search);
+  var urlToken = params.get("token");
+  var token = urlToken || (function(){ try{ return sessionStorage.getItem("fluncle-bridge-token") || ""; }catch(e){ return ""; } })();
+  if(urlToken){ try{ sessionStorage.setItem("fluncle-bridge-token", urlToken); }catch(e){} }
+
   function connect(){
     var proto = location.protocol==="https:"?"wss:":"ws:";
-    ws = new WebSocket(proto+"//"+location.host+"/state");
+    var query = token ? ("?token=" + encodeURIComponent(token)) : "";
+    ws = new WebSocket(proto+"//"+location.host+"/state"+query);
     ws.onopen=function(){ connected=true; $("offline").classList.remove("show"); };
     ws.onclose=function(){ connected=false; $("offline").classList.add("show"); setTimeout(connect,1200); };
     ws.onerror=function(){ try{ws.close()}catch(e){} };

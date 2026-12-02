@@ -1,13 +1,7 @@
 import { type ShowState } from "../../contract.ts";
 import { type BloomConfig } from "../glsl-runtime.ts";
 import { DEFAULT_BLOOM } from "../glsl-runtime.ts";
-import {
-  FlashLimiter,
-  FlashMonitor,
-  isSaturatedRed,
-  redValue,
-  relativeLuminance,
-} from "../flash-limiter.ts";
+import { PreBlitFlashGuard, sameFrameRedProxy } from "../flash-limiter.ts";
 import {
   bindingsByGroup,
   GROUP_LABEL,
@@ -18,7 +12,7 @@ import {
 import { DropDetector, DropEnvelope } from "../drop-envelope.ts";
 import { type Scene } from "../scene-extract.ts";
 import { settleGain } from "../settle.ts";
-import { BridgeClient } from "./bridge.ts";
+import { applyOperatorSnapshot, BridgeClient } from "./bridge.ts";
 import { Dsp, MIC_CONSTRAINTS } from "./dsp.ts";
 import { GlassPipeline } from "./pipeline.ts";
 
@@ -146,16 +140,14 @@ try {
   err("WebGL2 init failed: " + (e as Error).message);
   throw e;
 }
+const PARAMS = new URLSearchParams(location.search);
+const settleGuardOn = !PARAMS.has("noSettle");
+const traceOn = PARAMS.has("trace");
+let traceLastMs = 0;
+
 const dsp = new Dsp();
-const limiter = new FlashLimiter();
-const monitor = new FlashMonitor();
-const quadrantMonitors = [
-  new FlashMonitor(),
-  new FlashMonitor(),
-  new FlashMonitor(),
-  new FlashMonitor(),
-];
-const bridge = new BridgeClient();
+const flashGuard = new PreBlitFlashGuard();
+const bridge = new BridgeClient(undefined, undefined, PARAMS.get("token"));
 
 const dropEnv = new DropEnvelope();
 const dropDetector = new DropDetector();
@@ -194,15 +186,8 @@ let replayExpectedLenMs = 300000;
 let bloomEnabled = true;
 let currentBloom: BloomConfig | null = null;
 let worldStatus = "world: —";
-let outputTripCooldownUntilMs = 0;
-let lastReadbackLum: number | null = null;
-let lastReadbackRed: { value: number; saturated: boolean } | null = null;
 let smokeResult = "not run";
-
-const PARAMS = new URLSearchParams(location.search);
-const settleGuardOn = !PARAMS.has("noSettle");
-const traceOn = PARAMS.has("trace");
-let traceLastMs = 0;
+let lastOperatorRev = 0;
 
 function foundStr(iso: string | null): string {
   if (!iso) {
@@ -537,45 +522,15 @@ function updateSilenceHold(a: ReturnType<typeof dsp.update>, nowMs: number): voi
   silenceHold = false;
 }
 
-const OUTPUT_TRIP_COOLDOWN_MS = 1500;
-
 function updateOutputMonitor(nowMs: number): void {
   const sample = pipeline.pollReadback();
   if (!sample) {
     return;
   }
-  const [mr, mg, mb] = sample.mean;
-  lastReadbackLum = relativeLuminance(mr, mg, mb);
-  lastReadbackRed = {
-    saturated: isSaturatedRed(mr, mg, mb),
-    value: redValue(mr, mg, mb),
-  };
-
-  let tripped = false;
-  let maxGeneral = 0;
-  let maxRed = 0;
-
-  const globalMeasurement = monitor.push(nowMs, mr, mg, mb);
-  maxGeneral = Math.max(maxGeneral, globalMeasurement.general);
-  maxRed = Math.max(maxRed, globalMeasurement.red);
-  if (globalMeasurement.tripped) {
-    tripped = true;
-  }
-
-  for (let q = 0; q < 4; q++) {
-    const [qr, qg, qb] = sample.quadrants[q];
-    const qm = quadrantMonitors[q].push(nowMs, qr, qg, qb);
-    maxGeneral = Math.max(maxGeneral, qm.general);
-    maxRed = Math.max(maxRed, qm.red);
-    if (qm.tripped) {
-      tripped = true;
-    }
-  }
-
-  if (tripped) {
-    outputTripCooldownUntilMs = nowMs + OUTPUT_TRIP_COOLDOWN_MS;
+  const verdict = flashGuard.recordReadback(nowMs, sample);
+  if (verdict.tripped) {
     console.warn(
-      `[flash] output-side trip at ${nowMs.toFixed(0)}ms (general ${maxGeneral}, red ${maxRed}) → holding`,
+      `[flash] output-side trip at ${nowMs.toFixed(0)}ms (general ${verdict.maxGeneral}, red ${verdict.maxRed}) → holding`,
     );
   }
 }
@@ -596,20 +551,13 @@ function frame(): void {
 
   updateOutputMonitor(nowMs);
 
-  const fallbackLum = Math.min(1, (0.2 + a.energy * 0.55 + a.kick * 0.2) * intensity);
-  const limiterLum = lastReadbackLum !== null ? Math.min(1, lastReadbackLum) : fallbackLum;
-  const accentR = palCur[6];
-  const accentG = palCur[7];
-  const accentB = palCur[8];
-  const redProxy = lastReadbackRed ?? {
-    saturated: isSaturatedRed(accentR, accentG, accentB),
-    value: redValue(accentR, accentG, accentB) * limiterLum,
-  };
-  const fr = limiter.push(nowMs, limiterLum, redProxy);
-  const rg = intensity * fr.scalar;
+  const driveLum = Math.min(1, (0.2 + a.energy * 0.55 + a.kick * 0.2) * intensity);
+  const redProxy = sameFrameRedProxy(replayActive ? palCurR : palCur, driveLum);
+  const guard = flashGuard.evaluate(nowMs, driveLum, redProxy);
+  const rg = intensity * guard.audioScalar;
   const cl = (x: number): number => Math.min(1, Math.max(0, x * rg));
 
-  const outputCooling = nowMs < outputTripCooldownUntilMs;
+  const outputCooling = guard.backstopActive;
   const holdTarget = blackoutEngaged || manualHold || silenceHold || outputCooling ? 1 : 0;
   holdCur += (holdTarget - holdCur) * (1 - Math.exp(-dtSec / 0.27));
 
@@ -713,11 +661,12 @@ function frame(): void {
         }
       : null,
     bloomCfg,
+    guard.blitGain,
   );
 
   if (traceOn && arriveMs > 0 && nowMs - arriveMs <= 6000 && nowMs - traceLastMs >= 100) {
     traceLastMs = nowMs;
-    const ls = limiter.status(nowMs);
+    const ls = flashGuard.status(nowMs);
     const it0 = pipeline.debugIntegrators()[0] ?? null;
     console.log(
       "[trace] " +
@@ -778,17 +727,18 @@ function updateHud(): void {
     const nx = PLAN[(pointer + 1) % PLAN.length];
     planLine = `track ${pointer + 1}/${PLAN.length} · ${PLAN[pointer].title}  → next ${nx.title}`;
   }
+  const nowMs = performance.now();
+  const ls = flashGuard.status(nowMs);
   const rest = blackoutEngaged
     ? "BLACKOUT"
     : manualHold
       ? "holding"
       : silenceHold
         ? "silence-hold"
-        : performance.now() < outputTripCooldownUntilMs
+        : ls.backstopActive
           ? "flash-hold"
           : "live";
-  const ls = limiter.status(performance.now());
-  const limiterLine = `limiter: armed · gen ${ls.generalCount}/3 red ${ls.redCount}/3 · eases ${ls.eases} · out-trips ${monitor.tripCount}`;
+  const limiterLine = `limiter: armed · gen ${ls.generalCount}/3 red ${ls.redCount}/3 · eases ${ls.eases} · out-trips ${ls.outputTrips}`;
   const bridgeLine = `bridge: ${bridge.status}  ·  smoke: ${smokeResult}`;
   hi.textContent =
     planLine +
@@ -841,23 +791,21 @@ async function loadPlan(): Promise<void> {
 
 bridge.onState = (s: ShowState): void => {
   applyBridgePointer(s.plan.pointer);
-  let changed = false;
-  if (blackoutEngaged !== s.blackout) {
-    blackoutEngaged = s.blackout;
-    changed = true;
-  }
-  if (Number.isFinite(s.intensity)) {
-    const nextIntensity = Math.min(1.6, Math.max(0.4, s.intensity));
-    if (Math.abs(intensity - nextIntensity) > 1e-3) {
-      intensity = nextIntensity;
-      changed = true;
-    }
-  }
-  if (changed) {
+  const applied = applyOperatorSnapshot(
+    { blackout: blackoutEngaged, intensity, lastOperatorRev },
+    s,
+  );
+  lastOperatorRev = applied.next.lastOperatorRev;
+  if (applied.changed) {
+    blackoutEngaged = applied.next.blackout;
+    intensity = applied.next.intensity;
     updateHud();
   }
 };
 bridge.onStatus = (s): void => {
+  if (s === "off") {
+    lastOperatorRev = 0;
+  }
   if (s === "live" && lastPlanSource === "local") {
     void loadPlan();
   }

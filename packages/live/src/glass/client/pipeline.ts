@@ -8,6 +8,7 @@ import {
   BLOOM_COMPOSITE_FRAG,
   buildReplayFragmentSource,
   buildReplayVertexSource,
+  FINAL_BLIT_FRAG,
   FRAG,
 } from "../glsl-runtime.ts";
 import { type CustomU, type SceneLayer } from "../scene-extract.ts";
@@ -126,6 +127,7 @@ export class GlassPipeline {
   private pBase!: Program;
   private pCross!: Program;
   private pBlit!: Program;
+  private pFinalBlit!: Program;
   private pBright!: Program;
   private pBlur!: Program;
   private pBloomComposite!: Program;
@@ -270,6 +272,7 @@ export class GlassPipeline {
     this.pBase = this.link(FRAG, "base");
     this.pCross = this.link(CROSSFADE_FRAG, "crossfade");
     this.pBlit = this.link(BLIT_FRAG, "blit");
+    this.pFinalBlit = this.link(FINAL_BLIT_FRAG, "final-blit");
     this.pBright = this.link(BLOOM_BRIGHT_FRAG, "bloom-bright");
     this.pBlur = this.link(BLOOM_BLUR_FRAG, "bloom-blur");
     this.pBloomComposite = this.link(BLOOM_COMPOSITE_FRAG, "bloom-composite");
@@ -540,6 +543,7 @@ export class GlassPipeline {
     base: BaseFrameInputs,
     replay: { active: boolean; fade: number; inputs: ReplayFrameInputs } | null,
     bloom: BloomConfig | null,
+    outputGain = 1,
   ): void {
     const gl = this.gl;
     const now = performance.now();
@@ -603,18 +607,22 @@ export class GlassPipeline {
       });
     }
 
-    this.pass(this.pBlit, null, this.w, this.h, () => {
-      this.bindTex(0, this.fboFinal, this.pBlit, "u_tex");
-      gl.uniform2f(this.u(this.pBlit, "u_res"), this.w, this.h);
+    const finalGain = clamp01(outputGain);
+
+    this.pass(this.pFinalBlit, null, this.w, this.h, () => {
+      this.bindTex(0, this.fboFinal, this.pFinalBlit, "u_tex");
+      gl.uniform2f(this.u(this.pFinalBlit, "u_res"), this.w, this.h);
+      gl.uniform1f(this.u(this.pFinalBlit, "u_gain"), finalGain);
     });
 
     if (this.frameCount % 3 === 0) {
       gl.bindTexture(gl.TEXTURE_2D, this.fboFinal.tex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.generateMipmap(gl.TEXTURE_2D);
-      this.pass(this.pBlit, this.fboSmall, 16, 16, () => {
-        this.bindTex(0, this.fboFinal, this.pBlit, "u_tex");
-        gl.uniform2f(this.u(this.pBlit, "u_res"), 16, 16);
+      this.pass(this.pFinalBlit, this.fboSmall, 16, 16, () => {
+        this.bindTex(0, this.fboFinal, this.pFinalBlit, "u_tex");
+        gl.uniform2f(this.u(this.pFinalBlit, "u_res"), 16, 16);
+        gl.uniform1f(this.u(this.pFinalBlit, "u_gain"), finalGain);
       });
       gl.bindTexture(gl.TEXTURE_2D, this.fboFinal.tex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -896,6 +904,7 @@ export class GlassPipeline {
     this.deleteProgram(this.pBase);
     this.deleteProgram(this.pCross);
     this.deleteProgram(this.pBlit);
+    this.deleteProgram(this.pFinalBlit);
     this.deleteProgram(this.pBright);
     this.deleteProgram(this.pBlur);
     this.deleteProgram(this.pBloomComposite);

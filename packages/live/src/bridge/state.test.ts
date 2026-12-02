@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
 import { MEL_BINS, type PlanEntry, type ShowCommand } from "../contract";
+import { applyOperatorSnapshot } from "../glass/client/bridge";
 import { type Fingerprint } from "./matcher";
 import { shapeNormalize } from "./mel";
+import { parseCommand } from "./serve";
 import { createShowState } from "./state";
 
 function frame(seed: number): Float32Array {
@@ -223,5 +225,52 @@ describe("WS never-crash rail at the state boundary", () => {
     const state = createShowState(plan(1), fps([1]), cfg);
     ingestRaw(state, { cmd: "heartbeat", renderFrame: Number.NaN }, 1_000);
     expect(state.heartbeatAgeMs(1_500)).toBe(-1);
+  });
+
+  test("parsed mel rms drives EnergyPrearm across the command boundary even on constant mel shape", () => {
+    const state = createShowState(plan(2), fps([1, 2]), cfg);
+    const flatMel = Array.from({ length: MEL_BINS }, () => 1.0);
+    let sawPrearmed = false;
+    for (let i = 0; i < 120; i++) {
+      const t = i * 100;
+      const rms = i < 40 ? 0.7 : i < 75 ? 0.1 : 0.75;
+      const parsed = parseCommand({ cmd: "mel", frame: flatMel, rms, t });
+      expect(parsed).not.toBeNull();
+      if (parsed) {
+        state.ingest(parsed, t);
+      }
+      if (state.snapshot(t).prearmed) {
+        sawPrearmed = true;
+      }
+    }
+    expect(sawPrearmed).toBe(true);
+  });
+});
+
+describe("applyOperatorSnapshot — glass display authorization gate", () => {
+  test("ignores unauthorized snapshots and stale revisions so local blackout cannot be released", () => {
+    const baseState = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: false });
+    const unauthorizedSnap = baseState.snapshot(0);
+    const localEngaged = { blackout: true, intensity: 0.8, lastOperatorRev: 0 };
+
+    const denied = applyOperatorSnapshot(localEngaged, unauthorizedSnap);
+    expect(denied.changed).toBe(false);
+    expect(denied.next.blackout).toBe(true);
+    expect(denied.next.intensity).toBe(0.8);
+
+    const authState = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: true });
+    const staleSnap = authState.snapshot(0);
+    const staleRes = applyOperatorSnapshot(localEngaged, staleSnap);
+    expect(staleRes.changed).toBe(false);
+    expect(staleRes.next.blackout).toBe(true);
+
+    authState.ingest({ cmd: "blackout", on: false }, 100);
+    authState.ingest({ cmd: "intensity", value: 1.2 }, 100);
+    const authorizedSnap = authState.snapshot(100);
+    const accepted = applyOperatorSnapshot(localEngaged, authorizedSnap);
+    expect(accepted.changed).toBe(true);
+    expect(accepted.next.blackout).toBe(false);
+    expect(accepted.next.intensity).toBe(1.2);
+    expect(accepted.next.lastOperatorRev).toBe(2);
   });
 });

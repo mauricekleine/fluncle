@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { type PlanEntry, type PlanTexture } from "../contract";
-import { type SceneTexture } from "../glass/scene-extract.ts";
+import { type Scene, type SceneTexture } from "../glass/scene-extract.ts";
 import { readPlanArtifacts } from "../plan-artifacts.ts";
 
 function toPlanTextures(textures: SceneTexture[]): PlanTexture[] {
@@ -209,6 +209,27 @@ async function fetchMembersByHandle(handle: string): Promise<PlanMember[] | null
   return members.length > 0 ? members : null;
 }
 
+function toPlanReplay(scene: Scene): NonNullable<PlanEntry["replay"]> {
+  return {
+    bloom: scene.bloom,
+    body: scene.body,
+    customUniforms: scene.customUniforms,
+    dropShape: scene.dropShape,
+    layers: scene.layers.map((layer) => ({
+      blend: layer.blend,
+      body: layer.body,
+      customUniforms: layer.customUniforms,
+      ...(layer.derivatives ? { derivatives: true } : {}),
+      ...(layer.glsl3 ? { glsl3: true } : {}),
+      textures: toPlanTextures(layer.textures),
+    })),
+    reason: scene.reason,
+    replayable: scene.replayable,
+    textures: toPlanTextures(scene.textures),
+    usesDrop: scene.usesDrop,
+  };
+}
+
 async function enrich(member: PlanMember): Promise<PlanEntry> {
   const entry: PlanEntry = {
     artists: member.artists,
@@ -237,25 +258,7 @@ async function enrich(member: PlanMember): Promise<PlanEntry> {
   }
 
   if (composition.status === "read") {
-    const { scene } = composition;
-    entry.replay = {
-      bloom: scene.bloom,
-      body: scene.body,
-      customUniforms: scene.customUniforms,
-      dropShape: scene.dropShape,
-      layers: scene.layers.map((layer) => ({
-        blend: layer.blend,
-        body: layer.body,
-        customUniforms: layer.customUniforms,
-        ...(layer.derivatives ? { derivatives: true } : {}),
-        ...(layer.glsl3 ? { glsl3: true } : {}),
-        textures: toPlanTextures(layer.textures),
-      })),
-      reason: scene.reason,
-      replayable: scene.replayable,
-      textures: toPlanTextures(scene.textures),
-      usesDrop: scene.usesDrop,
-    };
+    entry.replay = toPlanReplay(composition.scene);
   } else {
     entry.replay = {
       customUniforms: [],

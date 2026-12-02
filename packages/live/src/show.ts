@@ -305,22 +305,54 @@ export function filterCaptureSampleRateDevices(
   devices: readonly AudioDevice[],
   targetDeviceName?: string,
 ): AudioDevice[] {
-  if (targetDeviceName && targetDeviceName.trim().length > 0) {
-    const needle = targetDeviceName.trim().toLowerCase();
+  const trimmed = targetDeviceName?.trim();
+  if (trimmed && trimmed.length > 0) {
+    const needle = trimmed.toLowerCase();
     const exact = devices.filter((d) => d.name.trim().toLowerCase() === needle);
     if (exact.length > 0) {
       return exact;
     }
-    const partial = devices.filter((d) => {
+    return devices.filter((d) => {
       const lower = d.name.trim().toLowerCase();
       return lower.includes(needle) || needle.includes(lower);
     });
-    if (partial.length > 0) {
-      return partial;
-    }
   }
-  const preferred = devices.filter((d) => /m-track|usb audio|blackhole/i.test(d.name));
-  return preferred.length > 0 ? preferred : [...devices];
+  return [...devices];
+}
+
+export function evaluateSampleRate(
+  devices: readonly AudioDevice[],
+  targetDeviceName?: string,
+): CheckResult {
+  if (devices.length === 0) {
+    return {
+      note: "sample rate unread — confirm 48 kHz by hand (Audio MIDI Setup)",
+      status: "dark",
+    };
+  }
+  const trimmed = targetDeviceName?.trim();
+  const scoped = filterCaptureSampleRateDevices(devices, trimmed);
+  if (scoped.length === 0) {
+    return {
+      note: `capture device "${trimmed ?? "unknown"}" not matched in System Profiler — sample rate unread; confirm 48 kHz by hand (Audio MIDI Setup)`,
+      status: "dark",
+    };
+  }
+  const off = scoped.filter((d) => d.sampleRate !== REQUIRED_SAMPLE_RATE);
+  if (off.length === 0) {
+    const label =
+      trimmed && trimmed.length > 0
+        ? scoped.length === 1
+          ? scoped[0].name
+          : `${scoped.length} matched capture devices`
+        : "every device";
+    return { note: `${label} reads ${REQUIRED_SAMPLE_RATE / 1000} kHz`, status: "clear" };
+  }
+  const named = off.map((d) => `${d.name} @${d.sampleRate}`).join(", ");
+  return {
+    note: `${named} — set to ${REQUIRED_SAMPLE_RATE} in Audio MIDI Setup (resample crackle risk)`,
+    status: "hold",
+  };
 }
 
 async function checkSampleRate(targetDeviceName?: string): Promise<CheckResult> {
@@ -331,24 +363,7 @@ async function checkSampleRate(targetDeviceName?: string): Promise<CheckResult> 
       status: "dark",
     };
   }
-  const devices = parseAudioDevices(prof.stdout);
-  if (devices.length === 0) {
-    return {
-      note: "sample rate unread — confirm 48 kHz by hand (Audio MIDI Setup)",
-      status: "dark",
-    };
-  }
-  const scoped = filterCaptureSampleRateDevices(devices, targetDeviceName);
-  const off = scoped.filter((d) => d.sampleRate !== REQUIRED_SAMPLE_RATE);
-  if (off.length === 0) {
-    const label = scoped.length === 1 ? scoped[0].name : `${scoped.length} capture devices`;
-    return { note: `${label} reads ${REQUIRED_SAMPLE_RATE / 1000} kHz`, status: "clear" };
-  }
-  const named = off.map((d) => `${d.name} @${d.sampleRate}`).join(", ");
-  return {
-    note: `${named} — set to ${REQUIRED_SAMPLE_RATE} in Audio MIDI Setup (resample crackle risk)`,
-    status: "hold",
-  };
+  return evaluateSampleRate(parseAudioDevices(prof.stdout), targetDeviceName);
 }
 
 async function checkDisk(): Promise<CheckResult> {

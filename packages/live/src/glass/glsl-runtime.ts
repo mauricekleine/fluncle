@@ -243,6 +243,32 @@ void main() {
   gl_FragColor = texture2D(u_tex, uv);
 }`;
 
+export const FINAL_BLIT_FRAG = `precision highp float;
+uniform sampler2D u_tex;
+uniform vec2 u_res;
+uniform float u_gain;
+vec3 srgbToLinear(vec3 c) {
+  vec3 lo = c / 12.92;
+  vec3 hi = pow(max((c + 0.055) / 1.055, vec3(0.0)), vec3(2.4));
+  return mix(lo, hi, step(vec3(0.04045), c));
+}
+vec3 linearToSrgb(vec3 l) {
+  vec3 c = clamp(l, 0.0, 1.0);
+  vec3 lo = c * 12.92;
+  vec3 hi = 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+  return mix(lo, hi, step(vec3(0.0031308), c));
+}
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_res;
+  vec4 texel = texture2D(u_tex, uv);
+  if (u_gain >= 0.9999) {
+    gl_FragColor = texel;
+    return;
+  }
+  vec3 lin = srgbToLinear(clamp(texel.rgb, 0.0, 1.0)) * clamp(u_gain, 0.0, 1.0);
+  gl_FragColor = vec4(linearToSrgb(lin), texel.a);
+}`;
+
 export type BloomConfig = { threshold: number; intensity: number; radius: number };
 export const DEFAULT_BLOOM: BloomConfig = { intensity: 0.35, radius: 1, threshold: 0.78 };
 

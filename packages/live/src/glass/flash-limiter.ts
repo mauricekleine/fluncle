@@ -7,6 +7,49 @@ export function linearizeChannel(c: number): number {
   return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
 }
 
+export function encodeSrgbChannel(linear: number): number {
+  const x = linear <= 0 ? 0 : linear >= 1 ? 1 : linear;
+  return x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
+}
+
+export function applyBlitGain(
+  r: number,
+  g: number,
+  b: number,
+  gain: number,
+): [number, number, number] {
+  const k = gain <= 0 ? 0 : gain >= 1 ? 1 : gain;
+  if (k >= 0.9999) {
+    return [r, g, b];
+  }
+  return [
+    encodeSrgbChannel(linearizeChannel(r) * k),
+    encodeSrgbChannel(linearizeChannel(g) * k),
+    encodeSrgbChannel(linearizeChannel(b) * k),
+  ];
+}
+
+export function sameFrameRedProxy(
+  palette: readonly number[],
+  lum: number,
+): { value: number; saturated: boolean } {
+  const clampedLum = lum <= 0 ? 0 : lum >= 1 ? 1 : lum;
+  let bestValue = 0;
+  let bestSaturated = false;
+  for (let i = 0; i < 4; i++) {
+    const r = palette[i * 3] ?? 0;
+    const g = palette[i * 3 + 1] ?? 0;
+    const b = palette[i * 3 + 2] ?? 0;
+    const rv = redValue(r, g, b) * clampedLum;
+    const sat = isSaturatedRed(r, g, b);
+    if ((sat && !bestSaturated) || (sat === bestSaturated && rv > bestValue)) {
+      bestValue = rv;
+      bestSaturated = sat;
+    }
+  }
+  return { saturated: bestSaturated, value: bestValue };
+}
+
 export function relativeLuminance(r: number, g: number, b: number): number {
   return LUMA_R * linearizeChannel(r) + LUMA_G * linearizeChannel(g) + LUMA_B * linearizeChannel(b);
 }
@@ -271,7 +314,7 @@ export class FlashLimiter {
       this.holdLum = null;
     }
 
-    if (atRedLimit && red && red.saturated) {
+    if (atRedLimit && red) {
       if (this.holdRed === null) {
         this.holdRed = this.lastEmittedRed;
       }
@@ -290,9 +333,8 @@ export class FlashLimiter {
     const eased = holdCapActive && target < 0.9999;
     if (target < this.scalar) {
       this.scalar = target;
-    } else if (atGeneralLimit || atRedLimit) {
-      const safeFloor =
-        this.holdLum !== null && lum > 1e-4 ? Math.min(target, this.holdLum / lum) : target;
+    } else if (atGeneralLimit && this.holdLum !== null && lum > 1e-4) {
+      const safeFloor = Math.min(target, this.holdLum / lum);
       this.scalar = Math.min(target, Math.max(this.scalar + this.recoverPerMs * dt, safeFloor));
     } else {
       this.scalar = Math.min(target, this.scalar + this.recoverPerMs * dt);
@@ -362,6 +404,135 @@ export class FlashMonitor {
       general: gObs.countInWindow,
       red: rObs.countInWindow,
       tripped,
+    };
+  }
+}
+
+export type ReadbackRgbSample = {
+  mean: [number, number, number];
+  quadrants: ReadonlyArray<[number, number, number]>;
+};
+
+export type ReadbackVerdict = {
+  tripped: boolean;
+  maxGeneral: number;
+  maxRed: number;
+};
+
+export type PreBlitGuardResult = {
+  audioScalar: number;
+  blitGain: number;
+  eased: boolean;
+  backstopActive: boolean;
+  general: { count: number; tripAvoided: boolean };
+  red: { count: number; tripAvoided: boolean };
+};
+
+export const OUTPUT_TRIP_COOLDOWN_MS = 1500;
+export const OUTPUT_BACKSTOP_GAIN = 0.25;
+
+export class PreBlitFlashGuard {
+  private readonly limiter = new FlashLimiter();
+  private readonly monitor = new FlashMonitor();
+  private readonly quadrantMonitors = [
+    new FlashMonitor(),
+    new FlashMonitor(),
+    new FlashMonitor(),
+    new FlashMonitor(),
+  ];
+  private backstopUntilMs = Number.NEGATIVE_INFINITY;
+  private readonly cooldownMs: number;
+  private readonly backstopGain: number;
+
+  constructor(opts: { cooldownMs?: number; backstopGain?: number } = {}) {
+    this.cooldownMs = opts.cooldownMs ?? OUTPUT_TRIP_COOLDOWN_MS;
+    this.backstopGain = opts.backstopGain ?? OUTPUT_BACKSTOP_GAIN;
+  }
+
+  reset(): void {
+    this.limiter.reset();
+    this.monitor.reset();
+    for (const qm of this.quadrantMonitors) {
+      qm.reset();
+    }
+    this.backstopUntilMs = Number.NEGATIVE_INFINITY;
+  }
+
+  isBackstopActive(nowMs: number): boolean {
+    return nowMs < this.backstopUntilMs;
+  }
+
+  evaluate(
+    nowMs: number,
+    lum: number,
+    red?: { value: number; saturated: boolean },
+  ): PreBlitGuardResult {
+    const clampedLum = lum <= 0 ? 0 : lum >= 1 ? 1 : lum;
+    const fr = this.limiter.push(nowMs, clampedLum, red);
+    const backstopActive = this.isBackstopActive(nowMs);
+    const blitGain = backstopActive ? Math.min(fr.scalar, this.backstopGain) : fr.scalar;
+    return {
+      audioScalar: fr.scalar,
+      backstopActive,
+      blitGain,
+      eased: fr.eased || backstopActive,
+      general: fr.general,
+      red: fr.red,
+    };
+  }
+
+  recordReadback(nowMs: number, sample: ReadbackRgbSample): ReadbackVerdict {
+    const [mr, mg, mb] = sample.mean;
+    let tripped = false;
+    let maxGeneral = 0;
+    let maxRed = 0;
+
+    const globalMeasurement = this.monitor.push(nowMs, mr, mg, mb);
+    maxGeneral = Math.max(maxGeneral, globalMeasurement.general);
+    maxRed = Math.max(maxRed, globalMeasurement.red);
+    if (globalMeasurement.tripped) {
+      tripped = true;
+    }
+
+    const count = Math.min(sample.quadrants.length, this.quadrantMonitors.length);
+    for (let q = 0; q < count; q++) {
+      const [qr, qg, qb] = sample.quadrants[q];
+      const qm = this.quadrantMonitors[q].push(nowMs, qr, qg, qb);
+      maxGeneral = Math.max(maxGeneral, qm.general);
+      maxRed = Math.max(maxRed, qm.red);
+      if (qm.tripped) {
+        tripped = true;
+      }
+    }
+
+    if (tripped) {
+      this.backstopUntilMs = Math.max(this.backstopUntilMs, nowMs + this.cooldownMs);
+    }
+    return { maxGeneral, maxRed, tripped };
+  }
+
+  get outputTripCount(): number {
+    let total = this.monitor.tripCount;
+    for (const qm of this.quadrantMonitors) {
+      total += qm.tripCount;
+    }
+    return total;
+  }
+
+  status(nowMs: number): {
+    generalCount: number;
+    redCount: number;
+    eases: number;
+    outputTrips: number;
+    backstopActive: boolean;
+  } {
+    const ls = this.limiter.status(nowMs);
+    return {
+      backstopActive: this.isBackstopActive(nowMs),
+      eases: ls.eases,
+      generalCount: ls.generalCount,
+      outputTrips: this.outputTripCount,
+      redCount: ls.redCount,
     };
   }
 }

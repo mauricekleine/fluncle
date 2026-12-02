@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  applyBlitGain,
   DARK_CEILING,
+  encodeSrgbChannel,
   FlashLimiter,
   FlashMonitor,
   GENERAL_DELTA,
@@ -8,9 +10,12 @@ import {
   linearizeChannel,
   MAX_FLASHES_PER_SECOND,
   OpposingPairCounter,
+  OUTPUT_BACKSTOP_GAIN,
+  PreBlitFlashGuard,
   redSaturation,
   redValue,
   relativeLuminance,
+  sameFrameRedProxy,
 } from "./flash-limiter.ts";
 
 describe("relative-luminance math (WCAG, linearized sRGB)", () => {
@@ -272,5 +277,123 @@ describe("FlashLimiter (source-side) eases the 4th flash instead of emitting it"
       }
     }
     expect(minScalar).toBeGreaterThan(0.5);
+  });
+
+  test("red hold anchor tracks neutral frames between saturated red pulses at constant luminance", () => {
+    const redLum = relativeLuminance(1, 0, 0);
+    const neutralCh = encodeSrgbChannel(redLum);
+
+    for (const offsetMs of [0, 168]) {
+      const limiter = new FlashLimiter();
+      const monitor = new FlashMonitor();
+      let maxRed = 0;
+      let maxGeneral = 0;
+      let trips = 0;
+
+      for (let t = 0; t <= 2500; t += 14) {
+        const inRedPulse = (t + offsetMs) % 224 < 56;
+        const r = inRedPulse ? 1 : neutralCh;
+        const g = inRedPulse ? 0 : neutralCh;
+        const b = inRedPulse ? 0 : neutralCh;
+        const lum = relativeLuminance(r, g, b);
+        const res = limiter.push(t, lum, {
+          saturated: isSaturatedRed(r, g, b),
+          value: redValue(r, g, b),
+        });
+        const [er, eg, eb] = applyBlitGain(r, g, b, res.scalar);
+        const m = monitor.push(t, er, eg, eb);
+        maxRed = Math.max(maxRed, m.red);
+        maxGeneral = Math.max(maxGeneral, m.general);
+        if (m.tripped) {
+          trips++;
+        }
+      }
+
+      expect(maxRed).toBeLessThanOrEqual(MAX_FLASHES_PER_SECOND);
+      expect(maxGeneral).toBeLessThanOrEqual(MAX_FLASHES_PER_SECOND);
+      expect(trips).toBe(0);
+      expect(limiter.trips).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("PreBlitFlashGuard — same-frame guard before final blit with readback backstop", () => {
+  test("applyBlitGain scales linear luminance and redValue proportionally in sRGB", () => {
+    const [r, g, b] = applyBlitGain(0.9, 0.3, 0.1, 0.4);
+    expect(relativeLuminance(r, g, b)).toBeCloseTo(relativeLuminance(0.9, 0.3, 0.1) * 0.4, 5);
+    expect(redValue(r, g, b)).toBeCloseTo(redValue(0.9, 0.3, 0.1) * 0.4, 5);
+  });
+
+  test("same-frame pre-blit guard caps a 6 Hz trace at <= 3 flashes/s even with delayed every-third-frame readback", () => {
+    const guard = new PreBlitFlashGuard();
+    const audienceMonitor = new FlashMonitor();
+    const delayQueue: Array<[number, number, number]> = [];
+    let maxGeneral = 0;
+    let trips = 0;
+
+    for (let f = 0; f < 180; f++) {
+      const t = f * (1000 / 60);
+      const phase = Math.floor((t / (1000 / 6 / 2)) % 2);
+      const srgbLevel = phase === 0 ? 0.05 : 0.7;
+      const intendedLum = relativeLuminance(srgbLevel, srgbLevel, srgbLevel);
+
+      if (f % 3 === 0 && delayQueue.length >= 2) {
+        const delayed = delayQueue.shift() ?? [0, 0, 0];
+        guard.recordReadback(t, {
+          mean: delayed,
+          quadrants: [delayed, delayed, delayed, delayed],
+        });
+      }
+
+      const verdict = guard.evaluate(t, intendedLum);
+      const displayed = applyBlitGain(srgbLevel, srgbLevel, srgbLevel, verdict.blitGain);
+      delayQueue.push(displayed);
+
+      const m = audienceMonitor.push(t, displayed[0], displayed[1], displayed[2]);
+      maxGeneral = Math.max(maxGeneral, m.general);
+      if (m.tripped) {
+        trips++;
+      }
+    }
+
+    expect(maxGeneral).toBeLessThanOrEqual(MAX_FLASHES_PER_SECOND);
+    expect(trips).toBe(0);
+    expect(guard.status(3000).eases).toBeGreaterThan(0);
+  });
+
+  test("readback backstop clamps blitGain immediately when an unguided shader strobes", () => {
+    const guard = new PreBlitFlashGuard({ backstopGain: OUTPUT_BACKSTOP_GAIN, cooldownMs: 1500 });
+    let lastTripAt = -1;
+
+    for (let i = 0; i < 12; i++) {
+      const t = i * 100;
+      const level = i % 2 === 0 ? 0.1 : 0.85;
+      const rgb: [number, number, number] = [level, level, level];
+      const rb = guard.recordReadback(t, { mean: rgb, quadrants: [rgb, rgb, rgb, rgb] });
+      if (rb.tripped) {
+        lastTripAt = t;
+      }
+    }
+
+    expect(lastTripAt).toBeGreaterThanOrEqual(0);
+    const duringCooldown = guard.evaluate(lastTripAt + 50, 0.3);
+    expect(duringCooldown.backstopActive).toBe(true);
+    expect(duringCooldown.blitGain).toBeLessThanOrEqual(OUTPUT_BACKSTOP_GAIN);
+
+    const afterCooldown = guard.evaluate(lastTripAt + 1600, 0.3);
+    expect(afterCooldown.backstopActive).toBe(false);
+    expect(afterCooldown.blitGain).toBeGreaterThan(OUTPUT_BACKSTOP_GAIN);
+  });
+
+  test("sameFrameRedProxy detects saturated red from active palette stops", () => {
+    const redPalette = [0.03, 0.03, 0.03, 1, 0, 0, 0.9, 0.7, 0.1, 0.95, 0.9, 0.8];
+    const proxy = sameFrameRedProxy(redPalette, 0.5);
+    expect(proxy.saturated).toBe(true);
+    expect(proxy.value).toBeCloseTo(0.5, 5);
+
+    const neutralPalette = [0.03, 0.03, 0.03, 0.4, 0.4, 0.4, 0.6, 0.6, 0.6, 0.8, 0.8, 0.8];
+    const neutralProxy = sameFrameRedProxy(neutralPalette, 0.5);
+    expect(neutralProxy.saturated).toBe(false);
+    expect(neutralProxy.value).toBe(0);
   });
 });

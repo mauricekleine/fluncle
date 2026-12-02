@@ -10,6 +10,7 @@ import {
   buildMelFilters,
   computeMelFrame,
   DspProcessor,
+  spectralRms,
 } from "./dsp";
 
 const SR = 48000;
@@ -130,7 +131,17 @@ describe("computeMelFrame — area-normalized log-mel aligned with bridge/mel", 
     for (let i = 0; i < bridgeFrame.length; i++) {
       cosine += bridgeFrame[i] * clientFrame[i];
     }
-    expect(cosine).toBeGreaterThan(0.9);
+    expect(cosine).toBeGreaterThan(0.95);
+  });
+
+  test("area normalization and 100x log gain match independent analytical expectation on a flat spectrum", () => {
+    const flatMinus20Db = new Float32Array(SLOW / 2).fill(-20);
+    const frame = computeMelFrame(flatMinus20Db, SR, SLOW, filters);
+    const expected = Math.log1p(0.1 * 100);
+    expect(frame[2]).toBeCloseTo(expected, 5);
+    expect(frame[20]).toBeCloseTo(expected, 5);
+    expect(frame[39]).toBeCloseTo(expected, 5);
+    expect(Math.abs(frame[39] - frame[2])).toBeLessThan(1e-5);
   });
 
   test("reads ONLY the buffer it is given (independent of any fast-path state)", () => {
@@ -205,5 +216,29 @@ describe("DspProcessor — dt invariance and independent snare/kick/beat signals
     }
     expect(silent.beatPulse).toBeLessThan(0.05);
     expect(silent.downbeatPulse).toBeLessThan(0.05);
+  });
+
+  test("rms is measured before adaptive peak normalization and stays low on sustained quiet signal", () => {
+    const proc = new DspProcessor();
+    const quietToneSlow = bumpSpectrum(SLOW, 180, 40, -40);
+    const quietToneFast = bumpSpectrum(2048, 180, 40, -40);
+    const loudToneSlow = bumpSpectrum(SLOW, 180, 40, -16);
+    const loudToneFast = bumpSpectrum(2048, 180, 40, -16);
+
+    const expectedQuietRms = spectralRms(quietToneSlow);
+    const expectedLoudRms = spectralRms(loudToneSlow);
+    expect(expectedLoudRms).toBeGreaterThan(expectedQuietRms * 5);
+
+    let last = proc.update(quietToneSlow, quietToneFast, SR, 0, SLOW, 2048);
+    for (let t = 50; t <= 30_000; t += 50) {
+      last = proc.update(quietToneSlow, quietToneFast, SR, t, SLOW, 2048);
+    }
+    expect(last.energy).toBeGreaterThan(0.5);
+    expect(last.rms).toBeCloseTo(expectedQuietRms, 5);
+    expect(last.rms).toBeLessThan(0.15);
+
+    const loud = proc.update(loudToneSlow, loudToneFast, SR, 30_050, SLOW, 2048);
+    expect(loud.rms).toBeCloseTo(expectedLoudRms, 5);
+    expect(loud.rms).toBeGreaterThan(last.rms * 5);
   });
 });

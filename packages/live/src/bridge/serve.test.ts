@@ -2,7 +2,16 @@ import { describe, expect, test } from "bun:test";
 
 import { type PlanEntry } from "../contract";
 import { type AdminAuth } from "./plan";
-import { parseCommand, parsePlanArg, selectVjIndex, shouldFingerprintFullSong } from "./serve";
+import {
+  extractOperatorToken,
+  ingestAuthorizedCommand,
+  isOperatorAuthorized,
+  parseCommand,
+  parsePlanArg,
+  selectVjIndex,
+  shouldFingerprintFullSong,
+} from "./serve";
+import { createShowState } from "./state";
 import { type ShuffleBag, type VjTransition } from "./vj";
 
 describe("parsePlanArg", () => {
@@ -76,11 +85,27 @@ describe("parseCommand (the WS never-crash rail)", () => {
     expect(parseCommand({ cmd: "heartbeat", renderFrame: Number.NaN })).toBeNull();
   });
 
-  test("mel requires a finite timestamp and an array frame (length is state.ts's job)", () => {
+  test("mel requires a finite timestamp and an array frame and preserves finite rms", () => {
     expect(parseCommand({ cmd: "mel", frame: [1, 2, 3], t: 0 })).toEqual({
       cmd: "mel",
       frame: [1, 2, 3],
       t: 0,
+    });
+    expect(parseCommand({ cmd: "mel", frame: [1, 2, 3], rms: 0.6, t: 100 })).toEqual({
+      cmd: "mel",
+      frame: [1, 2, 3],
+      rms: 0.6,
+      t: 100,
+    });
+    expect(parseCommand({ cmd: "mel", frame: [1, 2, 3], rms: Number.NaN, t: 100 })).toEqual({
+      cmd: "mel",
+      frame: [1, 2, 3],
+      t: 100,
+    });
+    expect(parseCommand({ cmd: "mel", frame: [1, 2, 3], rms: "0.6", t: 100 })).toEqual({
+      cmd: "mel",
+      frame: [1, 2, 3],
+      t: 100,
     });
     expect(parseCommand({ cmd: "mel", t: 0 })).toBeNull();
     expect(parseCommand({ cmd: "mel", frame: [1, 2, 3] })).toBeNull();
@@ -93,6 +118,77 @@ describe("parseCommand (the WS never-crash rail)", () => {
     expect(parseCommand("advance")).toBeNull();
     expect(parseCommand({ cmd: "explode" })).toBeNull();
     expect(parseCommand({})).toBeNull();
+  });
+});
+
+describe("operator authorization boundary (LAN peer blackout/intensity protection)", () => {
+  const token = "op-secret-token-1234";
+
+  test("rejects unauthenticated LAN peers and cross-origin browser connections", () => {
+    expect(
+      isOperatorAuthorized({ origin: null, remoteAddress: "192.168.1.42", token: null }, token),
+    ).toBe(false);
+    expect(
+      isOperatorAuthorized(
+        { origin: "http://192.168.1.10:4180", remoteAddress: "192.168.1.42", token: "wrong" },
+        token,
+      ),
+    ).toBe(false);
+    expect(
+      isOperatorAuthorized(
+        { origin: "https://evil.example", remoteAddress: "127.0.0.1", token: null },
+        token,
+      ),
+    ).toBe(false);
+  });
+
+  test("authorizes loopback glass/CLI and LAN remotes carrying the operator token", () => {
+    expect(
+      isOperatorAuthorized({ origin: null, remoteAddress: "127.0.0.1", token: null }, token),
+    ).toBe(true);
+    expect(
+      isOperatorAuthorized(
+        { origin: "http://localhost:4173", remoteAddress: "::1", token: null },
+        token,
+      ),
+    ).toBe(true);
+    expect(
+      isOperatorAuthorized(
+        { origin: "http://192.168.1.10:4180", remoteAddress: "192.168.1.42", token },
+        token,
+      ),
+    ).toBe(true);
+  });
+
+  test("extracts operator token from Authorization bearer header or query string", () => {
+    const bearerReq = new Request("http://192.168.1.10:4180/state", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(extractOperatorToken(bearerReq, new URL(bearerReq.url))).toBe(token);
+
+    const queryReq = new Request(`http://192.168.1.10:4180/state?token=${token}`);
+    expect(extractOperatorToken(queryReq, new URL(queryReq.url))).toBe(token);
+  });
+
+  test("unauthorized socket cannot release blackout or alter intensity via command ingestion", () => {
+    const plan: PlanEntry[] = [{ artists: ["A"], logId: "T0", title: "Track 0" }];
+    const state = createShowState(
+      plan,
+      [{ frames: null, logId: "T0" }],
+      {},
+      { operatorAuthorized: true },
+    );
+    expect(ingestAuthorizedCommand(state, { cmd: "blackout", on: true }, true, 100)).toBe(true);
+    expect(state.snapshot(100).blackout).toBe(true);
+
+    expect(ingestAuthorizedCommand(state, { cmd: "blackout", on: false }, false, 200)).toBe(false);
+    expect(ingestAuthorizedCommand(state, { cmd: "intensity", value: 1.5 }, false, 200)).toBe(
+      false,
+    );
+    const snap = state.snapshot(200);
+    expect(snap.blackout).toBe(true);
+    expect(snap.intensity).toBe(1);
+    expect(snap.operatorControl).toEqual({ authorized: true, rev: 1 });
   });
 });
 

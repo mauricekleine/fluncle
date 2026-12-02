@@ -137,6 +137,19 @@ export function bandEnergies7(bins: Float32Array, sampleRate: number, fftSize: n
   };
 }
 
+export function spectralRms(bins: Float32Array): number {
+  let powerSum = 0;
+  for (let i = 1; i < bins.length; i++) {
+    const db = bins[i];
+    if (!Number.isFinite(db) || db <= -140) {
+      continue;
+    }
+    const mag = Math.pow(10, db / 20);
+    powerSum += mag * mag;
+  }
+  return clamp01(Math.sqrt(powerSum) * 2.5);
+}
+
 export function bandEnergies(
   bins: Float32Array,
   sampleRate: number,
@@ -359,6 +372,7 @@ export class DspProcessor {
     const fluxPeakDecay = Math.exp(-dtSec / 14);
     const floor = 1e-4;
 
+    const rawRms = spectralRms(slowBins);
     const slow = bandEnergies7(slowBins, sampleRate, slowFftSize);
     const slowFluxRes = this.computeFlux(slowBins, this.prevLogSlow);
     this.prevLogSlow = slowFluxRes.next;
@@ -491,7 +505,7 @@ export class DspProcessor {
       mid: clamp01(this.sMid),
       midFast: clamp01(low ? this.sMidFast : this.sMid),
       onsetPulse: clamp01(this.onsetEnv),
-      rms: clamp01(this.sEnergy),
+      rms: rawRms,
       snareHit: clamp01(snareHit),
       sub: clamp01(this.sSub),
       swell: clamp01(this.swell),

@@ -46,6 +46,38 @@ async function readSceneArtifact(
   return { artifactScene: null };
 }
 
+type SourceComposition =
+  | { multilayer: boolean; scene: Scene; status: "read" }
+  | { status: "unavailable" | "failed" };
+
+async function readSourceComposition(url: string): Promise<SourceComposition> {
+  try {
+    const response = await fetch(url);
+    if (response.ok) {
+      const src = await response.text();
+      const scene = extractScene(src);
+      const shaderLayerRefs = src.match(/fragmentShader=\{[A-Za-z_$][\w$]*\}/g);
+      const multilayer = (shaderLayerRefs?.length ?? 0) > 1 || scene.layers.length > 1;
+      return { multilayer, scene, status: "read" };
+    }
+    return { status: "unavailable" };
+  } catch {
+    return { status: "failed" };
+  }
+}
+
+function selectReplayScene(
+  artifactScene: Scene | null,
+  source: SourceComposition,
+): Scene | null {
+  if (source.status === "read" && source.multilayer) {
+    return !source.scene.dropShape && artifactScene?.dropShape
+      ? { ...source.scene, dropShape: artifactScene.dropShape }
+      : source.scene;
+  }
+  return artifactScene ?? (source.status === "read" ? source.scene : null);
+}
+
 async function readComposition(
   url: string,
   logId: string,
@@ -53,27 +85,15 @@ async function readComposition(
   base: string,
   artifactScene: Scene | null,
 ): Promise<ArtifactComposition> {
-  if (artifactScene) {
+  const source = await readSourceComposition(url);
+  const chosen = selectReplayScene(artifactScene, source);
+  if (chosen) {
     return {
-      scene: resolveSceneTextureUrls(artifactScene, logId, artworkUrl, base),
+      scene: resolveSceneTextureUrls(chosen, logId, artworkUrl, base),
       status: "read",
     };
   }
-  try {
-    const response = await fetch(url);
-    if (response.ok) {
-      const scene = resolveSceneTextureUrls(
-        extractScene(await response.text()),
-        logId,
-        artworkUrl,
-        base,
-      );
-      return { scene, status: "read" };
-    }
-    return { status: "unavailable" };
-  } catch {
-    return { status: "failed" };
-  }
+  return { status: source.status === "failed" ? "failed" : "unavailable" };
 }
 
 export async function readPlanArtifacts(base: string, logId: string) {

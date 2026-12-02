@@ -30,11 +30,14 @@ export function createShowState(
   plan: PlanEntry[],
   fingerprints: Fingerprint[],
   config: Partial<MatcherConfig> = {},
+  options: { operatorAuthorized?: boolean } = {},
 ) {
   const matcher = new PlanMatcher(fingerprints, config);
   const matcherReady = fingerprints.some((f) => f.frames !== null);
+  const operatorAuthorized = options.operatorAuthorized === true;
 
   let seq = 0;
+  let operatorRev = 0;
   let lastMelMs = -1;
   let lastMatch: { logId: string; confidence: number } | undefined;
   let prearmed = false;
@@ -84,10 +87,12 @@ export function createShowState(
         break;
       case "blackout":
         blackout = cmd.on;
+        operatorRev++;
         break;
       case "intensity":
         if (Number.isFinite(cmd.value)) {
           intensity = clamp(cmd.value, INTENSITY_MIN, INTENSITY_MAX);
+          operatorRev++;
         }
         break;
       case "heartbeat":
@@ -122,6 +127,7 @@ export function createShowState(
         : undefined,
       intensity,
       match: lastMatch,
+      operatorControl: { authorized: operatorAuthorized, rev: operatorRev },
       pending: pendingEntry
         ? { artists: pendingEntry.artists, logId: pendingEntry.logId, title: pendingEntry.title }
         : undefined,
