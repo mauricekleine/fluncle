@@ -20,10 +20,6 @@
         "patterns": ["packages/video/src/pipeline/**"]
       },
       {
-        "name": "cli-runtime",
-        "patterns": ["apps/cli/src/**"]
-      },
-      {
         "name": "public-sonar-track-callers",
         "patterns": [
           "apps/web/src/lib/server/search.ts",
@@ -99,6 +95,10 @@
       {
         "name": "catalogue",
         "patterns": ["apps/web/src/lib/server/catalogue.ts"]
+      },
+      {
+        "name": "cli-runtime",
+        "patterns": ["apps/cli/src/**"]
       },
       {
         "name": "web-and-hermes-runtime",
