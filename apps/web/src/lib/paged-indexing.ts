@@ -26,6 +26,21 @@ export function pagedCanonical(base: string, page: number): string {
   return page <= 1 ? base : `${base}?page=${page}`;
 }
 
+export function hubHeadPolicy(
+  base: string,
+  { page, q, requestedOrder }: { page: number; q: string | undefined; requestedOrder: HubOrder },
+) {
+  const filtered = q !== undefined || requestedOrder !== "most";
+  const metaPage = filtered ? 1 : page;
+
+  return {
+    canonical: pagedCanonical(base, metaPage),
+    includeJsonLd: !filtered,
+    metaPage,
+    noindex: filtered || shouldNoindexPage({ page }),
+  };
+}
+
 export function formatNameRange(
   firstName: string | undefined,
   lastName: string | undefined,
