@@ -1,30 +1,9 @@
-export type VideoArtifact = { contentType: string; field: string; name: string };
+import { type VideoArtifact, VIDEO_ARTIFACTS } from "@fluncle/contracts/video-bundle";
 
-export const VIDEO_ARTIFACTS: readonly VideoArtifact[] = [
-  { contentType: "video/mp4", field: "footage", name: "footage.mp4" },
-  { contentType: "video/mp4", field: "footage-social", name: "footage.social.mp4" },
-  { contentType: "video/mp4", field: "footage-notext", name: "footage.notext.mp4" },
-  { contentType: "video/mp4", field: "footage-landscape", name: "footage.landscape.mp4" },
-  {
-    contentType: "video/mp4",
-    field: "footage-landscape-social",
-    name: "footage.landscape.social.mp4",
-  },
-  { contentType: "image/jpeg", field: "poster", name: "poster.jpg" },
-  { contentType: "image/jpeg", field: "cover", name: "cover.jpg" },
-  { contentType: "image/png", field: "plate", name: "plate.png" },
-  { contentType: "image/png", field: "plate-background", name: "plate.background.png" },
-  { contentType: "text/plain; charset=utf-8", field: "note", name: "note.txt" },
-  { contentType: "text/plain; charset=utf-8", field: "composition", name: "composition.tsx" },
-  { contentType: "application/json; charset=utf-8", field: "props", name: "props.json" },
-  { contentType: "application/json; charset=utf-8", field: "render", name: "render.json" },
-  { contentType: "application/json; charset=utf-8", field: "intent", name: "intent.json" },
-  { contentType: "application/json; charset=utf-8", field: "metrics", name: "metrics.json" },
-  { contentType: "application/json; charset=utf-8", field: "scene", name: "scene.json" },
-];
+export type { VideoArtifact };
 
 export function artifactByField(field: string): VideoArtifact | undefined {
-  return VIDEO_ARTIFACTS.find((artifact) => artifact.field === field);
+  return Object.values(VIDEO_ARTIFACTS).find((artifact) => artifact.field === field);
 }
 
 export type RenderManifestStamps = {
@@ -56,7 +35,7 @@ export async function readRenderManifestStamps(
   logId: string,
 ): Promise<RenderManifestStamps> {
   try {
-    const object = await bucket.get(`${logId}/render.json`);
+    const object = await bucket.get(`${logId}/${VIDEO_ARTIFACTS.render.name}`);
 
     if (!object) {
       return {};

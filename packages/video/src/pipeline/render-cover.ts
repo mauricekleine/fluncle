@@ -1,3 +1,4 @@
+import { VIDEO_ARTIFACTS } from "@fluncle/contracts/video-bundle";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,7 +89,7 @@ export async function renderCover(bundleDirs: string[]): Promise<void> {
       serveUrl,
     });
 
-    const output = path.join(bundleDir, "cover.jpg");
+    const output = path.join(bundleDir, VIDEO_ARTIFACTS.cover.name);
     await renderStill({
       chromiumOptions: { gl: glRenderer() },
       composition,

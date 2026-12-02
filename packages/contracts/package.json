@@ -16,7 +16,8 @@
     "./util/mixtape-cover": "./src/util/mixtape-cover.ts",
     "./util/multipart": "./src/util/multipart.ts",
     "./util/radio-clock": "./src/util/radio-clock.ts",
-    "./util/tracklist-export": "./src/util/tracklist-export.ts"
+    "./util/tracklist-export": "./src/util/tracklist-export.ts",
+    "./video-bundle": "./src/video-bundle.ts"
   },
   "scripts": {
     "test": "bun test",
