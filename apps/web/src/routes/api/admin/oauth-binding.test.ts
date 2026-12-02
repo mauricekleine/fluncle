@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ADMIN_COOKIE_NAME, ADMIN_GRANT_EPOCH_KEY } from "../../../lib/server/env";
+import { ADMIN_COOKIE_NAME, ADMIN_GRANT_EPOCH_KEY } from "../../../lib/server/admin-auth";
 import { OPERATOR_TOKEN, setAdminTokenEnv } from "../../../lib/server/orpc-test-kit";
 
 const SESSION_SECRET = "test-session-secret-oauth-binding";

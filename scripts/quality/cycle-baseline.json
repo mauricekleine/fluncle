@@ -100,15 +100,6 @@
         "apps/web/src/lib/server/due-work-source-repair.ts",
         "apps/web/src/lib/server/due-work-registry.ts"
       ]
-    },
-    {
-      "id": "dc1:circular-dependency:939882c1bee56817",
-      "issue": 1971,
-      "files": [
-        "apps/web/src/lib/server/db.ts",
-        "apps/web/src/lib/server/env.ts",
-        "apps/web/src/lib/server/settings.ts"
-      ]
     }
   ]
 }

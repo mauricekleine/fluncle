@@ -1,13 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { type ApiHandlers, aliasHandlers } from "../../../-alias";
 import { grantCookie, isAllowedSpotifyUser, signGrant } from "../../../../../lib/server/admin-auth";
-import { jsonError, verifyState } from "../../../../../lib/server/env";
-import { logEvent } from "../../../../../lib/server/log";
-import { handoffUrl } from "../../../../../lib/server/oauth-handoff";
+import { jsonError } from "../../../../../lib/server/http-errors";
 import {
   clearedStateCookie,
   stateIsBoundToThisBrowser,
+  verifyState,
 } from "../../../../../lib/server/oauth-state";
+import { logEvent } from "../../../../../lib/server/log";
+import { handoffUrl } from "../../../../../lib/server/oauth-handoff";
 import { exchangeCodeForToken, fetchSpotifyProfile } from "../../../../../lib/server/spotify";
 
 export const serverHandlers: ApiHandlers = {

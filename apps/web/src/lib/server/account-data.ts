@@ -20,7 +20,7 @@ import { getDb, typedRow, typedRows } from "./db";
 
 import { type RecSeedItem } from "./recommendations";
 import { isGalaxyMapFullyNamed } from "./galaxies-map";
-import { jsonError } from "./env";
+import { jsonError } from "./http-errors";
 import { enforceRateLimit } from "./rate-limit";
 import { bulkTrackOrLogIdCte, TRACK_OR_LOG_ID_CTE } from "./track-id-resolver";
 

@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 import { readImageSize } from "./cover-masters";
 import { getDb } from "./db";
-import { jsonError } from "./env";
+import { jsonError } from "./http-errors";
 import { type PublicUser } from "./public-auth";
 import { avatarDisplayUrl } from "../media";
 

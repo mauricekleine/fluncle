@@ -2,8 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { env } from "cloudflare:workers";
 
 import { type ApiHandlers, aliasHandlers } from "../-alias";
-import { jsonError, requireAdmin } from "../../../lib/server/env";
-import { apiErrorResponse, requireParam } from "../../../lib/server/http-errors";
+import { apiErrorResponse, jsonError, requireParam } from "../../../lib/server/http-errors";
+import { requireAdmin } from "../../../lib/server/admin-auth";
 import { getPreviewArchiveMetadata } from "../../../lib/server/preview-archive";
 
 export const serverHandlers: ApiHandlers = {

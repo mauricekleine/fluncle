@@ -9,8 +9,7 @@ import {
   validateAvatarUpload,
   verifyAvatarMutation,
 } from "../../../lib/server/avatar";
-import { jsonError } from "../../../lib/server/env";
-import { apiErrorResponse } from "../../../lib/server/http-errors";
+import { apiErrorResponse, jsonError } from "../../../lib/server/http-errors";
 import { requirePublicUser } from "../../../lib/server/public-auth";
 import { enforceRateLimit } from "../../../lib/server/rate-limit";
 

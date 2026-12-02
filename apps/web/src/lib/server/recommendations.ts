@@ -6,7 +6,7 @@ import { DUPLICATE_SIMILARITY, diversifyRanked } from "./catalogue";
 import { searchSonarPublicCatalogue } from "./sonar-public-catalogue";
 import { getDb, typedRow, typedRows } from "./db";
 import { cosineFromDistance, readEmbeddingBlob, toVectorProbe } from "./embedding";
-import { jsonError } from "./env";
+import { jsonError } from "./http-errors";
 import { type PublicUser } from "./public-auth";
 import {
   isSonarRecsCatalogueEnabled,
