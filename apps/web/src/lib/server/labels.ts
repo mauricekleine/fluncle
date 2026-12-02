@@ -22,7 +22,7 @@ import {
 import { getDb, typedRows } from "./db";
 import { FRESH_WINDOW_DAYS, releaseTodayUtc, releaseWindowLowerBound } from "./release-day";
 import { entityPlayableSql } from "./entity-queue";
-import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
 import {
   type DueWorkStatement,
   DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID,
@@ -1810,7 +1810,7 @@ export type LabelBioWorkItem = { id: string; name: string; slug: string };
 export async function listLabelsMissingBio(limit: number): Promise<LabelBioWorkItem[]> {
   const db = await getDb();
 
-  if (await isDueWorkCutoverEnabled()) {
+  if (await isTrackWorkDueCutoverEnabled()) {
     const page = await readPromotedDueWorkPage(db, "label.bio", { limit });
     if (page.subjectIds.length === 0) {
       return [];

@@ -55,6 +55,14 @@
           "apps/web/src/lib/server/db.ts",
           "apps/web/src/lib/server/settings.ts"
         ]
+      },
+      {
+        "name": "due-work",
+        "patterns": ["apps/web/src/lib/server/due-work-*.ts"]
+      },
+      {
+        "name": "catalogue",
+        "patterns": ["apps/web/src/lib/server/catalogue.ts"]
       }
     ],
     "rules": [
@@ -74,6 +82,10 @@
       {
         "from": "web-runtime-env",
         "allow": []
+      },
+      {
+        "from": "due-work",
+        "allow": ["web-admin-auth-and-storage"]
       }
     ]
   }

@@ -22,7 +22,7 @@ import { artistCandidateIdsSql } from "./artist-membership";
 import { releasedByTodaySql } from "./release-day";
 import { countDueWorkNow } from "./due-work";
 import { discogsReleaseUrl } from "./discogs";
-import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
 import { encodeDueWorkOrder } from "./due-work-order";
 import { cosineFromDistance, readEmbeddingBlob, toVectorProbe } from "./embedding";
 import { readKeyHistogram } from "./key-histogram";
@@ -2472,7 +2472,7 @@ async function listProjectedTracks(
     trackSelect: string;
   },
 ): Promise<TrackListPage | undefined> {
-  if (!(await isDueWorkCutoverEnabled())) {
+  if (!(await isTrackWorkDueCutoverEnabled())) {
     return undefined;
   }
 

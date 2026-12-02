@@ -2,7 +2,7 @@ import { type Client, type InValue } from "@libsql/client";
 import { createHash } from "node:crypto";
 import { publicTrackWhere } from "../../db/public-track-visibility";
 
-import { QUALIFIED_ARTISTS_SQL } from "./catalogue";
+import { QUALIFIED_ARTISTS_SQL } from "./catalogue-rank-state";
 import {
   compareHubOrderKeys,
   type HubOrderKey,
