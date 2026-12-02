@@ -1,7 +1,8 @@
 import { type SearchEntity, type SearchFilters, type SearchHit } from "@fluncle/contracts/orpc";
 import { slugify } from "@fluncle/contracts/util/galaxy-slug";
 import { publicTrackWhere } from "../../db/public-track-visibility";
-import { searchSonarPublicCatalogue } from "./sonar-public-catalogue";
+import { isSonarSonicEnabled } from "./sonar-config";
+import { searchSonarCombinedPublicTracks } from "./sonar-public-catalogue";
 import { parseKey } from "../key-camelot";
 import { mixtapeCoverUrl } from "../mixtapes";
 import {
@@ -22,7 +23,7 @@ import { getDb, typedRow, typedRows } from "./db";
 import { readEmbeddingBlob, toVectorProbe } from "./embedding";
 import { hubInclusionWhere, LABEL_INDEX_MIN_TRACKS, resolveConfirmedAliasLabelId } from "./labels";
 import { translateQuery } from "./search-llm";
-import { isSonarSonicEnabled, searchSonar, type SonarFilter, type SonarMatch } from "./sonar";
+import { type SonarFilter, type SonarMatch } from "./sonar";
 import { hydrateRankedSonarMatches } from "./sonar-hydration";
 import { leadCentroidArtistSql, SONIC_SEED_SELECT, sonicSeedFlag } from "./sonic-seed";
 import { resolveStyleProbe } from "./style-probe";
@@ -713,35 +714,14 @@ export async function rankTracksByVector(
       return null;
     }
 
-    const request = {
+    const matches = await searchSonarCombinedPublicTracks({
       excludeIds: excludeTrackId ? [excludeTrackId] : [],
-      index: "tracks" as const,
+      filter,
       probes: [probe],
       topK: limit,
-    };
-    const [findings, catalogue] = await Promise.all([
-      searchSonar({ ...request, filter: { ...filter, has_finding: true } }),
-      searchSonarPublicCatalogue({ ...request, filter }),
-    ]);
+    });
 
-    if (findings === null || catalogue === null) {
-      return null;
-    }
-
-    const seen = new Set<string>();
-    const matches = [...findings, ...catalogue]
-      .sort((left, right) => right.score - left.score || left.id.localeCompare(right.id))
-      .filter((match) => {
-        if (seen.has(match.id)) {
-          return false;
-        }
-
-        seen.add(match.id);
-        return true;
-      })
-      .slice(0, limit);
-
-    return hydrateTrackHits(matches);
+    return matches === null ? null : hydrateTrackHits(matches);
   }
 
   if (options.allowBoundedSql !== true) {

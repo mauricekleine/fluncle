@@ -8,10 +8,14 @@ const isSonarArtistsEnabled = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
 const isSonarLogEnabled = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
 const searchSonar = vi.hoisted(() => vi.fn());
 
+vi.mock("./sonar-config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sonar-config")>()),
+  isSonarSonicEnabled,
+}));
+
 vi.mock("./sonar", () => ({
   isSonarArtistsEnabled,
   isSonarLogEnabled,
-  isSonarSonicEnabled,
   searchSonar,
 }));
 
@@ -72,30 +76,39 @@ describe("rankTracksByVector — the sonar route (dark)", () => {
     expect(hits?.map((hit) => hit.trackId)).toEqual(["t1", "t2"]);
   });
 
-  it("flag ON: routes to sonar and hydrates the ids IN SONAR'S ORDER", async () => {
+  it("hydrates the highest-ranked distinct tracks across both Sonar pools", async () => {
     isSonarSonicEnabled.mockResolvedValue(true);
     searchSonar.mockImplementation(async ({ filter }: { filter: { has_finding: boolean } }) =>
-      filter.has_finding ? [{ id: "t1", score: 0.8 }] : [{ id: "t2", score: 0.9 }],
+      filter.has_finding
+        ? [
+            { id: "b", score: 0.95 },
+            { id: "c", score: 0.91 },
+          ]
+        : [
+            { id: "a", score: 0.95 },
+            { id: "b", score: 0.9 },
+            { id: "aa", score: 0.7 },
+          ],
     );
-    execute.mockResolvedValue({ rows: [row("t1"), row("t2")] });
+    execute.mockResolvedValue({ rows: [row("aa"), row("c"), row("b"), row("a")] });
 
-    const hits = await rankTracksByVector(PROBE, NO_FILTERS, "anchor", 5);
+    const hits = await rankTracksByVector(PROBE, NO_FILTERS, "anchor", 3);
 
     expect(searchSonar).toHaveBeenCalledWith({
       excludeIds: ["anchor"],
       filter: { has_finding: true },
       index: "tracks",
       probes: [PROBE],
-      topK: 5,
+      topK: 3,
     });
     expect(searchSonar).toHaveBeenCalledWith({
       excludeIds: ["anchor"],
       filter: { duration_ms_max: LONG_FORM_MS, has_finding: false },
       index: "tracks",
       probes: [PROBE],
-      topK: 5,
+      topK: 3,
     });
-    expect(hits?.map((hit) => hit.trackId)).toEqual(["t2", "t1"]);
+    expect(hits?.map((hit) => hit.trackId)).toEqual(["a", "b", "c"]);
   });
 
   it("drops a ranked id that no longer hydrates instead of inventing a hit", async () => {
@@ -170,6 +183,21 @@ describe("rankTracksByVector — the sonar route (dark)", () => {
     expect(hits).toBeNull();
     expect(execute).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    "reports unavailable when only one Sonar pool is unavailable (has_finding: %s)",
+    async (unavailableFindings) => {
+      isSonarSonicEnabled.mockResolvedValue(true);
+      searchSonar.mockImplementation(async ({ filter }: { filter: { has_finding: boolean } }) =>
+        filter.has_finding === unavailableFindings ? null : [{ id: "t9", score: 0.9 }],
+      );
+      execute.mockResolvedValue({ rows: [row("t9")] });
+
+      const hits = await rankTracksByVector(PROBE, NO_FILTERS, undefined, 5);
+
+      expect(hits).toBeNull();
+    },
+  );
 
   it("flag OFF: public sonic search takes the existing text degradation without vector SQL", async () => {
     isSonarSonicEnabled.mockResolvedValue(false);
