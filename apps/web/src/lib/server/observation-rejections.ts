@@ -1,6 +1,6 @@
 import { parseArtistsJson } from "./artists";
 import { getDb, typedRow, typedRows } from "./db";
-import { type NoteEchoThresholds } from "./note";
+import { type EchoThresholds } from "./prose-comparison";
 import { OBSERVATION_ECHO_DEFAULTS, type ObservationEcho } from "./observation-echo";
 import { type RenderObservationResult, renderAndStoreObservation } from "./observation-render";
 import { getSetting, setSetting } from "./settings";
@@ -18,7 +18,7 @@ function parseDial(raw: string | undefined, fallback: number, min: number, max: 
     : fallback;
 }
 
-export async function getObservationEchoThresholds(): Promise<NoteEchoThresholds> {
+export async function getObservationEchoThresholds(): Promise<EchoThresholds> {
   const [phrase, overlap] = await Promise.all([
     getSetting(MIN_PHRASE_WORDS_KEY),
     getSetting(MAX_OVERLAP_KEY),
@@ -31,8 +31,8 @@ export async function getObservationEchoThresholds(): Promise<NoteEchoThresholds
 }
 
 export async function setObservationEchoThresholds(
-  next: Partial<NoteEchoThresholds>,
-): Promise<NoteEchoThresholds> {
+  next: Partial<EchoThresholds>,
+): Promise<EchoThresholds> {
   if (
     next.minPhraseWords !== undefined &&
     (!Number.isInteger(next.minPhraseWords) || next.minPhraseWords < 2 || next.minPhraseWords > 20)
@@ -145,7 +145,7 @@ export async function recordObservationRejection(
   trackId: string,
   script: string,
   echo: ObservationEcho,
-  thresholds: NoteEchoThresholds,
+  thresholds: EchoThresholds,
 ): Promise<void> {
   const db = await getDb();
   const now = new Date().toISOString();

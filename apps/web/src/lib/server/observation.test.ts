@@ -30,14 +30,14 @@ import {
   distilContextNote,
   fetchTrackContext,
   gateObservationScript,
-  longestVerbatimTokenSpan,
   noteEchoesAppleEditorial,
   observationDurationFromAlignment,
   sanitizeForCartesia,
-  scanObservationScript,
   stripEditorialHtml,
   wordsFromCartesia,
 } from "./observation";
+import { longestVerbatimTokenSpan } from "./prose-comparison";
+import { scanObservationScript } from "./voice-check";
 
 const CLEAN =
   "Arrived on the dark side of the sector and this one moved at a hard, even pace. Knees went up before I clocked the coordinate. Logged it as fluncle://004.7.2I. Hope it gets an oof out of you, fam.";
