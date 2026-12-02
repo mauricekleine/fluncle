@@ -77,3 +77,31 @@ export function searchSonarPublicCatalogue(
 export function searchSonarPublicTracks(request: SonarSearchRequest): Promise<SonarMatch[] | null> {
   return searchSonarBackfilled(request, hiddenTrackIds);
 }
+
+export async function searchSonarCombinedPublicTracks(
+  request: Omit<SonarSearchRequest, "index">,
+): Promise<SonarMatch[] | null> {
+  const tracksRequest = { ...request, index: "tracks" as const };
+  const [findings, catalogue] = await Promise.all([
+    searchSonar({ ...tracksRequest, filter: { ...request.filter, has_finding: true } }),
+    searchSonarPublicCatalogue(tracksRequest),
+  ]);
+
+  if (findings === null || catalogue === null) {
+    return null;
+  }
+
+  const seen = new Set<string>();
+
+  return [...findings, ...catalogue]
+    .sort((left, right) => right.score - left.score || left.id.localeCompare(right.id))
+    .filter((match) => {
+      if (seen.has(match.id)) {
+        return false;
+      }
+
+      seen.add(match.id);
+      return true;
+    })
+    .slice(0, request.topK);
+}

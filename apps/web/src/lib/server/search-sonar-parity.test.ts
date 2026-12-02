@@ -15,10 +15,14 @@ import { type SonarFilter, type SonarMatch } from "./sonar";
 const isSonarSonicEnabled = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
 const searchSonar = vi.hoisted(() => vi.fn());
 
+vi.mock("./sonar-config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sonar-config")>()),
+  isSonarSonicEnabled,
+}));
+
 vi.mock("./sonar", () => ({
   isSonarArtistsEnabled: vi.fn<() => Promise<boolean>>().mockResolvedValue(false),
   isSonarLogEnabled: vi.fn<() => Promise<boolean>>().mockResolvedValue(false),
-  isSonarSonicEnabled,
   searchSonar,
 }));
 

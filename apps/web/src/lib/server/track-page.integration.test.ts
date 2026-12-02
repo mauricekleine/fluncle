@@ -32,10 +32,15 @@ import { LONG_FORM_MS } from "../catalogue-eligibility";
 const isSonarTrackEnabled = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
 const searchSonar = vi.hoisted(() => vi.fn());
 
+vi.mock("./sonar-config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sonar-config")>()),
+  isSonarTrackEnabled,
+}));
+
 vi.mock("./sonar", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sonar")>();
 
-  return { ...actual, isSonarTrackEnabled, searchSonar };
+  return { ...actual, searchSonar };
 });
 
 function listSonicNeighbours(trackId: string, limit?: number) {
