@@ -3,13 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resolveArtistCredits } from "./backfill-artist-credits";
 import { resolveArtistEdges } from "./backfill-artist-edges";
-import {
-  CATALOGUE_RANK_STATE_KEY,
-  catalogueRankCorpusForTrack,
-  countUnverifiedCaptures,
-  listUnverifiedCaptures,
-  rankCatalogue,
-} from "./catalogue";
+import { countUnverifiedCaptures, listUnverifiedCaptures, rankCatalogue } from "./catalogue";
+import { CATALOGUE_RANK_STATE_KEY, catalogueRankCorpusForTrack } from "./catalogue-rank-state";
 import { TRACK_WORK_DUE_CUTOVER_ENABLED_KEY } from "./due-work-cutover";
 import { encodeDueWorkOrder } from "./due-work-order";
 import {

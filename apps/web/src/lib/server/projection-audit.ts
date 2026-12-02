@@ -5,7 +5,8 @@ import { type Client } from "@libsql/client";
 import { CRAWL_DUE_CUTOVER_ENABLED_KEY } from "./crawl-cutover";
 import { readCrawlDueAuditChunk } from "./crawl-due-work";
 import { TRACK_WORK_DUE_CUTOVER_ENABLED_KEY } from "./due-work-cutover";
-import { DUE_WORK_BACKFILLS, refreshDueWorkCatalogueRankCorpus } from "./due-work-registry";
+import { refreshCatalogueRankCorpus } from "./catalogue-rank-state";
+import { DUE_WORK_BACKFILLS } from "./due-work-registry";
 import {
   readPublicProjectionAuditChunk,
   type PublicProjectionAuditLane,
@@ -543,7 +544,7 @@ export async function advanceProjectionAudit(
     return { complete: true, matched: state.matched, processed: 0 };
   }
   if (target === "track_due_work" && state.rankCorpusRefreshed !== true) {
-    await refreshDueWorkCatalogueRankCorpus(client);
+    await refreshCatalogueRankCorpus(client);
     state.rankCorpusRefreshed = true;
     await writeState(client, state);
   }

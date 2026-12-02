@@ -12,7 +12,7 @@ import {
   markDueWorkSourceMaintenanceStatements,
 } from "./due-work";
 import { entityPlayableSql } from "./entity-queue";
-import { isDueWorkCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
 import { hasPublicGraphTracks, relinkTracksToEntity } from "./hub-counts";
 import { validReleaseDateSql } from "./release-day";
 import {
@@ -315,7 +315,7 @@ export type AlbumBioWorkItem = { id: string; name: string; slug: string };
 export async function listAlbumsMissingBio(limit: number): Promise<AlbumBioWorkItem[]> {
   const db = await getDb();
 
-  if (await isDueWorkCutoverEnabled()) {
+  if (await isTrackWorkDueCutoverEnabled()) {
     const page = await readPromotedDueWorkPage(db, "album.bio", { limit });
     if (page.subjectIds.length === 0) {
       return [];
