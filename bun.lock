@@ -28,6 +28,7 @@
       "dependencies": {
         "@fluncle/contracts": "workspace:*",
         "@fluncle/registry": "workspace:*",
+        "@orpc/contract": "catalog:",
         "commander": "catalog:",
         "dotenv": "catalog:",
         "effect": "catalog:",

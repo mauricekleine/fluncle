@@ -16,6 +16,17 @@
         "patterns": ["apps/web/scripts/**"]
       },
       {
+        "name": "cli-admin-contract-commands",
+        "patterns": [
+          "apps/cli/src/commands/admin-artist-resolution-command.ts",
+          "apps/cli/src/commands/admin-attention.ts"
+        ]
+      },
+      {
+        "name": "cli-raw-api",
+        "patterns": ["apps/cli/src/api.ts"]
+      },
+      {
         "name": "cli-entry",
         "patterns": ["apps/cli/src/cli.ts"]
       },
@@ -125,8 +136,12 @@
         "allow": ["web-admin-auth-and-storage", "catalogue", "due-work", "web-and-hermes-runtime"]
       },
       {
-        "allow": [],
+        "allow": ["cli-admin-contract-commands"],
         "from": "cli-entry"
+      },
+      {
+        "allow": [],
+        "from": "cli-admin-contract-commands"
       }
     ]
   }

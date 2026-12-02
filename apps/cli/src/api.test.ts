@@ -1,9 +1,15 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
 import { publicApiGet, publicApiPost } from "./api";
+import { attentionQueueCommand } from "./commands/admin-attention";
+import {
+  listArtistsCommand,
+  resolveArtistCommand,
+} from "./commands/admin-artist-resolution-command";
 import { armDeadline, resetDeadlineForTests } from "./deadline";
 import { CliError, toJsonFailure } from "./output";
 
 const originalBaseUrl = process.env.FLUNCLE_API_BASE_URL;
+const originalToken = process.env.FLUNCLE_API_TOKEN;
 const fetchSpy = spyOn(globalThis, "fetch");
 
 afterAll(() => {
@@ -18,6 +24,12 @@ afterEach(() => {
     delete process.env.FLUNCLE_API_BASE_URL;
   } else {
     process.env.FLUNCLE_API_BASE_URL = originalBaseUrl;
+  }
+
+  if (originalToken === undefined) {
+    delete process.env.FLUNCLE_API_TOKEN;
+  } else {
+    process.env.FLUNCLE_API_TOKEN = originalToken;
   }
 });
 
@@ -164,5 +176,44 @@ describe("API Promise boundary", () => {
     } finally {
       process.exitCode = beforeExitCode ?? 0;
     }
+  });
+});
+
+describe("contract-backed admin requests", () => {
+  test.each([
+    {
+      command: attentionQueueCommand,
+      method: "GET",
+      path: "/api/v1/admin/attention",
+    },
+    {
+      command: () => listArtistsCommand(25, "a /+?&=ß~"),
+      method: "GET",
+      path: "/api/v1/admin/artists?limit=25&cursor=a+%2F%2B%3F%26%3D%C3%9F%7E",
+    },
+    {
+      command: () => listArtistsCommand(25, ""),
+      method: "GET",
+      path: "/api/v1/admin/artists?limit=25",
+    },
+    {
+      command: () => resolveArtistCommand("id/a +?&=ß~"),
+      method: "POST",
+      path: "/api/v1/admin/artists/id%2Fa%20%2B%3F%26%3D%C3%9F~/resolve",
+    },
+  ])("preserves the bodyless $method $path wire request", async ({ command, method, path }) => {
+    process.env.FLUNCLE_API_BASE_URL = "https://fluncle.test/";
+    process.env.FLUNCLE_API_TOKEN = "test-token";
+    fetchSpy.mockResolvedValue(new Response('{"ok":true}'));
+
+    await command();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0] ?? [];
+    expect(url).toBe(`https://fluncle.test${path}`);
+    const request = new Request("https://fluncle.test", init);
+    expect(request.method).toBe(method);
+    expect([...request.headers]).toEqual([["authorization", "Bearer test-token"]]);
+    expect(request.body).toBeNull();
   });
 });

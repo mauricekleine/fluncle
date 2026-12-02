@@ -3105,12 +3105,12 @@ JSON field reference:
     .allowExcessArguments()
     .action(async (artistId: string | undefined, options: ArtistResolveOptions) => {
       if (options.queue) {
-        const { listArtistsCommand } = await import("./commands/admin-artists");
+        const { listArtistsCommand } = await import("./commands/admin-artist-resolution-command");
         await runArtistResolveQueue(options, listArtistsCommand);
         return;
       }
 
-      const { resolveArtistCommand } = await import("./commands/admin-artists");
+      const { resolveArtistCommand } = await import("./commands/admin-artist-resolution-command");
       await runArtistResolve(artistId, options, resolveArtistCommand);
     });
 
@@ -5378,7 +5378,7 @@ async function runBackfillArtistCredits(
 
 async function runArtistResolveQueue(
   options: ArtistResolveOptions,
-  listArtistsCommand: typeof import("./commands/admin-artists").listArtistsCommand,
+  listArtistsCommand: typeof import("./commands/admin-artist-resolution-command").listArtistsCommand,
 ): Promise<void> {
   const limit = parseListLimit(options.limit);
   const result = await listArtistsCommand(limit);
@@ -5404,7 +5404,7 @@ async function runArtistResolveQueue(
 async function runArtistResolve(
   artistId: string | undefined,
   options: ArtistResolveOptions,
-  resolveArtistCommand: typeof import("./commands/admin-artists").resolveArtistCommand,
+  resolveArtistCommand: typeof import("./commands/admin-artist-resolution-command").resolveArtistCommand,
 ): Promise<void> {
   if (!artistId) {
     throw new Error("Usage: fluncle admin artists resolve <artist_id> [--json]");
