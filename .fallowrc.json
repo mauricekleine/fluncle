@@ -1,4 +1,30 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
-  "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"]
+  "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"],
+  "boundaries": {
+    "zones": [
+      {
+        "name": "web-and-hermes-tests",
+        "patterns": [
+          "apps/web/src/**/*.test.*",
+          "apps/web/src/lib/server/integration-db.ts",
+          "docs/agents/hermes/scripts/**/*.test.*"
+        ]
+      },
+      {
+        "name": "web-and-hermes-runtime",
+        "patterns": ["apps/web/src/**", "docs/agents/hermes/scripts/**"]
+      },
+      {
+        "name": "web-scripts",
+        "patterns": ["apps/web/scripts/**"]
+      }
+    ],
+    "rules": [
+      {
+        "from": "web-and-hermes-runtime",
+        "allow": ["web-and-hermes-runtime", "web-and-hermes-tests"]
+      }
+    ]
+  }
 }

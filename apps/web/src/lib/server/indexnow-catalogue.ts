@@ -3,7 +3,7 @@ import { ARTIST_SOCIAL_PLATFORMS } from "../artist-socials";
 import { logPageUrl, siteUrl } from "../fluncle-links";
 import { ALBUM_INDEX_MIN_TRACKS } from "./albums";
 import { ARTIST_INDEX_MIN_FINDINGS } from "./artists";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 import { getDb, typedRows } from "./db";
 import { entityPurgeUrl } from "./edge-cache";
 import { buildIndexNowPayload } from "./indexnow";

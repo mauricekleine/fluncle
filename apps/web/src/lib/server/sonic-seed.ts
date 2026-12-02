@@ -1,4 +1,4 @@
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 
 export function leadCentroidArtistSql(trackIdSql: string): string {
   return `(select seed_ta.artist_id
