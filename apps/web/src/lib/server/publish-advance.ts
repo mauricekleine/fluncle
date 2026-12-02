@@ -1,3 +1,4 @@
+import { PUBLISH_REQUIRED_ARTIFACTS, VIDEO_ARTIFACTS } from "@fluncle/contracts/video-bundle";
 import { FOUND_BASE, trackMedia, videoAudioStripped, videoVersion } from "../media";
 import { readCaptions } from "./captions";
 import { getDb, typedRows } from "./db";
@@ -34,13 +35,9 @@ export const ADVANCE_DAILY_PUSH_CAP = 4;
 
 export const TIKTOK_INBOX_DRAFT_CAP = 5;
 
-export const REQUIRED_BUNDLE_FILES = [
-  "footage.mp4",
-  "footage.social.mp4",
-  "composition.tsx",
-  "props.json",
-  "render.json",
-] as const;
+export const REQUIRED_BUNDLE_FILES = PUBLISH_REQUIRED_ARTIFACTS.map(
+  (id) => VIDEO_ARTIFACTS[id].name,
+);
 
 export async function isPublishAdvancePaused(): Promise<boolean> {
   return (await getSetting(PUBLISH_ADVANCE_PAUSED_KEY)) !== "false";

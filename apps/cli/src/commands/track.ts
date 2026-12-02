@@ -1,4 +1,12 @@
 import {
+  missingBundleFiles,
+  RERENDER_ADVISORY_ARTIFACTS,
+  RERENDER_REQUIRED_ARTIFACTS,
+  VIDEO_ARTIFACT_IDS,
+  VIDEO_ARTIFACTS,
+  type VideoArtifactId,
+} from "@fluncle/contracts/video-bundle";
+import {
   type FinalizeResponse,
   type PresignResponse,
   type TrackGetResponse,
@@ -78,25 +86,9 @@ type TrackUpdateBody = {
   videoUrl?: string;
 };
 
-export type TrackVideoOptions = {
-  composition?: string;
-  cover?: string;
-  footage?: string;
-  footageLandscape?: string;
-  footageLandscapeSocial?: string;
-  footageNotext?: string;
-  footageSocial?: string;
-  intent?: string;
-  metrics?: string;
+export type TrackVideoOptions = Partial<Record<VideoArtifactId, string>> & {
   model?: string;
-  note?: string;
-  plate?: string;
-  plateBackground?: string;
-  poster?: string;
-  props?: string;
   reasoning?: string;
-  render?: string;
-  scene?: string;
 };
 
 const DEFAULT_VIDEO_MODEL = "anthropic/claude-opus-5";
@@ -111,37 +103,6 @@ export type TrackVideoResult = {
 };
 
 const FOUND_BASE = "https://found.fluncle.com";
-
-const VIDEO_FIELDS: ReadonlyArray<{ field: string; option: keyof TrackVideoOptions }> = [
-  { field: "footage", option: "footage" },
-  { field: "footage-social", option: "footageSocial" },
-  { field: "footage-notext", option: "footageNotext" },
-  { field: "footage-landscape", option: "footageLandscape" },
-  { field: "footage-landscape-social", option: "footageLandscapeSocial" },
-  { field: "poster", option: "poster" },
-  { field: "cover", option: "cover" },
-  { field: "plate", option: "plate" },
-  { field: "plate-background", option: "plateBackground" },
-  { field: "note", option: "note" },
-  { field: "composition", option: "composition" },
-  { field: "props", option: "props" },
-  { field: "render", option: "render" },
-  { field: "intent", option: "intent" },
-  { field: "metrics", option: "metrics" },
-  { field: "scene", option: "scene" },
-];
-
-const RERENDER_CONTRACT_FIELDS: ReadonlyArray<{ file: string; option: keyof TrackVideoOptions }> = [
-  { file: "composition.tsx", option: "composition" },
-  { file: "props.json", option: "props" },
-  { file: "render.json", option: "render" },
-];
-
-const RERENDER_ADVISORY_FIELDS: ReadonlyArray<{ file: string; option: keyof TrackVideoOptions }> = [
-  { file: "intent.json", option: "intent" },
-  { file: "metrics.json", option: "metrics" },
-  { file: "scene.json", option: "scene" },
-];
 
 const FOOTAGE_FIELDS: ReadonlyArray<keyof TrackVideoOptions> = [
   "footage",
@@ -178,8 +139,6 @@ export type BundleCompleteness = {
 
 export function checkBundleCompleteness(files: TrackVideoOptions): BundleCompleteness {
   const uploadingFootage = FOOTAGE_FIELDS.some((option) => Boolean(files[option]));
-  const missingFrom = (specs: ReadonlyArray<{ file: string; option: keyof TrackVideoOptions }>) =>
-    uploadingFootage ? specs.filter((spec) => !files[spec.option]).map((spec) => spec.file) : [];
   const plateWarnings: string[] = [];
   if (files.plateBackground && !files.plate) {
     plateWarnings.push(
@@ -187,8 +146,12 @@ export function checkBundleCompleteness(files: TrackVideoOptions): BundleComplet
     );
   }
   return {
-    missingAdvisory: missingFrom(RERENDER_ADVISORY_FIELDS),
-    missingContract: missingFrom(RERENDER_CONTRACT_FIELDS),
+    missingAdvisory: uploadingFootage
+      ? missingBundleFiles(RERENDER_ADVISORY_ARTIFACTS, (id) => Boolean(files[id]))
+      : [],
+    missingContract: uploadingFootage
+      ? missingBundleFiles(RERENDER_REQUIRED_ARTIFACTS, (id) => Boolean(files[id]))
+      : [],
     plateWarnings,
     uploadingFootage,
   };
@@ -239,10 +202,10 @@ export async function trackVideoCommand(
 ): Promise<TrackVideoResult> {
   validateBundleCompleteness(files, onProgress, options);
 
-  const present = VIDEO_FIELDS.map((spec) => ({
-    field: spec.field,
-    path: files[spec.option],
-  })).filter((spec): spec is { field: string; path: string } => Boolean(spec.path));
+  const present = VIDEO_ARTIFACT_IDS.flatMap((id) => {
+    const path = files[id];
+    return path ? [{ field: VIDEO_ARTIFACTS[id].field, path }] : [];
+  });
 
   if (present.length === 0) {
     throw new CliError(
@@ -302,7 +265,9 @@ export async function trackVideoCommand(
   const videoModel = files.model?.trim().slice(0, 120) || manifest.model || DEFAULT_VIDEO_MODEL;
   const videoModelReasoning =
     files.reasoning?.trim().slice(0, 120) || manifest.reasoning || DEFAULT_VIDEO_REASONING;
-  const squared = Boolean(urls["footage"] && urls["footage-social"]);
+  const squared = Boolean(
+    urls[VIDEO_ARTIFACTS.footage.field] && urls[VIDEO_ARTIFACTS.footageSocial.field],
+  );
   const finalize = await adminApiPost<FinalizeResponse>(
     `/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}/video/finalize`,
     {
