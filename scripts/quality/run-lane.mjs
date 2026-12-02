@@ -55,7 +55,11 @@ export function commandsForLane(plan, lane, shard) {
   validateShard(lane, shard);
   if (lane === "static") {
     return plan.lanes.static
-      ? [command("bun", ["run", "lint"]), command("bun", ["run", "format:check"])]
+      ? [
+          command("bun", ["run", "lint"]),
+          command("bun", ["run", "format:check"]),
+          command("bun", ["run", "architecture"]),
+        ]
       : [];
   }
 

@@ -154,6 +154,7 @@ test("an explicit Bun test runs in its package after cheap checks and typecheck"
   expect(receipt.lanes.map((lane: { lane: string }) => lane.lane)).toEqual([
     "format",
     "lint",
+    "architecture",
     "workspace",
     "typecheck:apps/cli",
     "test:apps/cli",
