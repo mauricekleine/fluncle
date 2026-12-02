@@ -156,6 +156,7 @@ describe("final index plan evidence", () => {
       "artifact-changes-integer-primary-key": "INTEGER PRIMARY KEY.*rowid",
       "bounded-consumer-control-table": "perf_artifact_change_consumers",
       "operation-receipts-primary-key": "sqlite_autoindex_perf_operation_receipts_1",
+      tracks_anchor_order_idx: "tracks_anchor_order_idx",
     };
     const genericSimpleContracts = indexEvidenceContracts().filter((contract) => {
       const inventoryName = contract.indexEvidence?.inventoryEntry.name;
@@ -604,7 +605,7 @@ describe("final index plan evidence", () => {
       ["index.tracks-label-id", /exists \(select 1 from perf_track_artists/i],
       ["index.tracks-mb-recording-id-queue", /substr\(id, 1, 3\) != 'mb_'/i],
       ["index.artist-qualification-qualified", /perf_artist_qualification_state/i],
-      ["index.tracks-anchor-order", /left join perf_findings/i],
+      ["index.tracks-anchor-order", /left join findings/i],
       ["index.projection-repairs-order", /source_version/i],
     ] as const;
 

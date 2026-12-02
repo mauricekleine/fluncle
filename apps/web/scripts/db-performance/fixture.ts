@@ -8,6 +8,11 @@ import {
   trackPageIndexableCoverIndexWhere,
   trackPageIndexableWhere,
 } from "../../src/db/track-page-indexability";
+import {
+  ANCHOR_WORKLIST_SEED,
+  ANCHOR_WORKLIST_TABLES,
+  anchorWorklistSchema,
+} from "./anchor-worklist";
 import { getScaleManifest, type FixtureCounts, type ScaleProfile } from "./manifest";
 
 export const DEFAULT_FIXTURE_CHUNK_SIZE = 500;
@@ -383,6 +388,7 @@ export function defaultAnchorFixtureFingerprint(counts: FixtureCounts): string {
 }
 
 export const PERFORMANCE_FIXTURE_SCHEMA = [
+  ...(await anchorWorklistSchema()),
   `create table if not exists perf_artists (
     id text primary key,
     name text not null,
@@ -514,9 +520,6 @@ export const PERFORMANCE_FIXTURE_SCHEMA = [
     where artist_credits_backfilled_at is null and artist_edges_backfilled_at is not null`,
   `create index if not exists perf_tracks_embed_queue_idx
     on perf_tracks(id) where source_audio_key is not null and has_embedding = 0`,
-  `create index if not exists perf_tracks_anchor_order_idx
-    on perf_tracks(has_isrc, has_embedding, nearest_finding_score, id)
-    where spotify_uri is null`,
   `create index if not exists perf_tracks_anchor_review_idx
     on perf_tracks(id) where anchor_review_json is not null`,
   `create index if not exists perf_tracks_dismissed_idx
@@ -1876,7 +1879,7 @@ export async function applyFixtureSchema(sink: FixtureBatchSink): Promise<void> 
 
 export async function resetFixture(sink: FixtureBatchSink): Promise<void> {
   await sink.batch(
-    [FIXTURE_IDENTITY_TABLE, ...FIXTURE_TABLES]
+    [FIXTURE_IDENTITY_TABLE, ...FIXTURE_TABLES, ...ANCHOR_WORKLIST_TABLES]
       .reverse()
       .map((table) => ({ args: [], sql: `drop table if exists ${table}` })),
     "write",
@@ -1898,6 +1901,10 @@ export async function writeFixture(
     written[chunk.table] += chunk.statements.length;
   }
 
+  await sink.batch(
+    ANCHOR_WORKLIST_SEED.map((sql) => ({ args: [], sql })),
+    "write",
+  );
   return written;
 }
 
