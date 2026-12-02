@@ -1,3 +1,4 @@
+import { captureAnchorWorklist } from "./anchor-worklist";
 import {
   FINAL_INDEX_INVENTORY,
   type IndexEvidenceDefinition,
@@ -23,6 +24,7 @@ import { releasedByTodaySql } from "../../src/lib/server/release-day";
 const INDEX_EVIDENCE_LIMIT = 25;
 const INDEX_EVIDENCE_ITERATIONS = 2;
 const INDEX_EVIDENCE_WARMUP_ITERATIONS = 1;
+const anchorWorklist = await captureAnchorWorklist(INDEX_EVIDENCE_LIMIT);
 
 export const INDEX_EVIDENCE_RUNTIME_LOCKED_INDEXES = [
   "artist_qualification_qualified_idx",
@@ -1288,46 +1290,14 @@ function planSpecFor(
   }
 
   if (entry.name === "tracks_anchor_order_idx") {
-    const consumer = lockedTrackConsumerStatement(
-      entry.name,
-      `select t.id as track_id, t.title, t.artists_json, t.isrc, t.label, t.duration_ms,
-              t.source_audio_key, t.source_audio_rejected, t.capture_priority, t.bpm,
-              t.analyzed_from, t.source_audio_failures, f.log_id as log_id,
-              (f.track_id is not null) as certified
-         from perf_tracks t indexed by __INDEX__
-         left join perf_findings f on f.track_id = t.id
-        where f.track_id is null
-          and t.spotify_uri is null
-          and (t.spotify_anchor_attempted_at is null or t.spotify_anchor_attempted_at < ?)
-          and (t.label_id is null or t.label_id not in (
-            select id from perf_labels where seed_state = 'disabled'
-          ))
-          and t.duration_ms > 0
-          and t.dismissed_at is null
-          and t.duplicate_of_track_id is null
-          and coalesce(t.spotify_anchor_attempts, 0) < 6
-          and lower(t.artists_json) not in (?, ?, ?, ?, ?, ?)
-        order by t.has_isrc desc, t.has_embedding desc, t.nearest_finding_score desc, t.id desc
-        limit ?`,
-      [
-        "2026-01-01T00:00:00.000Z",
-        '["unknown artist"]',
-        '["various artists"]',
-        '["va"]',
-        '["unknown"]',
-        '["[unknown]"]',
-        '["traditional"]',
-        INDEX_EVIDENCE_LIMIT,
-      ],
-    );
     return lockedAndUnforcedConsumerComparison(
-      consumer.locked,
-      consumer.unforced,
+      anchorWorklist.locked,
+      anchorWorklist.unforced,
       {
-        allowFullScanOf: ["t", "perf_labels"],
+        allowFullScanOf: ["t"],
         forbidTempSort: true,
-        growingTables: ["t", "perf_tracks", "perf_findings", "perf_labels"],
-        requiredDetails: [/perf_tracks_anchor_order_idx/i, /perf_findings/i, /perf_labels/i],
+        growingTables: ["t", "tracks", "f", "findings", "labels"],
+        requiredDetails: [/\btracks_anchor_order_idx\b/i, /(?:SEARCH|SCAN) f\b/i, /labels/i],
       },
       { maxRows: INDEX_EVIDENCE_LIMIT, minRows: 1 },
       { forbidTempSort: false },
