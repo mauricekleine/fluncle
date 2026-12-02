@@ -76,8 +76,6 @@ describe("pin-watch's baked-path fingerprint", () => {
     const derived = derive(REPO_ROOT, DOCKERFILE);
 
     expect(derived).toEqual(dockerCopySources(readFileSync(join(REPO_ROOT, DOCKERFILE), "utf8")));
-    expect(derived).toContain("apps/web/scripts/lib/device-db-schema.ts");
-    expect(derived).toContain("apps/web/src/lib/server/db-dump.ts");
 
     for (const path of derived) {
       expect(existsSync(join(REPO_ROOT, path))).toBe(true);

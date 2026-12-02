@@ -3,7 +3,7 @@ import {
   trackPageIndexableWhere,
   type TrackPageIndexableDestination,
 } from "../../db/track-page-indexability";
-import { listedArtistWhere } from "./artist-visibility";
+import { listedArtistWhere } from "../artist-visibility";
 
 export const TRACK_SITEMAP_MIN_ARTIST_TRACKS = 200;
 

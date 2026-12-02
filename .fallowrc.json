@@ -4,6 +4,18 @@
   "boundaries": {
     "zones": [
       {
+        "name": "web-and-hermes-tests",
+        "patterns": [
+          "apps/web/src/**/*.test.*",
+          "apps/web/src/lib/server/integration-db.ts",
+          "docs/agents/hermes/scripts/**/*.test.*"
+        ]
+      },
+      {
+        "name": "web-scripts",
+        "patterns": ["apps/web/scripts/**"]
+      },
+      {
         "name": "track-work",
         "patterns": ["apps/web/src/lib/server/track-work.ts"]
       },
@@ -59,20 +71,38 @@
       {
         "name": "catalogue",
         "patterns": ["apps/web/src/lib/server/catalogue.ts"]
+      },
+      {
+        "name": "web-and-hermes-runtime",
+        "patterns": ["apps/web/src/**", "docs/agents/hermes/scripts/**"]
       }
     ],
     "rules": [
       {
-        "from": "track-work",
-        "allow": ["web-admin-auth-and-storage", "catalogue", "due-work"]
+        "from": "web-and-hermes-runtime",
+        "allow": [
+          "web-and-hermes-runtime",
+          "web-and-hermes-tests",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-admin-auth-and-storage",
+          "web-runtime-env",
+          "due-work",
+          "catalogue",
+          "anchor-resolver",
+          "track-work"
+        ]
       },
       {
         "from": "newsletter-and-rate-limit",
-        "allow": []
+        "allow": ["web-and-hermes-runtime", "web-and-hermes-tests"]
       },
       {
-        "allow": ["track-editorial", "track-work"],
-        "from": "admin-tracks-orpc"
+        "from": "admin-tracks-orpc",
+        "allow": ["track-editorial", "web-and-hermes-runtime", "web-and-hermes-tests", "track-work"]
       },
       {
         "from": "web-runtime-env",
@@ -80,7 +110,11 @@
       },
       {
         "from": "due-work",
-        "allow": ["web-admin-auth-and-storage", "track-work"]
+        "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime", "track-work"]
+      },
+      {
+        "from": "track-work",
+        "allow": ["web-admin-auth-and-storage", "catalogue", "due-work", "web-and-hermes-runtime"]
       }
     ]
   }

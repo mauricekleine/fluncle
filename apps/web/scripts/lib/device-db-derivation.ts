@@ -1,22 +1,12 @@
-import { listedArtistWhere } from "../../src/lib/server/artist-visibility";
-import { DEVICE_DB_COLUMNS, type DeviceSourceTable } from "./device-db-schema";
-
-export {
+import { listedArtistWhere } from "../../src/lib/artist-visibility";
+import {
   DEVICE_DB_COLUMNS,
-  DEVICE_DB_SCHEMA_VERSION,
-  DEVICE_SOURCE_TABLES,
-  DEVICE_SYNC_META_COLUMNS,
+  DEVICE_DB_PRIMARY_KEYS,
   type DeviceSourceTable,
-} from "./device-db-schema";
+  quoteDeviceDbIdentifier,
+} from "../../src/lib/device-db-schema";
 
 export type DeviceDbCut = "anchored" | "certified" | "full";
-
-export type DeviceDbIndex = {
-  columns: readonly string[];
-  name: string;
-  table: DeviceSourceTable;
-  unique?: boolean;
-};
 
 export type DeviceDbSqliteColumn = {
   cid: number;
@@ -27,53 +17,7 @@ export type DeviceDbSqliteColumn = {
   type: string;
 };
 
-export type DeviceDbClosureCheck = {
-  edge: string;
-  sql: string;
-};
-
 export const DEVICE_SELECTED_TRACKS_TABLE = "device_selected_track_ids";
-
-export const DEVICE_DB_PRIMARY_KEYS: Record<DeviceSourceTable, readonly string[]> = {
-  albums: ["id"],
-  artists: ["id"],
-  findings: ["track_id"],
-  labels: ["id"],
-  track_artists: ["track_id", "artist_id"],
-  tracks: ["track_id"],
-};
-
-export const DEVICE_DB_INDEXES: readonly DeviceDbIndex[] = [
-  { columns: ["album_id"], name: "device_tracks_album_id_idx", table: "tracks" },
-  { columns: ["label_id"], name: "device_tracks_label_id_idx", table: "tracks" },
-  { columns: ["is_catalogue"], name: "device_tracks_is_catalogue_idx", table: "tracks" },
-  { columns: ["release_date"], name: "device_tracks_release_date_idx", table: "tracks" },
-  {
-    columns: ["log_id"],
-    name: "device_findings_log_id_idx",
-    table: "findings",
-    unique: true,
-  },
-  { columns: ["added_at"], name: "device_findings_added_at_idx", table: "findings" },
-  { columns: ["slug"], name: "device_artists_slug_idx", table: "artists", unique: true },
-  { columns: ["slug"], name: "device_labels_slug_idx", table: "labels", unique: true },
-  { columns: ["parent_label_id"], name: "device_labels_parent_id_idx", table: "labels" },
-  { columns: ["slug"], name: "device_albums_slug_idx", table: "albums", unique: true },
-  {
-    columns: ["track_id"],
-    name: "device_track_artists_track_id_idx",
-    table: "track_artists",
-  },
-  {
-    columns: ["artist_id"],
-    name: "device_track_artists_artist_id_idx",
-    table: "track_artists",
-  },
-];
-
-export function quoteDeviceDbIdentifier(identifier: string): string {
-  return `"${identifier.replaceAll('"', '""')}"`;
-}
 
 function declaredType(type: string, table: string, column: string): string {
   const normalized = type.trim().toUpperCase();
@@ -267,48 +211,4 @@ export function insertDeviceTableSql(table: DeviceSourceTable, cut: DeviceDbCut)
     .map(quoteDeviceDbIdentifier)
     .join(", ")})
     ${selectDeviceRowsSql(table, cut)}`;
-}
-
-export function deviceDbClosureChecksSql(schemaName = "main"): readonly DeviceDbClosureCheck[] {
-  const schema = quoteDeviceDbIdentifier(schemaName);
-  const table = (name: DeviceSourceTable) => `${schema}.${quoteDeviceDbIdentifier(name)}`;
-
-  return [
-    {
-      edge: "findings.track_id -> tracks.track_id",
-      sql: `SELECT count(*) AS count FROM ${table("findings")} AS child
-        LEFT JOIN ${table("tracks")} AS parent ON parent.track_id = child.track_id
-        WHERE parent.track_id IS NULL`,
-    },
-    {
-      edge: "track_artists.track_id -> tracks.track_id",
-      sql: `SELECT count(*) AS count FROM ${table("track_artists")} AS child
-        LEFT JOIN ${table("tracks")} AS parent ON parent.track_id = child.track_id
-        WHERE parent.track_id IS NULL`,
-    },
-    {
-      edge: "track_artists.artist_id -> artists.id",
-      sql: `SELECT count(*) AS count FROM ${table("track_artists")} AS child
-        LEFT JOIN ${table("artists")} AS parent ON parent.id = child.artist_id
-        WHERE parent.id IS NULL`,
-    },
-    {
-      edge: "tracks.album_id -> albums.id",
-      sql: `SELECT count(*) AS count FROM ${table("tracks")} AS child
-        LEFT JOIN ${table("albums")} AS parent ON parent.id = child.album_id
-        WHERE child.album_id IS NOT NULL AND parent.id IS NULL`,
-    },
-    {
-      edge: "tracks.label_id -> labels.id",
-      sql: `SELECT count(*) AS count FROM ${table("tracks")} AS child
-        LEFT JOIN ${table("labels")} AS parent ON parent.id = child.label_id
-        WHERE child.label_id IS NOT NULL AND parent.id IS NULL`,
-    },
-    {
-      edge: "labels.parent_label_id -> labels.id",
-      sql: `SELECT count(*) AS count FROM ${table("labels")} AS child
-        LEFT JOIN ${table("labels")} AS parent ON parent.id = child.parent_label_id
-        WHERE child.parent_label_id IS NOT NULL AND parent.id IS NULL`,
-    },
-  ];
 }

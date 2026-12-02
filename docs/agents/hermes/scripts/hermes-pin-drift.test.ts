@@ -200,9 +200,9 @@ describe("bun is the base image", () => {
   it("the FROM line carries the tag and digest the apply branch rewrites together", () => {
     const from = dockerfile.split("\n").find((line) => line.startsWith("FROM ")) ?? "";
 
-    expect(from).toBe(
-      `FROM oven/bun:${resolvePin("CUR_BUN")}-debian@${resolvePin("CUR_BUN_DIGEST")}`,
-    );
+    const [, image] = from.split(/\s+/);
+
+    expect(image).toBe(`oven/bun:${resolvePin("CUR_BUN")}-debian@${resolvePin("CUR_BUN_DIGEST")}`);
     expect(script).toContain(
       'inplace "$DOCKERFILE" "oven/bun:$CUR_BUN-debian@$CUR_BUN_DIGEST" "oven/bun:$APPLY_BUN-debian@$APPLY_BUN_DIGEST"',
     );
