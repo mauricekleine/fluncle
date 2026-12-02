@@ -24,6 +24,14 @@
         "patterns": ["apps/web/src/lib/server/postiz.ts"]
       },
       {
+        "name": "anchor-commit-phase",
+        "patterns": [
+          "docs/agents/hermes/scripts/anchor-commit-phase.ts",
+          "docs/agents/hermes/scripts/anchor-checkpoint-store.ts"
+        ],
+        "publicFiles": ["docs/agents/hermes/scripts/anchor-commit-phase.ts"]
+      },
+      {
         "name": "cli-admin-contract-commands",
         "patterns": [
           "apps/cli/src/commands/admin-artist-resolution-command.ts",
@@ -153,6 +161,7 @@
           "raw-sonar",
           "note-and-logbook",
           "observation-generation",
+          "anchor-commit-phase",
           "admin-social-orpc",
           "postiz-client"
         ]
@@ -319,6 +328,10 @@
       {
         "allow": ["cli-runtime"],
         "from": "cli-admin-contract-commands"
+      },
+      {
+        "from": "anchor-commit-phase",
+        "allow": ["anchor-commit-phase", "web-and-hermes-runtime", "web-and-hermes-tests"]
       },
       {
         "from": "admin-social-orpc",
