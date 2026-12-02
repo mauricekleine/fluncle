@@ -16,6 +16,14 @@
         "patterns": ["apps/web/scripts/**"]
       },
       {
+        "name": "admin-social-orpc",
+        "patterns": ["apps/web/src/lib/server/orpc/admin-social.ts"]
+      },
+      {
+        "name": "postiz-client",
+        "patterns": ["apps/web/src/lib/server/postiz.ts"]
+      },
+      {
         "name": "note-and-logbook",
         "patterns": ["apps/web/src/lib/server/note.ts", "apps/web/src/lib/server/logbook.ts"]
       },
@@ -114,6 +122,8 @@
           "newsletter-and-rate-limit",
           "public-auth",
           "admin-tracks-orpc",
+          "admin-social-orpc",
+          "postiz-client",
           "track-editorial",
           "track-editorial-internals",
           "web-admin-auth-and-storage",
@@ -127,6 +137,10 @@
           "note-and-logbook",
           "observation-generation"
         ]
+      },
+      {
+        "from": "admin-social-orpc",
+        "allow": ["web-and-hermes-runtime", "web-and-hermes-tests"]
       },
       {
         "from": "newsletter-and-rate-limit",

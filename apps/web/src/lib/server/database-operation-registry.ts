@@ -577,7 +577,7 @@ export const DATABASE_MUTATION_POLICIES = {
       "Inspect the bounded queue item and the conductor's single render-box state before replaying the tick.",
   },
   "social.capture": {
-    evidenceSource: "apps/web/src/lib/server/orpc/admin-social.ts",
+    evidenceSource: "apps/web/src/lib/server/publish-advance.ts",
     kind: "deliberately-non-replayable",
     rationale:
       "The fill-empty URL write removes a post from the worklist before its external release-ID link and TikTok status update complete.",
