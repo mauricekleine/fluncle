@@ -12,10 +12,6 @@
         ]
       },
       {
-        "name": "web-and-hermes-runtime",
-        "patterns": ["apps/web/src/**", "docs/agents/hermes/scripts/**"]
-      },
-      {
         "name": "web-scripts",
         "patterns": ["apps/web/scripts/**"]
       },
@@ -47,20 +43,32 @@
           "apps/web/src/lib/server/observation-rejections.ts",
           "apps/web/src/lib/server/observation-render.ts"
         ]
+      },
+      {
+        "name": "web-and-hermes-runtime",
+        "patterns": ["apps/web/src/**", "docs/agents/hermes/scripts/**"]
       }
     ],
     "rules": [
       {
         "from": "web-and-hermes-runtime",
-        "allow": ["web-and-hermes-runtime", "web-and-hermes-tests"]
+        "allow": [
+          "web-and-hermes-runtime",
+          "web-and-hermes-tests",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals"
+        ]
       },
       {
         "from": "newsletter-and-rate-limit",
-        "allow": []
+        "allow": ["web-and-hermes-runtime", "web-and-hermes-tests"]
       },
       {
-        "allow": ["track-editorial"],
-        "from": "admin-tracks-orpc"
+        "from": "admin-tracks-orpc",
+        "allow": ["track-editorial", "web-and-hermes-runtime", "web-and-hermes-tests"]
       }
     ]
   }
