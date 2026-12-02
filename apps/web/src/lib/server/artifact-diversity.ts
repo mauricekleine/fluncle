@@ -1,12 +1,11 @@
+import { type NoteEcho, scoreNoteEcho } from "./note";
 import {
   contentOverlap,
   echoContentWords,
-  type NoteEcho,
-  type NoteEchoThresholds,
+  echoWords,
+  type EchoThresholds,
   NOTE_ECHO_DEFAULTS,
-  scoreNoteEcho,
-} from "./note";
-import { echoWords } from "./observation";
+} from "./prose-comparison";
 
 export const WORN_TEXTURE_WORDS = [
   "rolling",
@@ -212,7 +211,7 @@ export function topWords(artifacts: readonly Artifact[], topK = 8): WordCount[] 
 
 export function nearestNeighbourLifts(
   artifacts: readonly Artifact[],
-  thresholds: NoteEchoThresholds = NOTE_ECHO_DEFAULTS,
+  thresholds: EchoThresholds = NOTE_ECHO_DEFAULTS,
 ): NeighbourLift[] {
   const texts = artifacts.filter((artifact) => artifact.text.trim().length > 0);
   const lifts: NeighbourLift[] = [];
@@ -244,7 +243,7 @@ export function measureFamily(
   artifacts: readonly Artifact[],
   options: {
     phrase?: PhraseOptions;
-    thresholds?: NoteEchoThresholds;
+    thresholds?: EchoThresholds;
   } = {},
 ): FamilyDiversity {
   const populated = artifacts.filter((artifact) => artifact.text.trim().length > 0);

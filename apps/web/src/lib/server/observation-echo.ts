@@ -1,7 +1,7 @@
-import { type Echo, type NoteEchoThresholds, scoreEcho } from "./note";
+import { type Echo, type EchoThresholds, scoreEcho } from "./prose-comparison";
 import { ApiError } from "./api-error";
 
-export const OBSERVATION_ECHO_DEFAULTS: NoteEchoThresholds = {
+export const OBSERVATION_ECHO_DEFAULTS: EchoThresholds = {
   maxOverlap: 0.3,
   minPhraseWords: 4,
 };
@@ -23,7 +23,7 @@ export type ObservationEcho = {
 export function scoreObservationEcho(
   script: string,
   neighbors: readonly ObservationNeighbor[],
-  thresholds: NoteEchoThresholds = OBSERVATION_ECHO_DEFAULTS,
+  thresholds: EchoThresholds = OBSERVATION_ECHO_DEFAULTS,
 ): ObservationEcho {
   const echo: Echo = scoreEcho(
     script,
