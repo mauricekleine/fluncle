@@ -5,7 +5,7 @@ import { type ArtistRule, type RecordLabelTriageBody } from "@fluncle/contracts"
 import path from "node:path";
 import { Command } from "commander";
 import { fluncleAsciiLogo, fluncleTagline } from "./brand";
-import { registerCatalogue } from "./catalogue";
+import { registerCatalogue } from "./commands/admin-catalogue-command";
 import {
   configureCommand,
   isHelpDisplayed,

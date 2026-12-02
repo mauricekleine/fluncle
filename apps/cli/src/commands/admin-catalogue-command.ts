@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { type Command, Option } from "commander";
-import { configureCommand, type JsonOptions, parseListLimit } from "./commander-setup";
-import { printJson } from "./output";
+import { configureCommand, type JsonOptions, parseListLimit } from "../commander-setup";
+import { printJson } from "../output";
 
 type CatalogueListOptions = {
   json: boolean;
@@ -39,7 +39,7 @@ export function registerCatalogue(admin: Command): void {
     .option("--limit <limit>", "Candidates per tick (default 250)")
     .option("--json", "Print JSON", false)
     .action(async (options: CatalogueRankOptions) => {
-      const { catalogueRankCommand } = await import("./commands/admin-catalogue");
+      const { catalogueRankCommand } = await import("./admin-catalogue");
       await runCatalogueRank(options, catalogueRankCommand);
     });
 
@@ -48,7 +48,7 @@ export function registerCatalogue(admin: Command): void {
     .description("Reorder crawl/capture priority from Simple Analytics pageviews (one tick)")
     .option("--json", "Print JSON", false)
     .action(async (options: JsonOptions) => {
-      const { catalogueDemandCommand } = await import("./commands/admin-catalogue");
+      const { catalogueDemandCommand } = await import("./admin-catalogue");
       const summary = await catalogueDemandCommand();
 
       if (options.json) {
@@ -82,7 +82,7 @@ export function registerCatalogue(admin: Command): void {
     .option("--limit <limit>", "Rows (default 50, max 200)")
     .option("--json", "Print JSON", false)
     .action(async (options: CatalogueListOptions) => {
-      const { catalogueListCommand } = await import("./commands/admin-catalogue");
+      const { catalogueListCommand } = await import("./admin-catalogue");
       await runCatalogueList(options, catalogueListCommand);
     });
 
@@ -92,7 +92,7 @@ export function registerCatalogue(admin: Command): void {
     .argument("<trackId>", "The catalogue track id to keep")
     .option("--json", "Print JSON", false)
     .action(async (trackId: string, options: JsonOptions) => {
-      const { clearWrongAudioCommand } = await import("./commands/admin-catalogue");
+      const { clearWrongAudioCommand } = await import("./admin-catalogue");
       const { cleared } = await clearWrongAudioCommand(trackId);
 
       if (options.json) {
@@ -118,7 +118,7 @@ export function registerCatalogue(admin: Command): void {
     )
     .option("--json", "Print JSON", false)
     .action(async (trackIds: string[], options: JsonOptions & { clearPaid: boolean }) => {
-      const { requeueAnchorCommand } = await import("./commands/admin-catalogue");
+      const { requeueAnchorCommand } = await import("./admin-catalogue");
       const { paidCleared, requeued } = await requeueAnchorCommand(trackIds, options.clearPaid);
 
       if (options.json) {
@@ -140,7 +140,7 @@ export function registerCatalogue(admin: Command): void {
     .command("spotify-consumer-budget")
     .description("Read or set Spotify daily call budgets by consumer");
   const showSpotifyConsumerBudget = async (options: JsonOptions) => {
-    const { spotifyConsumerBudgetCommand } = await import("./commands/admin-catalogue");
+    const { spotifyConsumerBudgetCommand } = await import("./admin-catalogue");
     const state = await spotifyConsumerBudgetCommand();
     if (options.json || spotifyBudget.opts().json) {
       printJson({
@@ -174,7 +174,7 @@ export function registerCatalogue(admin: Command): void {
       if (!Number.isSafeInteger(calls) || calls < 0 || calls > 1_000_000) {
         throw new Error("--calls must be an integer from 0 to 1000000");
       }
-      const { setSpotifyConsumerBudgetCommand } = await import("./commands/admin-catalogue");
+      const { setSpotifyConsumerBudgetCommand } = await import("./admin-catalogue");
       await setSpotifyConsumerBudgetCommand(
         options.consumer as "anchor" | "artist_images" | "public_search",
         calls,
@@ -191,7 +191,7 @@ export function registerCatalogue(admin: Command): void {
     .description("Why the anchor rungs are quiet: the throttle breaker, and which rungs are armed")
     .option("--json", "Print JSON", false)
     .action(async (options: JsonOptions) => {
-      const { anchorBreakerCommand } = await import("./commands/admin-catalogue");
+      const { anchorBreakerCommand } = await import("./admin-catalogue");
       const state = await anchorBreakerCommand();
 
       if (options.json) {
@@ -232,7 +232,7 @@ export function registerCatalogue(admin: Command): void {
     .description("The paid Apify anchor rung's daily row cap, today's spend, and what is left")
     .option("--json", "Print JSON", false)
     .action(async (options: JsonOptions) => {
-      const { anchorApifyBudgetCommand } = await import("./commands/admin-catalogue");
+      const { anchorApifyBudgetCommand } = await import("./admin-catalogue");
       printAnchorApifyBudget(await anchorApifyBudgetCommand(), options);
     });
 
@@ -248,7 +248,7 @@ export function registerCatalogue(admin: Command): void {
         throw new Error("--rows must be a non-negative whole number of rows");
       }
 
-      const { setAnchorApifyBudgetCommand } = await import("./commands/admin-catalogue");
+      const { setAnchorApifyBudgetCommand } = await import("./admin-catalogue");
       printAnchorApifyBudget(await setAnchorApifyBudgetCommand(dailyRows), options);
     });
 
@@ -259,7 +259,7 @@ export function registerCatalogue(admin: Command): void {
     .option("--apply", "Actually clear the stamps (default is a dry-run count)", false)
     .option("--json", "Print JSON", false)
     .action(async (options: JsonOptions & { apply?: boolean; since: string }) => {
-      const { requeueIsrcRecoveryCommand } = await import("./commands/admin-catalogue");
+      const { requeueIsrcRecoveryCommand } = await import("./admin-catalogue");
       const result = await requeueIsrcRecoveryCommand({
         dryRun: options.apply !== true,
         since: options.since,
@@ -282,7 +282,7 @@ export function registerCatalogue(admin: Command): void {
     .description("Re-queue terminal-unmatched captures after a matcher improvement (operator)")
     .option("--json", "Print JSON", false)
     .action(async (options: JsonOptions) => {
-      const { requeueUnmatchedCommand } = await import("./commands/admin-catalogue");
+      const { requeueUnmatchedCommand } = await import("./admin-catalogue");
       const { requeued, skippedVetoed } = await requeueUnmatchedCommand();
 
       if (options.json) {
@@ -301,7 +301,7 @@ export function registerCatalogue(admin: Command): void {
     .argument("<trackId>", "The finding's track id whose capture is wrong")
     .option("--json", "Print JSON", false)
     .action(async (trackId: string, options: JsonOptions) => {
-      const { flagWrongAudioCommand } = await import("./commands/admin-catalogue");
+      const { flagWrongAudioCommand } = await import("./admin-catalogue");
       const { flagged } = await flagWrongAudioCommand(trackId);
 
       if (options.json) {
@@ -324,7 +324,7 @@ export function registerCatalogue(admin: Command): void {
     .argument("<trackId>", "The catalogue track id to capture anyway")
     .option("--json", "Print JSON", false)
     .action(async (trackId: string, options: JsonOptions) => {
-      const { forceCaptureCommand } = await import("./commands/admin-catalogue");
+      const { forceCaptureCommand } = await import("./admin-catalogue");
       const { forced } = await forceCaptureCommand(trackId);
 
       if (options.json) {
@@ -353,7 +353,7 @@ export function registerCatalogue(admin: Command): void {
         options: JsonOptions & { limit?: string; queue?: boolean; verdict?: string },
       ) => {
         const { listUnverifiedCapturesCommand, verifyCaptureCommand } =
-          await import("./commands/admin-catalogue");
+          await import("./admin-catalogue");
 
         if (options.queue) {
           const { tracks } = await listUnverifiedCapturesCommand(
@@ -406,7 +406,7 @@ export function registerCatalogue(admin: Command): void {
     .option("--note <note>", "An optional editorial note to mint onto the finding")
     .option("--json", "Print JSON", false)
     .action(async (trackId: string, options: { json?: boolean; note?: string }) => {
-      const { certifyTrackCommand } = await import("./commands/admin-catalogue");
+      const { certifyTrackCommand } = await import("./admin-catalogue");
       const { logId } = await certifyTrackCommand(trackId, options.note);
 
       if (options.json) {
@@ -425,7 +425,7 @@ export function registerCatalogue(admin: Command): void {
     .argument("<trackId>", "The catalogue track id to dismiss")
     .option("--json", "Print JSON", false)
     .action(async (trackId: string, options: JsonOptions) => {
-      const { setTrackDismissedCommand } = await import("./commands/admin-catalogue");
+      const { setTrackDismissedCommand } = await import("./admin-catalogue");
       const { changed } = await setTrackDismissedCommand(trackId, true);
 
       if (options.json) {
@@ -446,7 +446,7 @@ export function registerCatalogue(admin: Command): void {
     .argument("<trackId>", "The catalogue track id to restore")
     .option("--json", "Print JSON", false)
     .action(async (trackId: string, options: JsonOptions) => {
-      const { setTrackDismissedCommand } = await import("./commands/admin-catalogue");
+      const { setTrackDismissedCommand } = await import("./admin-catalogue");
       const { changed } = await setTrackDismissedCommand(trackId, false);
 
       if (options.json) {
@@ -471,7 +471,7 @@ export function registerCatalogue(admin: Command): void {
     .option("--json", "Print JSON", false)
     .action(async (options: CrawlOptions) => {
       const { crawlCatalogueCommand, crawlCataloguePhaseCommand } =
-        await import("./commands/admin-catalogue");
+        await import("./admin-catalogue");
       if (options.phaseFile) {
         if (options.dryRun) {
           throw new Error("--phase-file cannot be combined with --dry-run");
@@ -490,7 +490,7 @@ export function registerCatalogue(admin: Command): void {
     .requiredOption("--file <path>", "JSON file holding the batch body ({ items: [...] })")
     .option("--json", "Print JSON", false)
     .action(async (options: { file: string }) => {
-      const { commitCrawlNodesCommand } = await import("./commands/admin-catalogue");
+      const { commitCrawlNodesCommand } = await import("./admin-catalogue");
       const body: unknown = JSON.parse(readFileSync(options.file, "utf8"));
 
       printJson(await commitCrawlNodesCommand<unknown>(body));
@@ -501,14 +501,14 @@ export function registerCatalogue(admin: Command): void {
     .description("The crawl frontier's state, the catalogue's size, and the seed set")
     .option("--json", "Print JSON", false)
     .action(async (options: JsonOptions) => {
-      const { crawlStatusCommand } = await import("./commands/admin-catalogue");
+      const { crawlStatusCommand } = await import("./admin-catalogue");
       await runCrawlStatus(options, crawlStatusCommand);
     });
 }
 
 async function runCrawlCatalogue(
   options: CrawlOptions,
-  crawlCatalogueCommand: typeof import("./commands/admin-catalogue").crawlCatalogueCommand,
+  crawlCatalogueCommand: typeof import("./admin-catalogue").crawlCatalogueCommand,
 ): Promise<void> {
   const limit = parseListLimit(options.limit);
   const maxHop = Number.parseInt(options.maxHop ?? "2", 10);
@@ -557,7 +557,7 @@ async function runCrawlCatalogue(
 
 async function runCrawlStatus(
   options: JsonOptions,
-  crawlStatusCommand: typeof import("./commands/admin-catalogue").crawlStatusCommand,
+  crawlStatusCommand: typeof import("./admin-catalogue").crawlStatusCommand,
 ): Promise<void> {
   const result = await crawlStatusCommand();
 
@@ -588,7 +588,7 @@ async function runCrawlStatus(
 }
 
 function printAnchorApifyBudget(
-  state: import("./commands/admin-catalogue").AnchorApifyBudgetState,
+  state: import("./admin-catalogue").AnchorApifyBudgetState,
   options: { json: boolean },
 ): void {
   if (options.json) {
@@ -607,7 +607,7 @@ function printAnchorApifyBudget(
 
 async function runCatalogueRank(
   options: CatalogueRankOptions,
-  catalogueRankCommand: typeof import("./commands/admin-catalogue").catalogueRankCommand,
+  catalogueRankCommand: typeof import("./admin-catalogue").catalogueRankCommand,
 ): Promise<void> {
   const { summary, telescope } = await catalogueRankCommand({
     countRemaining: !options.json,
@@ -655,7 +655,7 @@ export function unmatchedRowLine(track: {
 
 async function runCatalogueList(
   options: CatalogueListOptions,
-  catalogueListCommand: typeof import("./commands/admin-catalogue").catalogueListCommand,
+  catalogueListCommand: typeof import("./admin-catalogue").catalogueListCommand,
 ): Promise<void> {
   const { summary, tracks } = await catalogueListCommand({
     lens: options.lens,
