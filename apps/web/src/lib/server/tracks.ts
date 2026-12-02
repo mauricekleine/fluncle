@@ -13,7 +13,13 @@ import {
 import { logPageUrl } from "../fluncle-links";
 import { bestAlbumCoverUrl, versionedObservationAudioUrl } from "../media";
 import { hasPreviewSource } from "../track-preview";
-import { nextBoundaryEpochMs, type RadioScheduleEntry } from "../radio-schedule";
+import {
+  nextBoundaryEpochMs,
+  type RadioScheduleEntry,
+  radioScheduleFingerprint,
+  segmentDurationMs,
+  totalLoopDurationMs,
+} from "../radio-schedule";
 import { type FeedItem, type MixtapeMember, rowToMixtape } from "../mixtapes";
 import { composeAppleArtworkUrl } from "./apple-music";
 import { parseArtistsJson } from "./artists";
@@ -1269,7 +1275,7 @@ export async function getRandomRadioTrack(): Promise<TrackListItem | undefined> 
 export async function getRadioEligibleTracks(): Promise<RadioScheduleEntry[]> {
   const db = await getDb();
   const result = await db.execute({
-    sql: `select track_id, log_id, observation_duration_ms
+    sql: `select track_id, log_id, observation_duration_ms, observation_generated_at
           from findings
           where video_squared_at is not null
             and observation_audio_url is not null
@@ -1281,28 +1287,14 @@ export async function getRadioEligibleTracks(): Promise<RadioScheduleEntry[]> {
   return typedRows<{
     log_id: string;
     observation_duration_ms: number;
+    observation_generated_at: string | null;
     track_id: string;
   }>(result.rows).map((row) => ({
     logId: row.log_id,
     observationDurationMs: row.observation_duration_ms,
+    observationGeneratedAt: row.observation_generated_at,
     trackId: row.track_id,
   }));
-}
-
-export async function getRadioScheduleFingerprint(): Promise<string> {
-  const db = await getDb();
-  const result = await db.execute({
-    sql: `select count(*) as count,
-                 coalesce(max(observation_generated_at), '') as latest
-          from findings
-          where video_squared_at is not null
-            and observation_audio_url is not null
-            and observation_duration_ms is not null
-            and log_id is not null`,
-  });
-  const row = typedRow<{ count: number; latest: string }>(result.rows);
-
-  return `${Number(row?.count ?? 0)}:${row?.latest ?? ""}`;
 }
 
 type RadioScheduleRow = {
@@ -1310,11 +1302,192 @@ type RadioScheduleRow = {
   version: string;
 };
 
+type StoredScheduleSnapshot = {
+  entries: RadioScheduleEntry[];
+  epochMs: number;
+  loopDurationMs: number;
+  version: string;
+};
+
+type StoredRadioScheduleState = {
+  active: StoredScheduleSnapshot;
+  pending?: StoredScheduleSnapshot;
+};
+
+type ParsedStoredSchedule =
+  | {
+      kind: "structured";
+      state: StoredRadioScheduleState;
+    }
+  | {
+      epochMs: number;
+      kind: "legacy";
+      loopDurationMs: number | null;
+      version: string;
+    };
+
+export type RadioScheduleAnchor = {
+  cutoverEpochMs?: number;
+  entries?: readonly RadioScheduleEntry[];
+  epochMs: number;
+  version: string;
+};
+
+function isRadioScheduleEntry(value: unknown): value is RadioScheduleEntry {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.trackId === "string" &&
+    typeof candidate.logId === "string" &&
+    typeof candidate.observationDurationMs === "number" &&
+    Number.isFinite(candidate.observationDurationMs) &&
+    (candidate.observationGeneratedAt === undefined ||
+      candidate.observationGeneratedAt === null ||
+      typeof candidate.observationGeneratedAt === "string")
+  );
+}
+
+function isStoredScheduleSnapshot(value: unknown): value is StoredScheduleSnapshot {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.version === "string" &&
+    typeof candidate.epochMs === "number" &&
+    Number.isFinite(candidate.epochMs) &&
+    typeof candidate.loopDurationMs === "number" &&
+    Number.isFinite(candidate.loopDurationMs) &&
+    candidate.loopDurationMs >= 0 &&
+    Array.isArray(candidate.entries) &&
+    candidate.entries.every(isRadioScheduleEntry)
+  );
+}
+
+function parseStoredSchedule(row: RadioScheduleRow): ParsedStoredSchedule {
+  if (row.version.startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(row.version);
+      if (typeof parsed === "object" && parsed !== null) {
+        const candidate = parsed as Record<string, unknown>;
+        if (
+          isStoredScheduleSnapshot(candidate.active) &&
+          (candidate.pending === undefined || isStoredScheduleSnapshot(candidate.pending))
+        ) {
+          return {
+            kind: "structured",
+            state: {
+              active: candidate.active,
+              pending: candidate.pending,
+            },
+          };
+        }
+      }
+    } catch {}
+  }
+
+  const match = /^([\s\S]*)#loop=(\d+)$/.exec(row.version);
+  if (match?.[1] !== undefined && match[2] !== undefined) {
+    const parsedLoop = Number(match[2]);
+    return {
+      epochMs: row.epoch_ms,
+      kind: "legacy",
+      loopDurationMs: Number.isFinite(parsedLoop) && parsedLoop > 0 ? parsedLoop : null,
+      version: match[1],
+    };
+  }
+
+  return {
+    epochMs: row.epoch_ms,
+    kind: "legacy",
+    loopDurationMs: null,
+    version: row.version,
+  };
+}
+
+function matchPrefixEntriesByLoop(
+  entries: readonly RadioScheduleEntry[],
+  targetLoopMs: number,
+): RadioScheduleEntry[] | null {
+  if (targetLoopMs <= 0) {
+    return null;
+  }
+  let cumulative = 0;
+  const prefix: RadioScheduleEntry[] = [];
+  for (const entry of entries) {
+    cumulative += segmentDurationMs(entry);
+    prefix.push(entry);
+    if (cumulative === targetLoopMs) {
+      return prefix;
+    }
+    if (cumulative > targetLoopMs) {
+      return null;
+    }
+  }
+  return null;
+}
+
+function sameScheduleEntry(a: RadioScheduleEntry, b: RadioScheduleEntry): boolean {
+  return (
+    a.trackId === b.trackId &&
+    a.logId === b.logId &&
+    segmentDurationMs(a) === segmentDurationMs(b) &&
+    (a.observationGeneratedAt === undefined ||
+      b.observationGeneratedAt === undefined ||
+      a.observationGeneratedAt === b.observationGeneratedAt)
+  );
+}
+
+function sameScheduleEntries(
+  a: readonly RadioScheduleEntry[],
+  b: readonly RadioScheduleEntry[],
+): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  return a.every((entry, index) => {
+    const other = b[index];
+    return other !== undefined && sameScheduleEntry(entry, other);
+  });
+}
+
+function allEntriesCompatible(
+  activeEntries: readonly RadioScheduleEntry[],
+  liveEntries: readonly RadioScheduleEntry[],
+): boolean {
+  if (activeEntries.length === 0) {
+    return false;
+  }
+  const liveByTrackId = new Map(liveEntries.map((entry) => [entry.trackId, entry]));
+  return activeEntries.every((entry) => {
+    const live = liveByTrackId.get(entry.trackId);
+    return live !== undefined && sameScheduleEntry(entry, live);
+  });
+}
+
+async function writeRadioScheduleState(
+  db: Awaited<ReturnType<typeof getDb>>,
+  state: StoredRadioScheduleState,
+  nowMs: number,
+): Promise<void> {
+  const generatedAt = new Date(nowMs).toISOString();
+  await db.execute({
+    args: [state.active.epochMs, generatedAt, JSON.stringify(state)],
+    sql: `insert into radio_schedule (service, epoch_ms, generated_at, version)
+          values ('radio', ?, ?, ?)
+          on conflict(service) do update set
+            epoch_ms = excluded.epoch_ms,
+            generated_at = excluded.generated_at,
+            version = excluded.version`,
+  });
+}
+
 export async function getRadioScheduleAnchor(
-  version: string,
-  oldLoopDurationMs: number,
+  entries: readonly RadioScheduleEntry[],
   nowMs: number = Date.now(),
-): Promise<{ epochMs: number; version: string }> {
+): Promise<RadioScheduleAnchor> {
   const db = await getDb();
   const stored = typedRow<RadioScheduleRow>(
     (
@@ -1325,24 +1498,111 @@ export async function getRadioScheduleAnchor(
     ).rows,
   );
 
-  if (stored && stored.version === version) {
-    return { epochMs: stored.epoch_ms, version };
+  const currentEntries = [...entries];
+  const version = radioScheduleFingerprint(currentEntries);
+  const currentLoopMs = totalLoopDurationMs(currentEntries);
+
+  const activateFresh = async (epochMs: number): Promise<RadioScheduleAnchor> => {
+    const active: StoredScheduleSnapshot = {
+      entries: currentEntries,
+      epochMs,
+      loopDurationMs: currentLoopMs,
+      version,
+    };
+    await writeRadioScheduleState(db, { active }, nowMs);
+    return { entries: active.entries, epochMs: active.epochMs, version: active.version };
+  };
+
+  if (!stored) {
+    return activateFresh(nowMs);
   }
 
-  const epochMs = stored ? nextBoundaryEpochMs(stored.epoch_ms, oldLoopDurationMs, nowMs) : nowMs;
-  const generatedAt = new Date(nowMs).toISOString();
+  const parsed = parseStoredSchedule(stored);
 
-  await db.execute({
-    args: [epochMs, generatedAt, version],
-    sql: `insert into radio_schedule (service, epoch_ms, generated_at, version)
-          values ('radio', ?, ?, ?)
-          on conflict(service) do update set
-            epoch_ms = excluded.epoch_ms,
-            generated_at = excluded.generated_at,
-            version = excluded.version`,
-  });
+  let active: StoredScheduleSnapshot;
+  let pending: StoredScheduleSnapshot | undefined;
+  let dirty = false;
 
-  return { epochMs, version };
+  if (parsed.kind === "legacy") {
+    if (parsed.version === version) {
+      active = {
+        entries: currentEntries,
+        epochMs: parsed.epochMs,
+        loopDurationMs: currentLoopMs,
+        version,
+      };
+      await writeRadioScheduleState(db, { active }, nowMs);
+      return { entries: active.entries, epochMs: active.epochMs, version: active.version };
+    }
+
+    const recoveredEntries =
+      parsed.loopDurationMs === null
+        ? null
+        : matchPrefixEntriesByLoop(currentEntries, parsed.loopDurationMs);
+
+    if (!recoveredEntries || parsed.loopDurationMs === null) {
+      return activateFresh(nowMs);
+    }
+
+    active = {
+      entries: recoveredEntries,
+      epochMs: parsed.epochMs,
+      loopDurationMs: parsed.loopDurationMs,
+      version: parsed.version,
+    };
+    dirty = true;
+  } else {
+    active = parsed.state.active;
+    pending = parsed.state.pending;
+
+    if (pending && nowMs >= pending.epochMs) {
+      active = pending;
+      pending = undefined;
+      dirty = true;
+    }
+  }
+
+  if (active.version === version && sameScheduleEntries(active.entries, currentEntries)) {
+    if (pending !== undefined || dirty) {
+      await writeRadioScheduleState(db, { active }, nowMs);
+    }
+    return { entries: active.entries, epochMs: active.epochMs, version: active.version };
+  }
+
+  if (!allEntriesCompatible(active.entries, currentEntries) || currentLoopMs <= 0) {
+    return activateFresh(nowMs);
+  }
+
+  const cutoverEpochMs = nextBoundaryEpochMs(active.epochMs, active.loopDurationMs, nowMs);
+
+  if (cutoverEpochMs <= nowMs) {
+    return activateFresh(cutoverEpochMs);
+  }
+
+  const nextPending: StoredScheduleSnapshot = {
+    entries: currentEntries,
+    epochMs: cutoverEpochMs,
+    loopDurationMs: currentLoopMs,
+    version,
+  };
+
+  const pendingUnchanged =
+    pending !== undefined &&
+    pending.version === nextPending.version &&
+    pending.epochMs === nextPending.epochMs &&
+    pending.loopDurationMs === nextPending.loopDurationMs &&
+    sameScheduleEntries(pending.entries, nextPending.entries);
+
+  if (!pendingUnchanged || dirty) {
+    await writeRadioScheduleState(db, { active, pending: nextPending }, nowMs);
+  }
+
+  return {
+    cutoverEpochMs: nextPending.epochMs,
+    entries: active.entries,
+    epochMs: active.epochMs,
+    version: active.version,
+  };
 }
 
 export type TrackNeighbor = {

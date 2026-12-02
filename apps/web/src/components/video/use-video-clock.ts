@@ -49,20 +49,34 @@ export function useVideoClock({
     let rafId = 0;
     let frameId = 0;
 
+    const cancelPending = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (frameId && cancelRvfc) {
+        cancelRvfc(frameId);
+        frameId = 0;
+      }
+    };
+
     const sampleClock = () => setCurrentSeconds(video.currentTime);
 
     const schedule = () => {
+      cancelPending();
       if (video.paused || video.ended) {
         return;
       }
 
       if (rvfc) {
         frameId = rvfc(() => {
+          frameId = 0;
           sampleClock();
           schedule();
         });
       } else {
         rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
           sampleClock();
           schedule();
         });
@@ -81,8 +95,14 @@ export function useVideoClock({
       setPlaying(true);
       schedule();
     };
-    const onPause = () => setPlaying(false);
-    const onEnded = () => setPlaying(false);
+    const onPause = () => {
+      cancelPending();
+      setPlaying(false);
+    };
+    const onEnded = () => {
+      cancelPending();
+      setPlaying(false);
+    };
 
     video.addEventListener("play", onPlay);
     video.addEventListener("playing", onPlay);
@@ -107,13 +127,7 @@ export function useVideoClock({
     }
 
     return () => {
-      if (rafId) {
-        window.cancelAnimationFrame(rafId);
-      }
-
-      if (frameId && cancelRvfc) {
-        cancelRvfc(frameId);
-      }
+      cancelPending();
 
       video.removeEventListener("play", onPlay);
       video.removeEventListener("playing", onPlay);

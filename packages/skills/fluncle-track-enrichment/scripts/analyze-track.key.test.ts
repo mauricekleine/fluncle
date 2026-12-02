@@ -174,6 +174,16 @@ describe.skipIf(!hasFfmpeg)("estimateKey (whole-track chromagram)", () => {
     expect(key).not.toBe("G major");
     expect(key).not.toBe("A# major");
   });
+
+  test("heavy 55 Hz sub-bass does not mask mid-range G-minor chords", () => {
+    const base = progression(G_MINOR, 24);
+    const out = new Float32Array(base.length);
+    for (let i = 0; i < base.length; i++) {
+      out[i] = 0.08 * (base[i] ?? 0) + 0.85 * Math.sin((2 * Math.PI * 55 * i) / SR);
+    }
+    const { key } = keyOf("sub-masked-gmin", out);
+    expect(key).toBe("G minor");
+  });
 });
 
 describe.skipIf(!hasFfmpeg)("estimateKey (segment-vote guard)", () => {

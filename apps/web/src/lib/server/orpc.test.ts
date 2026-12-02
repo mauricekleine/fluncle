@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { radioBoundaryDecision, type RadioScheduleEntry } from "../radio-schedule";
 import { SENTRY_RELEASE } from "../sentry-config";
 import { get, MIXTAPE, readJson, TRACK, warmOrpcRouter } from "./orpc-test-kit";
 
@@ -18,18 +19,26 @@ const listTracks = vi.fn();
 const getRandomTrack = vi.fn();
 const getRandomRadioTrack = vi.fn();
 const getRadioEligibleTracks = vi.fn();
-const getRadioScheduleFingerprint = vi.fn();
 const getRadioScheduleAnchor = vi.fn();
 const getTrackByIdOrLogId = vi.fn();
+let actualGetRadioScheduleAnchor: (
+  entries: readonly RadioScheduleEntry[],
+  nowMs?: number,
+) => Promise<{
+  cutoverEpochMs?: number;
+  entries?: readonly RadioScheduleEntry[];
+  epochMs: number;
+  version: string;
+}>;
 
 vi.mock("./tracks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./tracks")>();
+  actualGetRadioScheduleAnchor = actual.getRadioScheduleAnchor;
 
   return {
     ...actual,
     getRadioEligibleTracks: (...args: unknown[]) => getRadioEligibleTracks(...args),
     getRadioScheduleAnchor: (...args: unknown[]) => getRadioScheduleAnchor(...args),
-    getRadioScheduleFingerprint: (...args: unknown[]) => getRadioScheduleFingerprint(...args),
     getRandomRadioTrack: (...args: unknown[]) => getRandomRadioTrack(...args),
     getRandomTrack: (...args: unknown[]) => getRandomTrack(...args),
     getTrackByIdOrLogId: (...args: unknown[]) => getTrackByIdOrLogId(...args),
@@ -69,7 +78,6 @@ beforeEach(() => {
   getRandomTrack.mockReset();
   getRandomRadioTrack.mockReset();
   getRadioEligibleTracks.mockReset();
-  getRadioScheduleFingerprint.mockReset();
   getRadioScheduleAnchor.mockReset();
   getTrackByIdOrLogId.mockReset();
   isGalaxyMapFullyNamed.mockReset();
@@ -591,7 +599,6 @@ describe("oRPC public read — GET /radio/now-playing (get_radio_now_playing)", 
       { logId: "001.1.1A", observationDurationMs: 20_000, trackId: "track-a" },
       { logId: "002.1.1B", observationDurationMs: 30_000, trackId: "track-b" },
     ]);
-    getRadioScheduleFingerprint.mockResolvedValueOnce("2:2026-06-10T00:00:00.000Z");
 
     getRadioScheduleAnchor.mockResolvedValueOnce({
       epochMs: Date.now() - 5_000,
@@ -638,7 +645,6 @@ describe("oRPC public read — GET /radio/now-playing (get_radio_now_playing)", 
 
   it("404s an empty schedule with the custom track_not_found code", async () => {
     getRadioEligibleTracks.mockResolvedValueOnce([]);
-    getRadioScheduleFingerprint.mockResolvedValueOnce("0:");
     getRadioScheduleAnchor.mockResolvedValueOnce({ epochMs: Date.now(), version: "0:" });
 
     const { handleOrpc } = await import("./orpc");
@@ -656,7 +662,6 @@ describe("oRPC public read — GET /radio/now-playing (get_radio_now_playing)", 
     getRadioEligibleTracks.mockResolvedValueOnce([
       { logId: "001.1.1A", observationDurationMs: 20_000, trackId: "track-a" },
     ]);
-    getRadioScheduleFingerprint.mockResolvedValueOnce("1:x");
     getRadioScheduleAnchor.mockResolvedValueOnce({ epochMs: Date.now(), version: "1:x" });
     getTrackByIdOrLogId.mockResolvedValue(CURRENT);
 
@@ -672,7 +677,6 @@ describe("oRPC public read — GET /radio/now-playing (get_radio_now_playing)", 
       { logId: "001.1.1A", observationDurationMs: 20_000, trackId: "track-a" },
       { logId: "002.1.1B", observationDurationMs: 30_000, trackId: "track-b" },
     ]);
-    getRadioScheduleFingerprint.mockResolvedValueOnce("2:s");
     getRadioScheduleAnchor.mockResolvedValueOnce({ epochMs: Date.now() - 5_000, version: "2:s" });
 
     getTrackByIdOrLogId.mockImplementation(async (id: string) =>
@@ -702,7 +706,6 @@ describe("oRPC public read — GET /radio/now-playing (get_radio_now_playing)", 
     getRadioEligibleTracks.mockResolvedValueOnce([
       { logId: "001.1.1A", observationDurationMs: 20_000, trackId: "track-a" },
     ]);
-    getRadioScheduleFingerprint.mockResolvedValueOnce("1:g");
     getRadioScheduleAnchor.mockResolvedValueOnce({ epochMs: Date.now(), version: "1:g" });
     getTrackByIdOrLogId.mockResolvedValue(PLACED);
 
@@ -726,7 +729,6 @@ describe("oRPC public read — GET /radio/now-playing (get_radio_now_playing)", 
     getRadioEligibleTracks.mockResolvedValueOnce([
       { logId: "001.1.1A", observationDurationMs: 20_000, trackId: "track-a" },
     ]);
-    getRadioScheduleFingerprint.mockResolvedValueOnce("1:h");
     getRadioScheduleAnchor.mockResolvedValueOnce({ epochMs: Date.now(), version: "1:h" });
     getTrackByIdOrLogId.mockResolvedValue(PLACED);
 
@@ -739,6 +741,241 @@ describe("oRPC public read — GET /radio/now-playing (get_radio_now_playing)", 
       nowPlaying: { currentTrack: { galaxy?: { name: string } } };
     };
     expect(body.nowPlaying.currentTrack.galaxy?.name).toBe("Nebular");
+  });
+
+  it("re-resolves the slot when hydration crosses a segment boundary so track and offset stay consistent", async () => {
+    const epoch = 1_700_000_000_000;
+    let now = epoch + 19_990;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+
+    try {
+      getRadioEligibleTracks.mockResolvedValueOnce([
+        { logId: "001.1.1A", observationDurationMs: 20_000, trackId: "track-a" },
+        { logId: "002.1.1B", observationDurationMs: 30_000, trackId: "track-b" },
+      ]);
+      getRadioScheduleAnchor.mockResolvedValueOnce({
+        epochMs: epoch,
+        version: "2:2026-06-10T00:00:00.000Z",
+      });
+      getTrackByIdOrLogId.mockImplementation(async (id: string) => {
+        now = epoch + 20_050;
+        return id === "track-a" ? CURRENT : id === "track-b" ? NEXT : undefined;
+      });
+
+      const { handleOrpc } = await import("./orpc");
+      const response = await handleOrpc(get("https://www.fluncle.com/api/v1/radio/now-playing"));
+
+      expect(response?.status).toBe(200);
+      const body = (await response?.json()) as {
+        nowPlaying: {
+          currentTrack: { trackId: string };
+          nextTrack?: { trackId: string };
+          offsetMs: number;
+          serverEpochMs: number;
+        };
+      };
+
+      expect(body.nowPlaying.currentTrack.trackId).toBe("track-b");
+      expect(body.nowPlaying.nextTrack?.trackId).toBe("track-a");
+      expect(body.nowPlaying.offsetMs).toBe(50);
+      expect(body.nowPlaying.serverEpochMs).toBe(epoch + 20_050);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("resolves and hydrates against the same revision when an active observation is shortened from 50 s to 30 s", async () => {
+    const epoch = 1_700_000_000_000;
+    let now = epoch;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    let scheduleRow: { epoch_ms: number; version: string } | undefined;
+
+    healthExecute.mockReset();
+    healthExecute.mockImplementation(async (query: { args?: unknown[]; sql: string }) => {
+      if (query.sql.includes("select epoch_ms, version from radio_schedule")) {
+        return { rows: scheduleRow ? [scheduleRow] : [] };
+      }
+      if (query.sql.includes("insert into radio_schedule")) {
+        const [epochMs, , version] = query.args ?? [];
+        scheduleRow = { epoch_ms: Number(epochMs), version: String(version) };
+        return { rows: [] };
+      }
+      return { rows: [{ "1": 1 }] };
+    });
+
+    getRadioScheduleAnchor.mockImplementation(
+      (entries: readonly RadioScheduleEntry[], nowMs?: number) =>
+        actualGetRadioScheduleAnchor(entries, nowMs),
+    );
+
+    const trackBEntry: RadioScheduleEntry = {
+      logId: "002.1.1B",
+      observationDurationMs: 50_000,
+      observationGeneratedAt: "2026-06-09T00:00:00.000Z",
+      trackId: "track-b",
+    };
+    let trackAEntry: RadioScheduleEntry = {
+      logId: "001.1.1A",
+      observationDurationMs: 50_000,
+      observationGeneratedAt: "2026-06-09T00:00:00.000Z",
+      trackId: "track-a",
+    };
+
+    getRadioEligibleTracks.mockImplementation(async () => [trackAEntry, trackBEntry]);
+    getTrackByIdOrLogId.mockImplementation(async (id: string) =>
+      id === "track-a"
+        ? {
+            ...CURRENT,
+            observationDurationMs: trackAEntry.observationDurationMs,
+            observationGeneratedAt: trackAEntry.observationGeneratedAt ?? undefined,
+          }
+        : id === "track-b"
+          ? {
+              ...NEXT,
+              observationDurationMs: trackBEntry.observationDurationMs,
+              observationGeneratedAt: trackBEntry.observationGeneratedAt ?? undefined,
+            }
+          : undefined,
+    );
+
+    try {
+      const { handleOrpc } = await import("./orpc");
+
+      const firstResponse = await handleOrpc(
+        get("https://www.fluncle.com/api/v1/radio/now-playing"),
+      );
+      expect(firstResponse?.status).toBe(200);
+
+      trackAEntry = {
+        ...trackAEntry,
+        observationDurationMs: 30_000,
+        observationGeneratedAt: "2026-06-10T00:00:00.000Z",
+      };
+
+      for (const delta of [45_000, 45_200, 45_400]) {
+        now = epoch + delta;
+        const response = await handleOrpc(get("https://www.fluncle.com/api/v1/radio/now-playing"));
+        expect(response?.status).toBe(200);
+        const body = (await response?.json()) as {
+          nowPlaying: {
+            currentTrack: { observationDurationMs?: number; trackId: string };
+            offsetMs: number;
+            serverEpochMs: number;
+            totalLoopDurationMs: number;
+          };
+        };
+
+        const durationMs = body.nowPlaying.currentTrack.observationDurationMs ?? 0;
+        expect(body.nowPlaying.currentTrack.trackId).toBe("track-a");
+        expect(durationMs).toBe(30_000);
+        expect(body.nowPlaying.totalLoopDurationMs).toBe(80_000);
+        expect(body.nowPlaying.offsetMs).toBe(delta - 45_000);
+        expect(body.nowPlaying.offsetMs).toBeLessThan(durationMs);
+        expect(
+          radioBoundaryDecision(
+            body.nowPlaying.serverEpochMs - body.nowPlaying.offsetMs,
+            durationMs,
+            body.nowPlaying.serverEpochMs,
+          ),
+        ).toBe("hold");
+      }
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("retries against the fresh revision when an active observation is shortened between schedule read and hydration", async () => {
+    const epoch = 1_700_000_000_000;
+    const now = epoch + 45_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    let scheduleRow: { epoch_ms: number; version: string } | undefined;
+
+    healthExecute.mockReset();
+    healthExecute.mockImplementation(async (query: { args?: unknown[]; sql: string }) => {
+      if (query.sql.includes("select epoch_ms, version from radio_schedule")) {
+        return { rows: scheduleRow ? [scheduleRow] : [] };
+      }
+      if (query.sql.includes("insert into radio_schedule")) {
+        const [epochMs, , version] = query.args ?? [];
+        scheduleRow = { epoch_ms: Number(epochMs), version: String(version) };
+        return { rows: [] };
+      }
+      return { rows: [{ "1": 1 }] };
+    });
+
+    getRadioScheduleAnchor.mockImplementation(
+      (entries: readonly RadioScheduleEntry[], nowMs?: number) =>
+        actualGetRadioScheduleAnchor(entries, nowMs),
+    );
+
+    const oldA: RadioScheduleEntry = {
+      logId: "001.1.1A",
+      observationDurationMs: 50_000,
+      observationGeneratedAt: "2026-06-09T00:00:00.000Z",
+      trackId: "track-a",
+    };
+    const newA: RadioScheduleEntry = {
+      logId: "001.1.1A",
+      observationDurationMs: 30_000,
+      observationGeneratedAt: "2026-06-10T00:00:00.000Z",
+      trackId: "track-a",
+    };
+    const trackB: RadioScheduleEntry = {
+      logId: "002.1.1B",
+      observationDurationMs: 50_000,
+      observationGeneratedAt: "2026-06-09T00:00:00.000Z",
+      trackId: "track-b",
+    };
+
+    await actualGetRadioScheduleAnchor([oldA, trackB], epoch);
+
+    getRadioEligibleTracks
+      .mockResolvedValueOnce([oldA, trackB])
+      .mockResolvedValueOnce([newA, trackB]);
+    getTrackByIdOrLogId.mockImplementation(async (id: string) =>
+      id === "track-a"
+        ? {
+            ...CURRENT,
+            observationDurationMs: newA.observationDurationMs,
+            observationGeneratedAt: newA.observationGeneratedAt ?? undefined,
+          }
+        : id === "track-b"
+          ? {
+              ...NEXT,
+              observationDurationMs: trackB.observationDurationMs,
+              observationGeneratedAt: trackB.observationGeneratedAt ?? undefined,
+            }
+          : undefined,
+    );
+
+    try {
+      const { handleOrpc } = await import("./orpc");
+      const response = await handleOrpc(get("https://www.fluncle.com/api/v1/radio/now-playing"));
+
+      expect(response?.status).toBe(200);
+      const body = (await response?.json()) as {
+        nowPlaying: {
+          currentTrack: { observationDurationMs?: number; trackId: string };
+          offsetMs: number;
+          serverEpochMs: number;
+          totalLoopDurationMs: number;
+        };
+      };
+
+      expect(body.nowPlaying.currentTrack.trackId).toBe("track-a");
+      expect(body.nowPlaying.currentTrack.observationDurationMs).toBe(30_000);
+      expect(body.nowPlaying.offsetMs).toBe(0);
+      expect(body.nowPlaying.totalLoopDurationMs).toBe(80_000);
+      expect(
+        radioBoundaryDecision(
+          body.nowPlaying.serverEpochMs - body.nowPlaying.offsetMs,
+          30_000,
+          body.nowPlaying.serverEpochMs,
+        ),
+      ).toBe("hold");
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
 
