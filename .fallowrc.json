@@ -2,12 +2,6 @@
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
   "ignorePatterns": ["apps/sonar/**", "packages/skills/**", ".claude/**", ".deepsec/**"],
   "boundaries": {
-    "rules": [
-      {
-        "allow": ["track-editorial"],
-        "from": "admin-tracks-orpc"
-      }
-    ],
     "zones": [
       {
         "name": "admin-tracks-orpc",
@@ -26,6 +20,27 @@
           "apps/web/src/lib/server/observation-rejections.ts",
           "apps/web/src/lib/server/observation-render.ts"
         ]
+      },
+      {
+        "name": "newsletter-and-rate-limit",
+        "patterns": [
+          "apps/web/src/lib/server/newsletter.ts",
+          "apps/web/src/lib/server/rate-limit.ts"
+        ]
+      },
+      {
+        "name": "public-auth",
+        "patterns": ["apps/web/src/lib/server/public-auth.ts"]
+      }
+    ],
+    "rules": [
+      {
+        "allow": ["track-editorial"],
+        "from": "admin-tracks-orpc"
+      },
+      {
+        "from": "newsletter-and-rate-limit",
+        "allow": []
       }
     ]
   }
