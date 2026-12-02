@@ -215,6 +215,7 @@ function focusedSteps(plan, changed) {
   );
   if (js.length > 0) {
     steps.push(step("lint", "bun", ["run", "lint", ...js]));
+    steps.push(step("architecture", "bun", ["run", "architecture"]));
   }
   const packages = readPackageGraph(root);
   const owners = [...packages.values()].filter((pkg) => plan.packages.includes(pkg.name));
