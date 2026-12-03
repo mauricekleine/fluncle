@@ -45,8 +45,11 @@
           "apps/cli/src/commands/admin-tracks.ts",
           "apps/cli/src/commands/admin-vectors.ts",
           "apps/cli/src/commands/capture.ts",
+          "apps/cli/src/commands/clips.ts",
           "apps/cli/src/commands/galaxies.ts",
-          "apps/cli/src/commands/publish.ts"
+          "apps/cli/src/commands/preview-migration.ts",
+          "apps/cli/src/commands/publish.ts",
+          "apps/cli/src/commands/recordings.ts"
         ]
       },
       {

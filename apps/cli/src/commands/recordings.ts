@@ -1,10 +1,6 @@
-import {
-  type RecordingDTO,
-  type RecordingResponse,
-  type RecordingsResponse,
-} from "@fluncle/contracts";
+import { type RecordingDTO } from "@fluncle/contracts";
 import { existsSync, readFileSync } from "node:fs";
-import { adminApiDelete, adminApiGet, adminApiPatch, adminApiPost, adminApiPut } from "../api";
+import { adminContractRequest } from "../admin-contract-api";
 import { CliError, printJson } from "../output";
 import { uploadRenditionMultipart } from "./mixtape-set-video";
 
@@ -45,9 +41,7 @@ export type RecordingReplaceCuesOptions = {
 type JsonOptions = { json?: boolean };
 
 export async function recordingGet(id: string): Promise<RecordingDTO> {
-  const response = await adminApiGet<RecordingResponse>(
-    `/api/v1/admin/recordings/${encodeURIComponent(id)}`,
-  );
+  const response = await adminContractRequest("get_recording", { recordingId: id });
 
   return response.recording;
 }
@@ -61,18 +55,10 @@ function formatRecordingSummary(recording: RecordingDTO): string {
 }
 
 export async function recordingsListCommand(options: RecordingListOptions = {}): Promise<void> {
-  const query = new URLSearchParams();
-
-  if (options.kind) {
-    query.set("kind", options.kind);
-  }
-
-  if (options.parentId) {
-    query.set("parentId", options.parentId);
-  }
-
-  const suffix = query.toString() ? `?${query.toString()}` : "";
-  const response = await adminApiGet<RecordingsResponse>(`/api/v1/admin/recordings${suffix}`);
+  const response = await adminContractRequest("list_recordings", {
+    kind: options.kind || undefined,
+    parentId: options.parentId || undefined,
+  });
 
   if (options.json) {
     printJson({ ok: true, recordings: response.recordings });
@@ -114,7 +100,7 @@ export async function recordingGetCommand(
 
 export async function recordingCreateCommand(options: RecordingCreateOptions = {}): Promise<void> {
   if (options.plan) {
-    const created = await adminApiPost<RecordingResponse>("/api/v1/admin/recordings", {
+    const created = await adminContractRequest("create_recording", {
       kind: "plan",
       recordedAt: options.recordedAt,
     });
@@ -146,7 +132,7 @@ export async function recordingCreateCommand(options: RecordingCreateOptions = {
     throw new CliError("file_not_found", `Set-video master not found: ${options.video}`);
   }
 
-  const created = await adminApiPost<RecordingResponse>("/api/v1/admin/recordings", {
+  const created = await adminContractRequest("create_recording", {
     recordedAt: options.recordedAt,
     title,
   });
@@ -161,7 +147,8 @@ export async function recordingCreateCommand(options: RecordingCreateOptions = {
 
   const upload = await uploadRenditionMultipart(
     options.video,
-    `/api/v1/admin/recordings/${encodeURIComponent(recording.id)}/set-video/presign`,
+    (partCount) =>
+      adminContractRequest("presign_recording_upload", { partCount, recordingId: recording.id }),
     log,
   );
 
@@ -218,10 +205,7 @@ export async function recordingUpdateCommand(
     );
   }
 
-  const response = await adminApiPatch<RecordingResponse>(
-    `/api/v1/admin/recordings/${encodeURIComponent(id)}`,
-    body,
-  );
+  const response = await adminContractRequest("update_recording", { recordingId: id, ...body });
 
   if (options.json) {
     printJson({ ok: true, recording: response.recording });
@@ -239,7 +223,7 @@ export async function recordingDeleteCommand(
     throw new CliError("missing_id", "Missing recording id for: delete");
   }
 
-  await adminApiDelete(`/api/v1/admin/recordings/${encodeURIComponent(id)}`);
+  await adminContractRequest("delete_recording", { recordingId: id });
 
   if (options.json) {
     printJson({ ok: true });
@@ -257,9 +241,7 @@ export async function recordingPromoteCommand(
     throw new CliError("missing_id", "Missing recording id for: promote");
   }
 
-  const response = await adminApiPost<RecordingResponse>(
-    `/api/v1/admin/recordings/${encodeURIComponent(id)}/promote`,
-  );
+  const response = await adminContractRequest("promote_recording", { recordingId: id });
   const recording = response.recording;
 
   if (options.json) {
@@ -301,10 +283,7 @@ export async function recordingReplaceCuesCommand(
     throw new CliError("invalid_cues", `Cues file is not valid JSON: ${options.cuesFile}`);
   }
 
-  const response = await adminApiPut<RecordingResponse>(
-    `/api/v1/admin/recordings/${encodeURIComponent(id)}/cues`,
-    { cues },
-  );
+  const response = await adminContractRequest("replace_recording_cues", { cues, recordingId: id });
 
   if (options.json) {
     printJson({ ok: true, recording: response.recording });
