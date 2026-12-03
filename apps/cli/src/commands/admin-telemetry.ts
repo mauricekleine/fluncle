@@ -1,5 +1,5 @@
 import { type RunLedgerPage } from "@fluncle/contracts/orpc";
-import { adminApiGet } from "../api";
+import { adminContractRequest } from "../admin-contract-api";
 
 export type TelemetryMissingField =
   | "checked"
@@ -21,46 +21,20 @@ export type TelemetryReadOptions = {
   until?: string;
 };
 
-export async function telemetryCommand(options: TelemetryReadOptions): Promise<RunLedgerPage> {
-  const params = new URLSearchParams({ limit: String(options.limit) });
-
-  if (options.blind === true) {
-    params.set("blind", "true");
-  }
-
-  if (options.cursor !== undefined) {
-    params.set("cursor", options.cursor);
-  }
-
-  if (options.liar === true) {
-    params.set("liar", "true");
-  }
-
-  if (options.missing === true) {
-    params.set("missing", "true");
-  }
-
-  if (options.missingField !== undefined) {
-    params.set("missingField", options.missingField);
-  }
-
-  if (options.ok !== undefined) {
-    params.set("ok", String(options.ok));
-  }
-
-  if (options.since !== undefined) {
-    params.set("since", options.since);
-  }
-
-  if (options.unit !== undefined) {
-    params.set("unit", options.unit);
-  }
-
-  if (options.until !== undefined) {
-    params.set("until", options.until);
-  }
-
-  return adminApiGet<RunLedgerPage>(`/api/v1/admin/telemetry/runs?${params.toString()}`);
+export async function telemetryCommand(options: TelemetryReadOptions) {
+  // oxlint-disable-next-line sort-keys
+  return adminContractRequest("read_run_ledger", {
+    limit: String(options.limit),
+    blind: options.blind === true ? "true" : undefined,
+    cursor: options.cursor,
+    liar: options.liar === true ? "true" : undefined,
+    missing: options.missing === true ? "true" : undefined,
+    missingField: options.missingField,
+    ok: options.ok === undefined ? undefined : options.ok ? "true" : "false",
+    since: options.since,
+    unit: options.unit,
+    until: options.until,
+  });
 }
 
 function cell(value: boolean | number | null): string {

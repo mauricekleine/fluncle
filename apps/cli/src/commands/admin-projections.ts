@@ -1,6 +1,6 @@
 import { DUE_WORK_REKEY_LIMIT_MAX, PROJECTION_STEP_LIMIT_MAX } from "@fluncle/contracts/orpc";
 
-import { adminApiGet, adminApiPost, adminApiPut } from "../api";
+import { type AdminContractResponse, adminContractRequest } from "../admin-contract-api";
 
 export { DUE_WORK_REKEY_LIMIT_MAX, PROJECTION_STEP_LIMIT_MAX };
 export const PROJECTION_MAX_STEPS = 100;
@@ -17,74 +17,16 @@ export type ProjectionTarget =
 export type ProjectionCutover = "crawl_due_work" | "public_projections" | "track_due_work";
 export type ProjectionAction = "audit" | "rebuild" | "repair";
 
-type FamilyStatus = {
-  backlog: {
-    leased: { count: number; truncated: boolean };
-    ready: { count: number; truncated: boolean };
-    scheduled: { count: number; truncated: boolean };
-  };
-  convergence: {
-    digestMatched: boolean | null;
-    epochMatched: boolean | null;
-    projectedDigest: null | string;
-    projectedEpoch: null | number;
-    sourceDigest: null | string;
-    sourceEpoch: null | number;
-  };
-  oldestOutstandingMarkerAge: {
-    ageMs: number | null;
-    reason: "marker_timestamp_invalid" | "marker_timestamp_unavailable" | null;
-    truncated: boolean;
-  };
-  ready: boolean;
-  rebuild: {
-    complete: boolean;
-    completed: number;
-    projected: number;
-    running: number;
-    scanned: number;
-    total: number;
-  };
-  repairs: {
-    direct: { count: number; truncated: boolean };
-    fanout: { count: number; truncated: boolean };
-    total: { count: number; truncated: boolean };
-  };
+type ContractProjectionStatus = AdminContractResponse<"get_projection_status">["status"];
+type ProjectionFamilies = ContractProjectionStatus["projections"];
+type FamilyStatus = Pick<
+  ProjectionFamilies["artistQualification"],
+  "ready" | "rebuild" | "repairs"
+>;
+type ProjectionStatus = Pick<ContractProjectionStatus, "cutovers"> & {
+  projections: Record<keyof ProjectionFamilies, FamilyStatus>;
 };
-
-export type ProjectionStatus = {
-  cutovers: {
-    crawlDueWork: boolean;
-    publicProjections: boolean;
-    trackDueWork: boolean;
-  };
-  projections: {
-    artistQualification: FamilyStatus;
-    crawlDueWork: FamilyStatus;
-    publicAggregates: FamilyStatus & { anchorsReady: boolean };
-    trackDueWork: FamilyStatus & { catalogueRankMarkerAgeMs?: null | number };
-  };
-  readyToOpen: {
-    crawlDueWork: boolean;
-    publicProjections: boolean;
-    trackDueWork: boolean;
-  };
-};
-
-export type ProjectionStatusResponse = { ok: true; status: ProjectionStatus };
-export type ProjectionStepResponse = {
-  action: ProjectionAction;
-  complete: boolean;
-  ok: true;
-  processed: number;
-
-  trackRepair?: import("@fluncle/contracts").TrackRepairMetrics;
-  rebuildRowsWalked?: number;
-  rebuildStaleFamilies?: number;
-  scheduled: number;
-  status?: ProjectionStatus;
-  target: ProjectionTarget;
-};
+type ProjectionStepResponse = AdminContractResponse<"advance_projection">;
 type ProjectionAdvanceSummary = Omit<ProjectionStepResponse, "status"> & {
   steps: number;
 
@@ -105,8 +47,8 @@ type ProjectionAdvanceInput = {
   wallMs?: number;
 };
 
-export async function getProjectionStatusCommand(): Promise<ProjectionStatusResponse> {
-  return adminApiGet<ProjectionStatusResponse>("/api/v1/admin/projections/status");
+export async function getProjectionStatusCommand() {
+  return adminContractRequest("get_projection_status", {});
 }
 
 export function advanceProjectionCommand(
@@ -136,10 +78,7 @@ export async function advanceProjectionCommand(
     maxSteps > 1 || !includeTerminalStatus ? { ...body, includeStatus: false } : body;
 
   const startedAt = now();
-  let response = await adminApiPost<ProjectionStepResponse>(
-    `/api/v1/admin/projections/${target}/advance`,
-    stepBody,
-  );
+  let response = await adminContractRequest("advance_projection", { ...stepBody, target });
   let steps = 1;
   let processed = response.processed;
   let scheduled = response.scheduled;
@@ -176,10 +115,7 @@ export async function advanceProjectionCommand(
       wallStopped = true;
       break;
     }
-    response = await adminApiPost<ProjectionStepResponse>(
-      `/api/v1/admin/projections/${target}/advance`,
-      stepBody,
-    );
+    response = await adminContractRequest("advance_projection", { ...stepBody, target });
     addTrackRepair();
     steps += 1;
     processed += response.processed;
@@ -205,28 +141,14 @@ export async function advanceProjectionCommand(
 export async function setProjectionCutoverCommand(input: {
   enabled: boolean;
   target: ProjectionCutover;
-}): Promise<ProjectionStatusResponse & { enabled: boolean; target: ProjectionCutover }> {
+}) {
   const { enabled, target } = input;
-  return adminApiPut<ProjectionStatusResponse & { enabled: boolean; target: ProjectionCutover }>(
-    `/api/v1/admin/projections/${target}/cutover`,
-    { enabled },
-  );
+  return adminContractRequest("set_projection_cutover", { enabled, target });
 }
 
-export type DueWorkRekeyPageResponse = {
-  applied: boolean;
-  cursor: null | string;
-  definitionVersion: string;
-  hasMore: boolean;
-  marked: number;
-  matched: number;
-  ok: true;
-  remaining: { count: number; truncated: boolean };
-  subjectType: string;
-  workKind: string;
+export type DueWorkRekeyResponse = AdminContractResponse<"rekey_due_work_queue"> & {
+  pages: number;
 };
-
-export type DueWorkRekeyResponse = DueWorkRekeyPageResponse & { pages: number };
 
 export async function rekeyDueWorkQueueCommand(input: {
   apply: boolean;
@@ -237,20 +159,24 @@ export async function rekeyDueWorkQueueCommand(input: {
 }): Promise<DueWorkRekeyResponse> {
   const { apply, limit, maxPages, workKind } = input;
   let cursor = input.cursor;
-  let response = await adminApiPost<DueWorkRekeyPageResponse>(
-    `/api/v1/admin/projections/due-work/${encodeURIComponent(workKind)}/rekey`,
-    { apply, cursor, limit },
-  );
+  let response = await adminContractRequest("rekey_due_work_queue", {
+    apply,
+    cursor,
+    limit,
+    workKind,
+  });
   let pages = 1;
   let marked = response.marked;
   let matched = response.matched;
   cursor = response.cursor;
 
   while (apply && response.hasMore && response.cursor !== null && pages < maxPages) {
-    response = await adminApiPost<DueWorkRekeyPageResponse>(
-      `/api/v1/admin/projections/due-work/${encodeURIComponent(workKind)}/rekey`,
-      { apply, cursor, limit },
-    );
+    response = await adminContractRequest("rekey_due_work_queue", {
+      apply,
+      cursor,
+      limit,
+      workKind,
+    });
     pages += 1;
     marked += response.marked;
     matched += response.matched;
