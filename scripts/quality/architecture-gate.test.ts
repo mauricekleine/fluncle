@@ -34,6 +34,24 @@ function baselineFor(files: Record<string, string>) {
 }
 
 describe("architecture gate", () => {
+  test("a runtime zone without an import rule fails the gate", () => {
+    const { output, status } = gate({
+      ".fallowrc.json": JSON.stringify({
+        boundaries: {
+          rules: [{ allow: ["feature"], from: "runtime" }],
+          zones: [
+            { name: "feature", patterns: ["apps/web/src/feature.ts"] },
+            { name: "runtime", patterns: ["apps/web/src/**"] },
+          ],
+        },
+      }),
+      "apps/web/src/feature.ts": "export const feature = true;\n",
+    });
+
+    expect(status).toBe(1);
+    expect(output).toContain('zone "feature" has no import rule');
+  });
+
   test("a cycle closed through await import() fails the gate", () => {
     const { output, status } = gate({
       "src/a.ts": 'import { b } from "./b";\nexport const a = () => b();\n',
