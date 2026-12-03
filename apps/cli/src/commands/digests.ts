@@ -1,38 +1,21 @@
-import { adminApiGet, adminApiPost, adminApiPut } from "../api";
+import { type AdminContractResponse, adminContractRequest } from "../admin-contract-api";
 
-export type FollowDigestResponse = {
-  capped: boolean;
-  considered: number;
-  dryRun: boolean;
-  empty: number;
-  nextCursor?: string;
-  ok: true;
-  paused: boolean;
-  sent: number;
-  skipped: number;
-  weekKey: string;
-  windowClosed: boolean;
-};
+export type FollowDigestResponse = AdminContractResponse<"send_follow_digests">;
 
 export async function sendFollowDigestsCommand(options: {
   cursor?: string;
   dryRun?: boolean;
   limit?: number;
 }): Promise<FollowDigestResponse> {
-  return adminApiPost<FollowDigestResponse>("/api/v1/admin/follow-digests/send", options);
+  return adminContractRequest("send_follow_digests", options);
 }
 
 export async function getFollowDigestStateCommand(): Promise<boolean> {
-  const result = await adminApiGet<{ ok: true; paused: boolean }>(
-    "/api/v1/admin/follow-digests/state",
-  );
+  const result = await adminContractRequest("get_follow_digest_state", undefined);
   return result.paused;
 }
 
 export async function setFollowDigestStateCommand(paused: boolean): Promise<boolean> {
-  const result = await adminApiPut<{ ok: true; paused: boolean }>(
-    "/api/v1/admin/follow-digests/state",
-    { paused },
-  );
+  const result = await adminContractRequest("set_follow_digest_state", { paused });
   return result.paused;
 }

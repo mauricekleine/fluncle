@@ -1,10 +1,6 @@
-import {
-  type Submission,
-  type SubmissionResponse,
-  type SubmissionsResponse,
-} from "@fluncle/contracts";
+import { type Submission } from "@fluncle/contracts";
 import { createInterface } from "node:readline/promises";
-import { adminApiGet, adminApiPost } from "../api";
+import { adminContractRequest } from "../admin-contract-api";
 import { terminalSafe } from "../format";
 import { CliError, printJson } from "../output";
 import { addCommand } from "./add";
@@ -14,7 +10,7 @@ export type { Submission };
 type JsonOptions = { json?: boolean };
 
 export async function listSubmissionsCommand(options: JsonOptions = {}): Promise<void> {
-  const response = await adminApiGet<SubmissionsResponse>("/api/v1/admin/submissions");
+  const response = await adminContractRequest("list_submissions", undefined);
 
   if (options.json) {
     printJson({ ok: true, submissions: response.submissions });
@@ -47,9 +43,7 @@ export async function rejectSubmissionCommand(
   submissionId: string,
   options: JsonOptions = {},
 ): Promise<void> {
-  const response = await adminApiPost<SubmissionResponse>(
-    `/api/v1/admin/submissions/${encodeURIComponent(submissionId)}/reject`,
-  );
+  const response = await adminContractRequest("reject_submission", { submissionId });
 
   if (options.json) {
     printJson({ ok: true, submission: response.submission });
@@ -86,9 +80,9 @@ export async function approveSubmissionCommand(
     note: submission.note,
   });
 
-  const response = await adminApiPost<SubmissionResponse>(
-    `/api/v1/admin/submissions/${encodeURIComponent(submission.id)}/approve`,
-  );
+  const response = await adminContractRequest("approve_submission", {
+    submissionId: submission.id,
+  });
 
   if (options.json) {
     printJson({ ok: true, submission: response.submission });
@@ -103,15 +97,11 @@ export async function triageSubmissionCommand(
   verdict: string,
   options: JsonOptions & { promptVersion?: number } = {},
 ): Promise<void> {
-  const response = await adminApiPost<SubmissionResponse>(
-    `/api/v1/admin/submissions/${encodeURIComponent(submissionId)}/triage`,
-    {
-      ...(typeof options.promptVersion === "number"
-        ? { promptVersion: options.promptVersion }
-        : {}),
-      verdict,
-    },
-  );
+  const response = await adminContractRequest("triage_submission", {
+    submissionId,
+    ...(typeof options.promptVersion === "number" ? { promptVersion: options.promptVersion } : {}),
+    verdict,
+  });
 
   if (options.json) {
     printJson({ ok: true, submission: response.submission });
@@ -124,9 +114,7 @@ export async function triageSubmissionCommand(
 }
 
 async function fetchSubmission(submissionId: string): Promise<Submission> {
-  const response = await adminApiGet<SubmissionResponse>(
-    `/api/v1/admin/submissions/${encodeURIComponent(submissionId)}`,
-  );
+  const response = await adminContractRequest("get_submission", { submissionId });
 
   return response.submission;
 }

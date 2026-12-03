@@ -1,9 +1,8 @@
-import { type EditionResponse, type EditionsResponse } from "@fluncle/contracts";
 import { existsSync, readFileSync } from "node:fs";
-import { adminApiDelete, adminApiGet, adminApiPatch, adminApiPost } from "../api";
+import { type AdminContractResponse, adminContractRequest } from "../admin-contract-api";
 import { CliError } from "../output";
 
-export type EditionListItem = EditionsResponse["editions"][number];
+export type EditionListItem = AdminContractResponse<"list_editions_admin">["editions"][number];
 
 export type NewsletterDraftOptions = {
   contentFile?: string;
@@ -68,37 +67,32 @@ function readContentFile(filePath: string): unknown {
 
 export async function newsletterDraftCommand(
   options: NewsletterDraftOptions,
-): Promise<EditionResponse> {
-  return adminApiPost<EditionResponse>(
-    "/api/v1/admin/newsletter/editions",
-    buildBody(options, { requireContent: true }),
-  );
+): Promise<AdminContractResponse<"create_edition">> {
+  return adminContractRequest("create_edition", buildBody(options, { requireContent: true }));
 }
 
 export async function newsletterUpdateCommand(
   id: string,
   options: NewsletterUpdateOptions,
-): Promise<EditionResponse> {
-  return adminApiPatch<EditionResponse>(
-    `/api/v1/admin/newsletter/editions/${encodeURIComponent(id)}`,
-    buildBody(options, { requireContent: false }),
-  );
+): Promise<AdminContractResponse<"update_edition">> {
+  return adminContractRequest("update_edition", {
+    ...buildBody(options, { requireContent: false }),
+    id,
+  });
 }
 
-export async function newsletterSendCommand(id: string): Promise<EditionResponse> {
-  return adminApiPost<EditionResponse>(
-    `/api/v1/admin/newsletter/editions/${encodeURIComponent(id)}/send`,
-  );
+export async function newsletterSendCommand(
+  id: string,
+): Promise<AdminContractResponse<"send_edition">> {
+  return adminContractRequest("send_edition", { id });
 }
 
 export async function newsletterListCommand(): Promise<EditionListItem[]> {
-  const response = await adminApiGet<EditionsResponse>("/api/v1/admin/newsletter/editions");
+  const response = await adminContractRequest("list_editions_admin", undefined);
 
   return response.editions;
 }
 
 export async function newsletterDeleteCommand(id: string): Promise<{ id: string }> {
-  return adminApiDelete<{ id: string }>(
-    `/api/v1/admin/newsletter/editions/${encodeURIComponent(id)}`,
-  );
+  return adminContractRequest("delete_edition", { id });
 }
