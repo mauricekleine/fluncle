@@ -146,6 +146,91 @@
     ],
     "rules": [
       {
+        "from": "postiz-client",
+        "allow": [
+          "web-and-hermes-runtime",
+          "web-and-hermes-tests",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-admin-auth-and-storage",
+          "web-runtime-env",
+          "due-work",
+          "catalogue",
+          "anchor-resolver",
+          "track-work",
+          "public-sonar-track-callers",
+          "raw-sonar",
+          "note-and-logbook",
+          "observation-generation",
+          "anchor-commit-phase",
+          "admin-social-orpc",
+          "postiz-client"
+        ]
+      },
+      {
+        "from": "observation-generation",
+        "allow": [
+          "web-and-hermes-runtime",
+          "web-and-hermes-tests",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-admin-auth-and-storage",
+          "web-runtime-env",
+          "due-work",
+          "catalogue",
+          "anchor-resolver",
+          "track-work",
+          "public-sonar-track-callers",
+          "raw-sonar",
+          "note-and-logbook",
+          "observation-generation",
+          "anchor-commit-phase",
+          "admin-social-orpc",
+          "postiz-client"
+        ]
+      },
+      {
+        "from": "raw-sonar",
+        "allow": [
+          "web-and-hermes-runtime",
+          "web-and-hermes-tests",
+          "newsletter-and-rate-limit",
+          "public-auth",
+          "admin-tracks-orpc",
+          "track-editorial",
+          "track-editorial-internals",
+          "web-admin-auth-and-storage",
+          "web-runtime-env",
+          "due-work",
+          "catalogue",
+          "anchor-resolver",
+          "track-work",
+          "public-sonar-track-callers",
+          "raw-sonar",
+          "note-and-logbook",
+          "observation-generation",
+          "anchor-commit-phase",
+          "admin-social-orpc",
+          "postiz-client"
+        ]
+      },
+      {
+        "from": "cli-raw-api",
+        "allow": [
+          "cli-entry",
+          "cli-catalogue-requests",
+          "cli-runtime",
+          "cli-raw-api",
+          "cli-admin-contract-commands"
+        ]
+      },
+      {
         "from": "web-and-hermes-runtime",
         "allow": [
           "web-and-hermes-runtime",
