@@ -8,6 +8,7 @@ export type LocalDisplayControls = {
   blackout: boolean;
   intensity: number;
   lastBlackoutRev?: number;
+  lastInstanceId?: string;
   lastIntensityRev?: number;
   lastOperatorRev?: number;
   localBlackoutLatch?: boolean;
@@ -21,6 +22,7 @@ export function createLocalDisplayControls(
     blackout: init.blackout ?? false,
     intensity: init.intensity ?? 1,
     lastBlackoutRev: init.lastBlackoutRev ?? 0,
+    lastInstanceId: init.lastInstanceId,
     lastIntensityRev: init.lastIntensityRev ?? 0,
     lastOperatorRev: init.lastOperatorRev ?? 0,
     localBlackoutLatch: init.localBlackoutLatch ?? false,
@@ -52,6 +54,98 @@ export function setLocalIntensity(
   };
 }
 
+function nextClampedIntensity(currentIntensity: number, snapshotIntensity: number): number | null {
+  if (!Number.isFinite(snapshotIntensity)) {
+    return null;
+  }
+  const next = Math.min(1.6, Math.max(0.4, snapshotIntensity));
+  return Math.abs(currentIntensity - next) > 1e-3 ? next : null;
+}
+
+function applySyncSnapshot(params: {
+  blackout: boolean;
+  blackoutRev: number;
+  intensity: number;
+  intensityRev: number;
+  localBlackoutLatch: boolean;
+  prevBlackoutRev: number;
+  prevIntensityRev: number;
+  snapshot: ShowState;
+}) {
+  let { blackout, intensity } = params;
+  let nextLatch = params.localBlackoutLatch;
+  let changed = false;
+
+  if (params.snapshot.blackout && !blackout) {
+    blackout = true;
+    nextLatch = false;
+    changed = true;
+  } else if (params.snapshot.blackout && blackout) {
+    nextLatch = false;
+  } else if (
+    !params.localBlackoutLatch &&
+    blackout &&
+    params.blackoutRev > params.prevBlackoutRev
+  ) {
+    blackout = false;
+    changed = true;
+  }
+
+  if (params.intensityRev > 0 && params.intensityRev !== params.prevIntensityRev) {
+    const updated = nextClampedIntensity(intensity, params.snapshot.intensity);
+    if (updated !== null) {
+      intensity = updated;
+      changed = true;
+    }
+  }
+
+  return {
+    blackout,
+    changed,
+    intensity,
+    lastBlackoutRev: params.blackoutRev,
+    lastIntensityRev: params.intensityRev,
+    nextLatch,
+  };
+}
+
+function applyLiveSnapshot(params: {
+  blackout: boolean;
+  blackoutRev: number;
+  intensity: number;
+  intensityRev: number;
+  localBlackoutLatch: boolean;
+  prevBlackoutRev: number;
+  prevIntensityRev: number;
+  snapshot: ShowState;
+}) {
+  let { blackout, intensity } = params;
+  let nextLatch = params.localBlackoutLatch;
+  let lastBlackoutRev = params.prevBlackoutRev;
+  let lastIntensityRev = params.prevIntensityRev;
+  let changed = false;
+
+  if (params.blackoutRev > params.prevBlackoutRev) {
+    lastBlackoutRev = params.blackoutRev;
+    if (blackout !== params.snapshot.blackout) {
+      blackout = params.snapshot.blackout;
+      changed = true;
+    }
+    nextLatch = false;
+  }
+
+  if (params.intensityRev > params.prevIntensityRev) {
+    lastIntensityRev = params.intensityRev;
+    const updated = nextClampedIntensity(intensity, params.snapshot.intensity);
+    if (updated !== null) {
+      intensity = updated;
+      changed = true;
+    }
+  }
+
+  return { blackout, changed, intensity, lastBlackoutRev, lastIntensityRev, nextLatch };
+}
+
 export function applyOperatorSnapshot(
   current: LocalDisplayControls,
   snapshot: ShowState,
@@ -63,74 +157,46 @@ export function applyOperatorSnapshot(
   const blackoutRev = Number.isFinite(control.blackoutRev) ? control.blackoutRev : 0;
   const intensityRev = Number.isFinite(control.intensityRev) ? control.intensityRev : 0;
   const rev = Number.isFinite(control.rev) ? control.rev : blackoutRev + intensityRev;
+  const instanceId =
+    typeof control.instanceId === "string" && control.instanceId.length > 0
+      ? control.instanceId
+      : undefined;
+  const prevInstanceId = current.lastInstanceId;
+  const instanceChanged =
+    instanceId !== undefined && prevInstanceId !== undefined && instanceId !== prevInstanceId;
 
-  const awaitingSync = current.awaitingSync === true;
-  const prevBlackoutRev = current.lastBlackoutRev ?? current.lastOperatorRev ?? 0;
-  const prevIntensityRev = current.lastIntensityRev ?? current.lastOperatorRev ?? 0;
+  const awaitingSync = current.awaitingSync === true || instanceChanged;
+  const prevBlackoutRev = instanceChanged
+    ? 0
+    : (current.lastBlackoutRev ?? current.lastOperatorRev ?? 0);
+  const prevIntensityRev = instanceChanged
+    ? 0
+    : (current.lastIntensityRev ?? current.lastOperatorRev ?? 0);
   const localBlackoutLatch = current.localBlackoutLatch ?? current.blackout;
 
-  let blackout = current.blackout;
-  let nextLatch = localBlackoutLatch;
-  let intensity = current.intensity;
-  let lastBlackoutRev = prevBlackoutRev;
-  let lastIntensityRev = prevIntensityRev;
-  let changed = false;
-
-  if (awaitingSync) {
-    lastBlackoutRev = blackoutRev;
-    lastIntensityRev = intensityRev;
-    if (snapshot.blackout && !blackout) {
-      blackout = true;
-      nextLatch = false;
-      changed = true;
-    } else if (snapshot.blackout && blackout) {
-      nextLatch = false;
-    } else if (!localBlackoutLatch && blackout && blackoutRev > prevBlackoutRev) {
-      blackout = false;
-      changed = true;
-    }
-    if (
-      intensityRev > 0 &&
-      intensityRev !== prevIntensityRev &&
-      Number.isFinite(snapshot.intensity)
-    ) {
-      const nextIntensity = Math.min(1.6, Math.max(0.4, snapshot.intensity));
-      if (Math.abs(intensity - nextIntensity) > 1e-3) {
-        intensity = nextIntensity;
-        changed = true;
-      }
-    }
-  } else {
-    if (blackoutRev > prevBlackoutRev) {
-      lastBlackoutRev = blackoutRev;
-      if (blackout !== snapshot.blackout) {
-        blackout = snapshot.blackout;
-        changed = true;
-      }
-      nextLatch = false;
-    }
-    if (intensityRev > prevIntensityRev) {
-      lastIntensityRev = intensityRev;
-      if (Number.isFinite(snapshot.intensity)) {
-        const nextIntensity = Math.min(1.6, Math.max(0.4, snapshot.intensity));
-        if (Math.abs(intensity - nextIntensity) > 1e-3) {
-          intensity = nextIntensity;
-          changed = true;
-        }
-      }
-    }
-  }
+  const params = {
+    blackout: current.blackout,
+    blackoutRev,
+    intensity: current.intensity,
+    intensityRev,
+    localBlackoutLatch,
+    prevBlackoutRev,
+    prevIntensityRev,
+    snapshot,
+  };
+  const outcome = awaitingSync ? applySyncSnapshot(params) : applyLiveSnapshot(params);
 
   return {
-    changed,
+    changed: outcome.changed,
     next: {
       awaitingSync: false,
-      blackout,
-      intensity,
-      lastBlackoutRev,
-      lastIntensityRev,
+      blackout: outcome.blackout,
+      intensity: outcome.intensity,
+      lastBlackoutRev: outcome.lastBlackoutRev,
+      lastInstanceId: instanceId ?? prevInstanceId,
+      lastIntensityRev: outcome.lastIntensityRev,
       lastOperatorRev: rev,
-      localBlackoutLatch: nextLatch,
+      localBlackoutLatch: outcome.nextLatch,
     },
   };
 }

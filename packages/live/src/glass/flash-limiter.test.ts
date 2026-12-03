@@ -400,119 +400,129 @@ describe("PreBlitFlashGuard — same-frame guard before final blit with readback
   });
 
   test("independent 8 Hz bass roll in production DSP never flashes a steady 0.85 sRGB replay shader", () => {
-    const dsp = new DspProcessor();
-    const guard = new PreBlitFlashGuard();
-    const audienceMonitor = new FlashMonitor();
-    const sampleRate = 48000;
-    const slowBins = new Float32Array(2048);
-    const fastBins = new Float32Array(1024);
-    const delayQueue: Array<[number, number, number]> = [];
-    let maxGeneral = 0;
-    let maxRed = 0;
-    let trips = 0;
+    for (const readbackDelayFrames of [1, 2]) {
+      const dsp = new DspProcessor();
+      const guard = new PreBlitFlashGuard();
+      const audienceMonitor = new FlashMonitor();
+      const sampleRate = 48000;
+      const slowBins = new Float32Array(2048);
+      const fastBins = new Float32Array(1024);
+      let inFlightReadback: { readyAtFrame: number; rgb: [number, number, number] } | null = null;
+      let maxGeneral = 0;
+      let maxRed = 0;
+      let trips = 0;
 
-    for (let f = 0; f < 300; f++) {
-      const t = f * (1000 / 60);
-      const pulse = Math.floor((t / (1000 / 8 / 2)) % 2) === 1;
-      slowBins.fill(-120);
-      fastBins.fill(-120);
-      if (pulse) {
-        for (let i = 1; i < slowBins.length; i++) {
-          const hz = binHz(i, sampleRate, 4096);
-          if (hz >= 50 && hz <= 130) {
-            slowBins[i] = -6;
+      for (let f = 0; f < 300; f++) {
+        const t = f * (1000 / 60);
+        const pulse = Math.floor((t / (1000 / 8 / 2)) % 2) === 1;
+        slowBins.fill(-120);
+        fastBins.fill(-120);
+        if (pulse) {
+          for (let i = 1; i < slowBins.length; i++) {
+            const hz = binHz(i, sampleRate, 4096);
+            if (hz >= 50 && hz <= 130) {
+              slowBins[i] = -6;
+            }
+          }
+          for (let i = 1; i < fastBins.length; i++) {
+            const hz = binHz(i, sampleRate, 2048);
+            if (hz >= 50 && hz <= 130) {
+              fastBins[i] = -6;
+            }
           }
         }
-        for (let i = 1; i < fastBins.length; i++) {
-          const hz = binHz(i, sampleRate, 2048);
-          if (hz >= 50 && hz <= 130) {
-            fastBins[i] = -6;
-          }
+
+        const audio = dsp.update(slowBins, fastBins, sampleRate, t);
+        if (inFlightReadback !== null && f >= inFlightReadback.readyAtFrame) {
+          const delayed = inFlightReadback.rgb;
+          inFlightReadback = null;
+          guard.recordReadback(t, {
+            mean: delayed,
+            quadrants: [delayed, delayed, delayed, delayed],
+          });
+        }
+
+        const driveLum = computeDriveLuminance(audio.energy, audio.kick, 1.0);
+        const verdict = guard.evaluate(t, driveLum);
+        const displayed = applyBlitGain(0.85, 0.85, 0.85, verdict.blitGain);
+        if (f % 3 === 0 && inFlightReadback === null) {
+          inFlightReadback = { readyAtFrame: f + readbackDelayFrames, rgb: displayed };
+        }
+
+        const m = audienceMonitor.push(t, displayed[0], displayed[1], displayed[2]);
+        maxGeneral = Math.max(maxGeneral, m.general);
+        maxRed = Math.max(maxRed, m.red);
+        if (m.tripped) {
+          trips++;
         }
       }
 
-      const audio = dsp.update(slowBins, fastBins, sampleRate, t);
-      if (f % 3 === 0 && delayQueue.length >= 2) {
-        const delayed = delayQueue.shift() ?? [0, 0, 0];
-        guard.recordReadback(t, {
-          mean: delayed,
-          quadrants: [delayed, delayed, delayed, delayed],
-        });
-      }
-
-      const driveLum = computeDriveLuminance(audio.energy, audio.kick, 1.0);
-      const verdict = guard.evaluate(t, driveLum);
-      const displayed = applyBlitGain(0.85, 0.85, 0.85, verdict.blitGain);
-      delayQueue.push(displayed);
-
-      const m = audienceMonitor.push(t, displayed[0], displayed[1], displayed[2]);
-      maxGeneral = Math.max(maxGeneral, m.general);
-      maxRed = Math.max(maxRed, m.red);
-      if (m.tripped) {
-        trips++;
-      }
+      expect(maxGeneral).toBeLessThanOrEqual(MAX_FLASHES_PER_SECOND);
+      expect(maxRed).toBeLessThanOrEqual(MAX_FLASHES_PER_SECOND);
+      expect(trips).toBe(0);
+      expect(guard.outputTripCount).toBe(0);
+      expect(guard.status(5000).eases).toBeGreaterThan(0);
     }
-
-    expect(maxGeneral).toBeLessThanOrEqual(MAX_FLASHES_PER_SECOND);
-    expect(maxRed).toBeLessThanOrEqual(MAX_FLASHES_PER_SECOND);
-    expect(trips).toBe(0);
-    expect(guard.outputTripCount).toBe(0);
-    expect(guard.status(5000).eases).toBeGreaterThan(0);
   });
 
   test("independent 8 Hz bass roll does not induce red flashes on a steady saturated-red shader", () => {
-    const dsp = new DspProcessor();
-    const guard = new PreBlitFlashGuard();
-    const audienceMonitor = new FlashMonitor();
-    const sampleRate = 48000;
-    const slowBins = new Float32Array(2048);
-    const fastBins = new Float32Array(1024);
-    const delayQueue: Array<[number, number, number]> = [];
-    let maxRed = 0;
-    let trips = 0;
+    for (const readbackDelayFrames of [1, 2]) {
+      const dsp = new DspProcessor();
+      const guard = new PreBlitFlashGuard();
+      const audienceMonitor = new FlashMonitor();
+      const sampleRate = 48000;
+      const slowBins = new Float32Array(2048);
+      const fastBins = new Float32Array(1024);
+      let inFlightReadback: { readyAtFrame: number; rgb: [number, number, number] } | null = null;
+      let maxRed = 0;
+      let trips = 0;
 
-    for (let f = 0; f < 300; f++) {
-      const t = f * (1000 / 60);
-      const pulse = Math.floor((t / (1000 / 8 / 2)) % 2) === 1;
-      slowBins.fill(-120);
-      fastBins.fill(-120);
-      if (pulse) {
-        for (let i = 1; i < slowBins.length; i++) {
-          const hz = binHz(i, sampleRate, 4096);
-          if (hz >= 50 && hz <= 130) {
-            slowBins[i] = -6;
+      for (let f = 0; f < 300; f++) {
+        const t = f * (1000 / 60);
+        const pulse = Math.floor((t / (1000 / 8 / 2)) % 2) === 1;
+        slowBins.fill(-120);
+        fastBins.fill(-120);
+        if (pulse) {
+          for (let i = 1; i < slowBins.length; i++) {
+            const hz = binHz(i, sampleRate, 4096);
+            if (hz >= 50 && hz <= 130) {
+              slowBins[i] = -6;
+            }
+          }
+          for (let i = 1; i < fastBins.length; i++) {
+            const hz = binHz(i, sampleRate, 2048);
+            if (hz >= 50 && hz <= 130) {
+              fastBins[i] = -6;
+            }
           }
         }
-        for (let i = 1; i < fastBins.length; i++) {
-          const hz = binHz(i, sampleRate, 2048);
-          if (hz >= 50 && hz <= 130) {
-            fastBins[i] = -6;
-          }
+
+        const audio = dsp.update(slowBins, fastBins, sampleRate, t);
+        if (inFlightReadback !== null && f >= inFlightReadback.readyAtFrame) {
+          const delayed = inFlightReadback.rgb;
+          inFlightReadback = null;
+          guard.recordReadback(t, {
+            mean: delayed,
+            quadrants: [delayed, delayed, delayed, delayed],
+          });
+        }
+
+        const driveLum = computeDriveLuminance(audio.energy, audio.kick, 1.0);
+        const verdict = guard.evaluate(t, driveLum);
+        const displayed = applyBlitGain(1, 0, 0, verdict.blitGain);
+        if (f % 3 === 0 && inFlightReadback === null) {
+          inFlightReadback = { readyAtFrame: f + readbackDelayFrames, rgb: displayed };
+        }
+
+        const m = audienceMonitor.push(t, displayed[0], displayed[1], displayed[2]);
+        maxRed = Math.max(maxRed, m.red);
+        if (m.tripped) {
+          trips++;
         }
       }
 
-      const audio = dsp.update(slowBins, fastBins, sampleRate, t);
-      if (f % 3 === 0 && delayQueue.length >= 2) {
-        const delayed = delayQueue.shift() ?? [0, 0, 0];
-        guard.recordReadback(t, {
-          mean: delayed,
-          quadrants: [delayed, delayed, delayed, delayed],
-        });
-      }
-
-      const driveLum = computeDriveLuminance(audio.energy, audio.kick, 1.0);
-      const verdict = guard.evaluate(t, driveLum);
-      const displayed = applyBlitGain(1, 0, 0, verdict.blitGain);
-      delayQueue.push(displayed);
-
-      const m = audienceMonitor.push(t, displayed[0], displayed[1], displayed[2]);
-      maxRed = Math.max(maxRed, m.red);
-      if (m.tripped) {
-        trips++;
-      }
+      expect(maxRed).toBeLessThanOrEqual(MAX_FLASHES_PER_SECOND);
+      expect(trips).toBe(0);
     }
-
-    expect(maxRed).toBeLessThanOrEqual(MAX_FLASHES_PER_SECOND);
-    expect(trips).toBe(0);
   });
 });

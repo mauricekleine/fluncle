@@ -295,6 +295,7 @@ describe("applyOperatorSnapshot — glass display authorization gate", () => {
     expect(snap.operatorControl).toEqual({
       authorized: true,
       blackoutRev: 0,
+      instanceId: expect.any(String),
       intensityRev: 1,
       rev: 1,
     });
@@ -373,5 +374,79 @@ describe("applyOperatorSnapshot — glass display authorization gate", () => {
     expect(released.next.blackout).toBe(false);
     expect(released.next.localBlackoutLatch).toBe(false);
     expect(released.next.lastBlackoutRev).toBe(1);
+  });
+
+  test("first reconnect snapshot from a restarted bridge honors a pre-reconnect blackout release at revision 1", () => {
+    const oldBridge = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: true });
+    oldBridge.ingest({ cmd: "blackout", on: true }, 10);
+
+    let controls = applyOperatorSnapshot(createLocalDisplayControls(), oldBridge.snapshot(10)).next;
+    expect(controls.blackout).toBe(true);
+    expect(controls.localBlackoutLatch).toBe(false);
+    expect(controls.lastBlackoutRev).toBe(1);
+
+    controls = markBridgeDisconnected(controls);
+
+    const restartedBridge = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: true });
+    restartedBridge.ingest({ cmd: "blackout", on: false }, 100);
+    const reconnected = applyOperatorSnapshot(controls, restartedBridge.snapshot(100));
+    expect(reconnected.changed).toBe(true);
+    expect(reconnected.next.blackout).toBe(false);
+    expect(reconnected.next.localBlackoutLatch).toBe(false);
+    expect(reconnected.next.lastBlackoutRev).toBe(1);
+    expect(reconnected.next.lastInstanceId).toBe(
+      restartedBridge.snapshot(100).operatorControl?.instanceId,
+    );
+
+    restartedBridge.ingest({ cmd: "intensity", value: 1.3 }, 150);
+    const afterIntensity = applyOperatorSnapshot(reconnected.next, restartedBridge.snapshot(150));
+    expect(afterIntensity.changed).toBe(true);
+    expect(afterIntensity.next.blackout).toBe(false);
+    expect(afterIntensity.next.intensity).toBe(1.3);
+  });
+
+  test("reconnecting to a restarted bridge keeps remote blackout when no release was sent on the new instance", () => {
+    const oldBridge = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: true });
+    oldBridge.ingest({ cmd: "blackout", on: true }, 10);
+
+    let controls = applyOperatorSnapshot(createLocalDisplayControls(), oldBridge.snapshot(10)).next;
+    expect(controls.blackout).toBe(true);
+    controls = markBridgeDisconnected(controls);
+
+    const restartedBridge = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: true });
+    restartedBridge.ingest({ cmd: "intensity", value: 1.2 }, 100);
+    const reconnected = applyOperatorSnapshot(controls, restartedBridge.snapshot(100));
+    expect(reconnected.next.blackout).toBe(true);
+    expect(reconnected.next.intensity).toBe(1.2);
+    expect(reconnected.next.lastBlackoutRev).toBe(0);
+
+    restartedBridge.ingest({ cmd: "blackout", on: false }, 200);
+    const released = applyOperatorSnapshot(reconnected.next, restartedBridge.snapshot(200));
+    expect(released.changed).toBe(true);
+    expect(released.next.blackout).toBe(false);
+    expect(released.next.lastBlackoutRev).toBe(1);
+  });
+
+  test("local blackout held during disconnect stays latched even if restarted bridge received a pre-reconnect release", () => {
+    const oldBridge = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: true });
+    oldBridge.ingest({ cmd: "blackout", on: false }, 10);
+
+    let controls = applyOperatorSnapshot(createLocalDisplayControls(), oldBridge.snapshot(10)).next;
+    controls = markBridgeDisconnected(controls);
+    controls = setLocalBlackout(controls, true);
+
+    const restartedBridge = createShowState(plan(1), fps([1]), cfg, { operatorAuthorized: true });
+    restartedBridge.ingest({ cmd: "blackout", on: false }, 100);
+    const reconnected = applyOperatorSnapshot(controls, restartedBridge.snapshot(100));
+    expect(reconnected.next.blackout).toBe(true);
+    expect(reconnected.next.localBlackoutLatch).toBe(true);
+    expect(reconnected.next.lastBlackoutRev).toBe(1);
+
+    restartedBridge.ingest({ cmd: "blackout", on: false }, 200);
+    const released = applyOperatorSnapshot(reconnected.next, restartedBridge.snapshot(200));
+    expect(released.changed).toBe(true);
+    expect(released.next.blackout).toBe(false);
+    expect(released.next.localBlackoutLatch).toBe(false);
+    expect(released.next.lastBlackoutRev).toBe(2);
   });
 });

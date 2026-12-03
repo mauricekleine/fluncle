@@ -1,4 +1,6 @@
+import { createClient, type InStatement } from "@libsql/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { LOCAL_DB_CONCURRENCY } from "../database-concurrency";
 import {
   type RadioScheduleEntry,
   radioScheduleFingerprint,
@@ -405,5 +407,174 @@ describe("getRadioScheduleAnchor", () => {
     expect(anchor.cutoverEpochMs).toBeUndefined();
     expect(anchor.entries).toEqual(shortened);
     expect(anchor.version).toBe("2:2026-06-11T00:00:00.000Z");
+  });
+
+  async function openInMemoryRadioDb() {
+    const db = createClient({ concurrency: LOCAL_DB_CONCURRENCY, url: ":memory:" });
+    await db.execute(`create table findings (
+      track_id text primary key,
+      log_id text,
+      added_at text not null,
+      video_squared_at text,
+      observation_audio_url text,
+      observation_duration_ms integer,
+      observation_generated_at text
+    )`);
+    await db.execute(`create table radio_schedule (
+      service text primary key,
+      epoch_ms integer not null,
+      generated_at text not null,
+      version text not null
+    )`);
+    execute.mockReset();
+    execute.mockImplementation((query: InStatement) => db.execute(query));
+    return db;
+  }
+
+  it("preserves playhead in SQLite when a re-render only advances a track observation timestamp", async () => {
+    const db = await openInMemoryRadioDb();
+
+    try {
+      const seedRows = [
+        ["track-a", "001.1.1A", "2026-06-01T00:00:00.000Z", 50_000, "2026-06-08T00:00:00.000Z"],
+        ["track-b", "002.1.1B", "2026-06-02T00:00:00.000Z", 50_000, "2026-06-09T00:00:00.000Z"],
+        ["track-c", "003.1.1C", "2026-06-03T00:00:00.000Z", 25_000, "2026-06-10T00:00:00.000Z"],
+        ["track-d", "004.1.1D", "2026-06-04T00:00:00.000Z", 30_000, "2026-06-10T00:00:00.000Z"],
+      ] as const;
+
+      for (const [trackId, logId, addedAt, durationMs, generatedAt] of seedRows) {
+        await db.execute({
+          args: [
+            trackId,
+            logId,
+            addedAt,
+            addedAt,
+            `https://found.fluncle.com/${logId}/observation.mp3`,
+            durationMs,
+            generatedAt,
+          ],
+          sql: `insert into findings (
+            track_id, log_id, added_at, video_squared_at,
+            observation_audio_url, observation_duration_ms, observation_generated_at
+          ) values (?, ?, ?, ?, ?, ?, ?)`,
+        });
+      }
+
+      const initialEntries = await getRadioEligibleTracks();
+      const initialAnchor = await getRadioScheduleAnchor(initialEntries, 1_000_000);
+      expect(initialAnchor.epochMs).toBe(1_000_000);
+      expect(initialAnchor.version).toBe("4:2026-06-10T00:00:00.000Z");
+
+      const beforeRerenderSlot = resolveRadioSlot(
+        initialAnchor.entries ?? initialEntries,
+        initialAnchor.epochMs,
+        1_075_000,
+      );
+      expect(beforeRerenderSlot?.current.trackId).toBe("track-b");
+      expect(beforeRerenderSlot?.offsetMs).toBe(25_000);
+
+      await db.execute({
+        args: ["2026-06-12T00:00:00.000Z", "track-d"],
+        sql: `update findings set observation_generated_at = ? where track_id = ?`,
+      });
+
+      const updatedEntries = await getRadioEligibleTracks();
+      const updatedAnchor = await getRadioScheduleAnchor(updatedEntries, 1_075_000);
+      expect(updatedAnchor.epochMs).toBe(1_000_000);
+      expect(updatedAnchor.cutoverEpochMs).toBeUndefined();
+      expect(updatedAnchor.version).toBe("4:2026-06-12T00:00:00.000Z");
+      expect(
+        updatedAnchor.entries?.find((entry) => entry.trackId === "track-d")?.observationGeneratedAt,
+      ).toBe("2026-06-12T00:00:00.000Z");
+
+      const afterRerenderSlot = resolveRadioSlot(
+        updatedAnchor.entries ?? updatedEntries,
+        updatedAnchor.epochMs,
+        1_075_000,
+      );
+      expect(afterRerenderSlot?.current.trackId).toBe("track-b");
+      expect(afterRerenderSlot?.offsetMs).toBe(25_000);
+
+      const persisted = await db.execute(
+        `select epoch_ms, version from radio_schedule where service = 'radio'`,
+      );
+      expect(persisted.rows[0]?.epoch_ms).toBe(1_000_000);
+      expect(persisted.rows[0]?.version).toEqual(
+        expect.stringContaining("4:2026-06-12T00:00:00.000Z"),
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("prevents an overlapping stale catalogue read in SQLite from overwriting a newer snapshot or resetting epoch", async () => {
+    const db = await openInMemoryRadioDb();
+
+    try {
+      const seedRows = [
+        ["track-a", "001.1.1A", "2026-06-01T00:00:00.000Z", 50_000, "2026-06-08T00:00:00.000Z"],
+        ["track-b", "002.1.1B", "2026-06-02T00:00:00.000Z", 50_000, "2026-06-09T00:00:00.000Z"],
+        ["track-c", "003.1.1C", "2026-06-03T00:00:00.000Z", 25_000, "2026-06-10T00:00:00.000Z"],
+        ["track-d", "004.1.1D", "2026-06-04T00:00:00.000Z", 30_000, "2026-06-10T00:00:00.000Z"],
+      ] as const;
+
+      for (const [trackId, logId, addedAt, durationMs, generatedAt] of seedRows) {
+        await db.execute({
+          args: [
+            trackId,
+            logId,
+            addedAt,
+            addedAt,
+            `https://found.fluncle.com/${logId}/observation.mp3`,
+            durationMs,
+            generatedAt,
+          ],
+          sql: `insert into findings (
+            track_id, log_id, added_at, video_squared_at,
+            observation_audio_url, observation_duration_ms, observation_generated_at
+          ) values (?, ?, ?, ?, ?, ?, ?)`,
+        });
+      }
+
+      const initialEntries = await getRadioEligibleTracks();
+      await getRadioScheduleAnchor(initialEntries, 1_000_000);
+
+      const staleCatalogueRead = await getRadioEligibleTracks();
+
+      await db.execute({
+        args: ["2026-06-12T00:00:00.000Z", "track-d"],
+        sql: `update findings set observation_generated_at = ? where track_id = ?`,
+      });
+
+      const freshEntries = await getRadioEligibleTracks();
+      const freshAnchor = await getRadioScheduleAnchor(freshEntries, 1_075_000);
+      expect(freshAnchor.epochMs).toBe(1_000_000);
+      expect(freshAnchor.version).toBe("4:2026-06-12T00:00:00.000Z");
+
+      const staleAnchor = await getRadioScheduleAnchor(staleCatalogueRead, 1_075_500);
+      expect(staleAnchor.epochMs).toBe(1_000_000);
+      expect(staleAnchor.version).toBe("4:2026-06-12T00:00:00.000Z");
+      expect(
+        staleAnchor.entries?.find((entry) => entry.trackId === "track-d")?.observationGeneratedAt,
+      ).toBe("2026-06-12T00:00:00.000Z");
+
+      const slotAfterStale = resolveRadioSlot(
+        staleAnchor.entries ?? staleCatalogueRead,
+        staleAnchor.epochMs,
+        1_075_500,
+      );
+      expect(slotAfterStale?.current.trackId).toBe("track-b");
+      expect(slotAfterStale?.offsetMs).toBe(25_500);
+
+      const persisted = await db.execute(
+        `select epoch_ms, version from radio_schedule where service = 'radio'`,
+      );
+      expect(persisted.rows[0]?.epoch_ms).toBe(1_000_000);
+      expect(persisted.rows[0]?.version).toEqual(
+        expect.stringContaining("4:2026-06-12T00:00:00.000Z"),
+      );
+    } finally {
+      db.close();
+    }
   });
 });
