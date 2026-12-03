@@ -114,7 +114,7 @@ describe("anchorEligibilityClause", () => {
         .map(([id]) => id)
         .sort();
 
-      expect(selected.rows.map((row) => String(row.id))).toEqual(expected);
+      expect(selected.rows.map((row) => row.id as string)).toEqual(expected);
       expect(expected).toEqual([
         "VA alongside a real artist",
         "eligible",

@@ -87,7 +87,7 @@ beforeEach(() => {
   getFrontierEditions.mockReset();
   mintOrRefreshFrontierPlaylist.mockReset();
   uploadFrontierCoverForUser.mockReset();
-  takeWaitUntilPromises();
+  void takeWaitUntilPromises();
   requirePublicUser.mockResolvedValue(USER);
   requireAccountMutation.mockResolvedValue(VERIFIED_USER);
   uploadFrontierCoverForUser.mockResolvedValue({ uploaded: true });
