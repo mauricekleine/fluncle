@@ -1,8 +1,8 @@
 import { listCatalogueTracks } from "./catalogue";
 import { logEvent } from "./log";
 import { getSetting, setSetting } from "./settings";
-import { getSpotifyAccessToken, spotifyFetch } from "./spotify";
-import { replaceSpotifyPlaylistItems } from "./spotify-playlists";
+import { getSpotifyAccessToken } from "./spotify";
+import { createSpotifyPlaylist, replaceSpotifyPlaylistItems } from "./spotify-playlists";
 
 export const TELESCOPE_PLAYLIST_SETTING = "telescope.spotify_playlist_id";
 
@@ -41,20 +41,13 @@ async function ensureTelescopePlaylist(accessToken: string): Promise<string> {
     return stored;
   }
 
-  const me = (await (await step("me", spotifyFetch("/me", accessToken))).json()) as {
-    id: string;
-  };
   const created = (await (
     await step(
       "create",
-      spotifyFetch(`/users/${me.id}/playlists`, accessToken, {
-        body: JSON.stringify({
-          description: TELESCOPE_PLAYLIST_DESCRIPTION,
-          name: TELESCOPE_PLAYLIST_NAME,
-          public: false,
-        }),
-        headers: { "Content-Type": "application/json" },
-        method: "POST",
+      createSpotifyPlaylist(accessToken, {
+        description: TELESCOPE_PLAYLIST_DESCRIPTION,
+        name: TELESCOPE_PLAYLIST_NAME,
+        public: false,
       }),
     )
   ).json()) as { id: string };
