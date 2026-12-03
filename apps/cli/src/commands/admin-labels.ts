@@ -1,7 +1,6 @@
 import {
   type ArtistRule,
   type ArtistRuleInput,
-  type ArtistRulesResponse,
   type LabelAdminItem,
   type LabelSeedState,
   type LabelTakeOverResult,
@@ -9,7 +8,7 @@ import {
   type MintLabelOutcome,
   type RecordLabelTriageBody,
 } from "@fluncle/contracts";
-import { adminApiGet, adminApiPatch, adminApiPost, adminApiPut } from "../api";
+import { adminContractRequest, type AdminContractResponse } from "../admin-contract-api";
 import {
   buildBioBody,
   type EntityBioDraft,
@@ -77,9 +76,7 @@ export function parseLabelArtistRulesJson(source: string): ArtistRuleInput[] {
 }
 
 export async function resolveLabel(slugOrId: string): Promise<LabelAdminItem> {
-  const { labels } = await adminApiGet<{ labels: LabelAdminItem[]; ok: boolean }>(
-    "/api/v1/admin/labels",
-  );
+  const { labels } = await adminContractRequest("list_labels_admin", {});
   const match = labels.find((label) => label.slug === slugOrId || label.id === slugOrId);
 
   if (!match) {
@@ -93,9 +90,7 @@ export async function listLabelArtistRulesCommand(
   slugOrId: string,
 ): Promise<{ label: LabelAdminItem; rules: ArtistRule[] }> {
   const label = await resolveLabel(slugOrId);
-  const response = await adminApiGet<ArtistRulesResponse>(
-    `/api/v1/admin/labels/${encodeURIComponent(label.id)}/artists`,
-  );
+  const response = await adminContractRequest("list_label_artist_rules", { id: label.id });
 
   return { label, rules: response.rules };
 }
@@ -105,10 +100,10 @@ export async function replaceLabelArtistRulesCommand(
   rules: ArtistRuleInput[],
 ): Promise<{ label: LabelAdminItem; rules: ArtistRule[] }> {
   const label = await resolveLabel(slugOrId);
-  const response = await adminApiPut<ArtistRulesResponse>(
-    `/api/v1/admin/labels/${encodeURIComponent(label.id)}/artists`,
-    { rules },
-  );
+  const response = await adminContractRequest("replace_label_artist_rules", {
+    id: label.id,
+    rules,
+  });
 
   return { label, rules: response.rules };
 }
@@ -117,10 +112,7 @@ export async function mergeLabelCommand(
   losingSlug: string,
   canonicalSlug: string,
 ): Promise<MergeLabelResult> {
-  const response = await adminApiPost<{ ok: boolean; result: MergeLabelResult }>(
-    `/api/v1/admin/labels/${encodeURIComponent(losingSlug)}/merge`,
-    { canonicalSlug },
-  );
+  const response = await adminContractRequest("merge_label", { canonicalSlug, slug: losingSlug });
 
   return response.result;
 }
@@ -132,13 +124,11 @@ export async function updateLabelCommand(
 ): Promise<LabelAdminItem> {
   const match = await resolveLabel(slugOrId);
 
-  const response = await adminApiPatch<{ label: LabelAdminItem; ok: boolean }>(
-    `/api/v1/admin/labels/${encodeURIComponent(match.id)}`,
-    {
-      ...(rewalk ? { rewalk: true } : {}),
-      ...(seedState === undefined ? {} : { seedState }),
-    },
-  );
+  const response = await adminContractRequest("update_label", {
+    id: match.id,
+    ...(rewalk ? { rewalk: true } : {}),
+    ...(seedState === undefined ? {} : { seedState }),
+  });
 
   return response.label;
 }
@@ -154,12 +144,7 @@ export async function mintLabelCommand(
     throw new Error(`'${mbLabelId}' is not a MusicBrainz label MBID`);
   }
 
-  const response = await adminApiPost<{
-    label: LabelAdminItem;
-    ok: boolean;
-    outcome: MintLabelOutcome;
-    takenOver?: LabelTakeOverResult;
-  }>("/api/v1/admin/labels", {
+  const response = await adminContractRequest("mint_label", {
     mbLabelId: mbid,
     ...(seedState === undefined ? {} : { seedState }),
     ...(takeOverSlug === undefined ? {} : { takeOverSlug: takeOverSlug.trim().toLowerCase() }),
@@ -171,10 +156,7 @@ export async function mintLabelCommand(
 export async function listLabelsAdminCommand(
   seedState?: LabelSeedState,
 ): Promise<LabelAdminItem[]> {
-  const query = seedState === undefined ? "" : `?seedState=${encodeURIComponent(seedState)}`;
-  const response = await adminApiGet<{ labels: LabelAdminItem[]; ok: boolean }>(
-    `/api/v1/admin/labels${query}`,
-  );
+  const response = await adminContractRequest("list_labels_admin", { seedState });
 
   return response.labels;
 }
@@ -183,12 +165,10 @@ export async function recordLabelTriageCommand(
   slug: string,
   payload: RecordLabelTriageBody,
 ): Promise<{ droppedInertRules: number; superseded: boolean; triageCheckedAt: string }> {
-  const response = await adminApiPost<{
-    droppedInertRules: number;
-    ok: boolean;
-    superseded: boolean;
-    triageCheckedAt: string;
-  }>(`/api/v1/admin/labels/${encodeURIComponent(slug.trim().toLowerCase())}/triage`, payload);
+  const response = await adminContractRequest("record_label_triage", {
+    body: payload,
+    slug: slug.trim().toLowerCase(),
+  });
 
   return {
     droppedInertRules: response.droppedInertRules,
@@ -201,84 +181,47 @@ export async function describeLabelCommand(
   slug: string,
   options: { bio: string; dryRun?: boolean; finalAttempt?: boolean; promptVersion?: number },
 ): Promise<EntityBioResult> {
-  return adminApiPost<EntityBioResult>(
-    `/api/v1/admin/labels/${encodeURIComponent(slug)}/bio`,
-    buildBioBody(options),
-  );
+  return adminContractRequest("describe_label", { slug, ...buildBioBody(options) });
 }
 
 export async function draftLabelBioCommand(slug: string): Promise<EntityBioDraft> {
-  return adminApiGet<EntityBioDraft>(`/api/v1/admin/labels/${encodeURIComponent(slug)}/bio-draft`);
+  return adminContractRequest("draft_label_bio", { slug });
 }
 
 export async function labelsBioQueueCommand(limit: number): Promise<EntityBioWorkItem[]> {
-  const response = await adminApiGet<{ labels: EntityBioWorkItem[]; ok: boolean }>(
-    `/api/v1/admin/labels/bio-queue?limit=${limit}`,
-  );
+  const response = await adminContractRequest("list_labels_missing_bio", { limit: String(limit) });
 
   return response.labels;
 }
 
-export type LabelImagesBackfillResult = {
-  dryRun: boolean;
-  failed: Array<{ error: string; slug: string }>;
-  failedCount: number;
-
-  nextCursor: string | null;
-
-  none: string[];
-  noneCount: number;
-  ok: boolean;
-  rateLimited: boolean;
-  resolved: string[];
-  resolvedCount: number;
-};
+export type LabelImagesBackfillResult = AdminContractResponse<"backfill_label_images">;
 
 export async function backfillLabelImagesCommand(
   limit: number,
   dryRun: boolean,
   cursor?: string,
 ): Promise<LabelImagesBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  if (cursor) {
-    params.set("cursor", cursor);
-  }
-
-  return adminApiPost<LabelImagesBackfillResult>(
-    `/api/v1/admin/backfill/label-images?${params.toString()}`,
-  );
+  return adminContractRequest("backfill_label_images", {
+    query: {
+      dryRun: String(dryRun),
+      limit: String(limit),
+      ...(cursor ? { cursor } : {}),
+    },
+  });
 }
 
-export type LabelLineageBackfillResult = {
-  dryRun: boolean;
-  failed: Array<{ error: string; slug: string }>;
-  failedCount: number;
-
-  nextCursor: string | null;
-
-  none: string[];
-  noneCount: number;
-  ok: boolean;
-  rateLimited: boolean;
-  resolved: string[];
-  resolvedCount: number;
-
-  unmatchedParents: number;
-};
+export type LabelLineageBackfillResult = AdminContractResponse<"backfill_label_lineage">;
 
 export async function backfillLabelLineageCommand(
   limit: number,
   dryRun: boolean,
   cursor?: string,
 ): Promise<LabelLineageBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  if (cursor) {
-    params.set("cursor", cursor);
-  }
-
-  return adminApiPost<LabelLineageBackfillResult>(
-    `/api/v1/admin/backfill/label-lineage?${params.toString()}`,
-  );
+  return adminContractRequest("backfill_label_lineage", {
+    query: {
+      dryRun: String(dryRun),
+      limit: String(limit),
+      ...(cursor ? { cursor } : {}),
+    },
+  });
 }
