@@ -1,12 +1,8 @@
-import {
-  type MixcloudAuthStartResponse,
-  type MixcloudTokenResponse,
-  type MixtapeMixcloudResyncResponse,
-} from "@fluncle/contracts";
 import { mixcloudSectionFields, mixcloudSections } from "@fluncle/contracts/util";
-import { adminApiGet, adminApiPost } from "../api";
+import { adminContractRequest } from "../admin-contract-api";
 import { CliError } from "../output";
 import { type MixtapeListItem, mixtapeGetCommand } from "./mixtape-api";
+import { startMixtapeMixcloudAuth } from "./mixtape-oauth-transport";
 
 export type MixcloudDistributeResult = { url: string };
 export type MixcloudResyncResult = { url: string };
@@ -101,8 +97,9 @@ export async function distributeMixcloud(
   const url = `https://www.mixcloud.com${result.key}`;
 
   onProgress?.("Mixcloud: recording the link…");
-  await adminApiPost(`/api/v1/admin/mixtapes/${encodeURIComponent(mixtapeId)}/mixcloud/finalize`, {
+  await adminContractRequest("finalize_mixtape_mixcloud", {
     externalId,
+    mixtapeId,
     url,
   });
 
@@ -110,17 +107,13 @@ export async function distributeMixcloud(
 }
 
 export async function resyncMixcloud(mixtapeId: string): Promise<MixcloudResyncResult> {
-  const response = await adminApiPost<MixtapeMixcloudResyncResponse>(
-    `/api/v1/admin/mixtapes/${encodeURIComponent(mixtapeId)}/mixcloud/resync`,
-  );
+  const response = await adminContractRequest("resync_mixtape_mixcloud", { mixtapeId });
 
   return { url: response.url };
 }
 
 export async function authMixcloudCommand(): Promise<void> {
-  const response = await adminApiGet<MixcloudAuthStartResponse>(
-    "/api/v1/admin/mixcloud/auth/start",
-  );
+  const response = await startMixtapeMixcloudAuth();
 
   console.log(`Open this link in the browser you're logged into /admin with:
 
@@ -152,7 +145,7 @@ function mixtapeTags(_mixtape: MixtapeListItem): string[] {
 
 async function fetchMixcloudToken(): Promise<string> {
   try {
-    const response = await adminApiPost<MixcloudTokenResponse>("/api/v1/admin/mixcloud/token");
+    const response = await adminContractRequest("mint_mixcloud_token", undefined);
 
     return response.accessToken;
   } catch {

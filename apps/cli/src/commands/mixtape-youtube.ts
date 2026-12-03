@@ -1,13 +1,8 @@
 import { statSync } from "node:fs";
-import {
-  type MixtapeDistributeFinalizeResponse,
-  type MixtapesResponse,
-  type MixtapeYouTubeInitiateResponse,
-  type MixtapeYouTubeResyncResponse,
-  type YouTubeAuthStartResponse,
-} from "@fluncle/contracts";
-import { adminApiGet, adminApiPost } from "../api";
+import { adminContractRequest } from "../admin-contract-api";
 import { CliError } from "../output";
+import { mixtapeListCommand } from "./mixtape-api";
+import { startMixtapeYoutubeAuth } from "./mixtape-oauth-transport";
 
 export type YoutubeDistributeResult = { url: string; videoId: string };
 export type YoutubeResyncResult = { url: string; videoId: string };
@@ -79,33 +74,26 @@ export async function distributeYoutube(
   }
 
   onProgress?.("Recording the YouTube link");
-  await adminApiPost<MixtapeDistributeFinalizeResponse>(
-    `/api/v1/admin/mixtapes/${encodeURIComponent(mixtapeId)}/youtube/finalize`,
-    { videoId },
-  );
+  await adminContractRequest("finalize_mixtape_youtube", { mixtapeId, videoId });
 
   return { url: `https://youtu.be/${videoId}`, videoId };
 }
 
 export async function publishYoutubeCommand(idOrLogId: string): Promise<{ url: string }> {
   const mixtapeId = await resolveMixtapeId(idOrLogId);
-  const response = await adminApiPost<{ ok: true; url: string }>(
-    `/api/v1/admin/mixtapes/${encodeURIComponent(mixtapeId)}/youtube/publish`,
-  );
+  const response = await adminContractRequest("publish_mixtape_youtube", { mixtapeId });
 
   return { url: response.url };
 }
 
 export async function resyncYoutube(mixtapeId: string): Promise<YoutubeResyncResult> {
-  const response = await adminApiPost<MixtapeYouTubeResyncResponse>(
-    `/api/v1/admin/mixtapes/${encodeURIComponent(mixtapeId)}/youtube/resync`,
-  );
+  const response = await adminContractRequest("resync_mixtape_youtube", { mixtapeId });
 
   return { url: response.url, videoId: response.videoId };
 }
 
 export async function authYoutubeCommand(): Promise<void> {
-  const response = await adminApiGet<YouTubeAuthStartResponse>("/api/v1/admin/youtube/auth/start");
+  const response = await startMixtapeYoutubeAuth();
 
   console.log(`Open this link in the browser you're logged into /admin with:
 
@@ -121,18 +109,17 @@ async function initiate(
   contentLength: number,
   contentType: string,
 ): Promise<{ accessToken: string; sessionUri: string }> {
-  const response = await adminApiPost<MixtapeYouTubeInitiateResponse>(
-    `/api/v1/admin/mixtapes/${encodeURIComponent(mixtapeId)}/youtube/initiate`,
-    { contentLength, contentType },
-  );
+  const response = await adminContractRequest("initiate_mixtape_youtube", {
+    contentLength,
+    contentType,
+    mixtapeId,
+  });
 
   return { accessToken: response.accessToken, sessionUri: response.sessionUri };
 }
 
 async function mintToken(): Promise<string> {
-  const response = await adminApiPost<{ accessToken: string; ok: true }>(
-    "/api/v1/admin/youtube/token",
-  );
+  const response = await adminContractRequest("mint_youtube_token", undefined);
 
   return response.accessToken;
 }
@@ -236,10 +223,8 @@ export function nextOffset(rangeHeader: string | null, fallback: number): number
 }
 
 async function resolveMixtapeId(idOrLogId: string): Promise<string> {
-  const response = await adminApiGet<MixtapesResponse>("/api/v1/admin/mixtapes");
-  const match = response.mixtapes.find(
-    (mixtape) => mixtape.id === idOrLogId || mixtape.logId === idOrLogId,
-  );
+  const mixtapes = await mixtapeListCommand();
+  const match = mixtapes.find((mixtape) => mixtape.id === idOrLogId || mixtape.logId === idOrLogId);
 
   if (!match?.id) {
     throw new CliError("mixtape_not_found", `No mixtape with id or Log ID ${idOrLogId}`);
