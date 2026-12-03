@@ -1516,9 +1516,7 @@ JSON field reference:
     .action(async (options: { file: string }) => {
       const { prepareTrackCapturesCommand } = await import("./commands/admin-tracks");
 
-      printJson(
-        await prepareTrackCapturesCommand<unknown>(JSON.parse(readFileSync(options.file, "utf8"))),
-      );
+      printJson(await prepareTrackCapturesCommand(JSON.parse(readFileSync(options.file, "utf8"))));
     });
 
   adminTracks
@@ -1529,9 +1527,7 @@ JSON field reference:
     .action(async (options: { file: string }) => {
       const { commitTrackCapturesCommand } = await import("./commands/admin-tracks");
 
-      printJson(
-        await commitTrackCapturesCommand<unknown>(JSON.parse(readFileSync(options.file, "utf8"))),
-      );
+      printJson(await commitTrackCapturesCommand(JSON.parse(readFileSync(options.file, "utf8"))));
     });
 
   adminTracks
@@ -1542,9 +1538,7 @@ JSON field reference:
     .action(async (options: { file: string }) => {
       const { updateTrackEmbeddingsCommand } = await import("./commands/admin-tracks");
 
-      printJson(
-        await updateTrackEmbeddingsCommand<unknown>(JSON.parse(readFileSync(options.file, "utf8"))),
-      );
+      printJson(await updateTrackEmbeddingsCommand(JSON.parse(readFileSync(options.file, "utf8"))));
     });
 
   adminTracks

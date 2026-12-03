@@ -35,10 +35,22 @@ const adminContract = {
   acknowledge_artifact_changes: acknowledgeArtifactChanges,
   activate_artifact_consumer: activateArtifactConsumer,
   advance_projection: advanceProjection,
+  advance_publish_queue: contract.advance_publish_queue,
+  backfill_apple_catalogue: contract.backfill_apple_catalogue,
+  backfill_apple_music: contract.backfill_apple_music,
+  backfill_artist_credits: contract.backfill_artist_credits,
+  backfill_artist_edges: contract.backfill_artist_edges,
+  backfill_beatport: contract.backfill_beatport,
+  backfill_deezer: contract.backfill_deezer,
+  backfill_discogs: contract.backfill_discogs,
+  backfill_discogs_facts: contract.backfill_discogs_facts,
+  backfill_lastfm: contract.backfill_lastfm,
+  backfill_recording_mbids: contract.backfill_recording_mbids,
   certify_track: contract.certify_track,
   checkpoint_artifact_rebuild: checkpointArtifactRebuild,
   clear_wrong_audio: contract.clear_wrong_audio,
   commit_crawl_nodes: contract.commit_crawl_nodes,
+  commit_track_captures: contract.commit_track_captures,
   compact_artifact_changes: compactArtifactChanges,
   crawl_catalogue: contract.crawl_catalogue,
   flag_wrong_audio: contract.flag_wrong_audio,
@@ -48,14 +60,22 @@ const adminContract = {
   get_capture_budget: contract.get_capture_budget,
   get_crawl_status: contract.get_crawl_status,
   get_frontier_minting: contract.get_frontier_minting,
+  get_mixable_order: contract.get_mixable_order,
   get_operation_receipt: getOperationReceipt,
   get_projection_status: getProjectionStatus,
   get_spotify_anchor_breaker: contract.get_spotify_anchor_breaker,
+  get_vector_serving: contract.get_vector_serving,
   inactivate_artifact_consumer: inactivateArtifactConsumer,
   list_artifact_changes: listArtifactChanges,
   list_artifact_snapshot: listArtifactSnapshot,
   list_catalogue_tracks: contract.list_catalogue_tracks,
+  list_galaxies_admin: contract.list_galaxies_admin,
+  list_track_embeddings: contract.list_track_embeddings,
+  list_track_work: contract.list_track_work,
+  list_tracks_admin: contract.list_tracks_admin,
   list_unverified_captures: contract.list_unverified_captures,
+  prepare_track_captures: contract.prepare_track_captures,
+  publish_track: contract.publish_track,
   rank_catalogue: contract.rank_catalogue,
   read_run_ledger: readRunLedger,
   reconcile_operation_receipts: reconcileOperationReceipts,
@@ -71,8 +91,12 @@ const adminContract = {
   set_capture_budget: contract.set_capture_budget,
   set_frontier_minting: contract.set_frontier_minting,
   set_projection_cutover: setProjectionCutover,
+  set_publish_advance: contract.set_publish_advance,
   set_spotify_consumer_budget: contract.set_spotify_consumer_budget,
   set_track_dismissed: contract.set_track_dismissed,
+  set_vector_serving: contract.set_vector_serving,
+  update_galaxy_map: contract.update_galaxy_map,
+  update_track_embeddings: contract.update_track_embeddings,
   verify_capture: contract.verify_capture,
 } satisfies Partial<typeof contract>;
 
@@ -95,7 +119,7 @@ export async function adminContractRequest<Operation extends keyof typeof adminC
   operation: Operation,
   input: Inputs[Operation],
 ): Promise<Outputs[Operation]> {
-  const { method, path } = adminContract[operation]["~orpc"].route;
+  const { inputStructure, method, path } = adminContract[operation]["~orpc"].route;
   if (!path) {
     throw new TypeError(operation);
   }
@@ -122,8 +146,8 @@ export async function adminContractRequest<Operation extends keyof typeof adminC
     return adminRequest<Outputs[Operation]>(url, method);
   }
 
-  if (method === "POST" && operation === "crawl_catalogue") {
-    const { body, query } = input as Inputs["crawl_catalogue"];
+  if (method === "POST" && inputStructure === "detailed") {
+    const { body, query } = input as { body?: unknown; query: Record<string, unknown> };
     const pathWithQuery = appendQuery(url, Object.entries(query));
     return body === undefined
       ? adminApiPost<Outputs[Operation]>(pathWithQuery)
