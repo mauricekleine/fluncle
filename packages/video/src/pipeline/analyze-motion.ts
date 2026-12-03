@@ -517,7 +517,15 @@ function extremaWithDeadband(series: number[], deadband: number): Extremum[] {
   return out;
 }
 
-type FlashEvent = { midFrame: number; peakFrame: number; valleyFrame: number; magnitude: number };
+type FlashEvent = {
+  startFrame: number;
+  midFrame: number;
+  endFrame: number;
+  peakFrame: number;
+  valleyFrame: number;
+  risingFirst: boolean;
+  magnitude: number;
+};
 
 function countFlashes(series: number[], mag: number, darkLimit: number): FlashEvent[] {
   const ext = extremaWithDeadband(series, FLASH_DEADBAND);
@@ -533,11 +541,15 @@ function countFlashes(series: number[], mag: number, darkLimit: number): FlashEv
     const darker1 = Math.min(a.value, b.value);
     const darker2 = Math.min(b.value, c.value);
     if (opposing && t1 >= mag && t2 >= mag && darker1 < darkLimit && darker2 < darkLimit) {
+      const risingFirst = b.value >= a.value;
       flashes.push({
+        endFrame: c.frame,
         magnitude: Math.min(t1, t2),
         midFrame: b.frame,
-        peakFrame: b.value >= a.value ? b.frame : a.frame,
-        valleyFrame: b.value >= a.value ? c.frame : b.frame,
+        peakFrame: risingFirst ? b.frame : a.frame,
+        risingFirst,
+        startFrame: a.frame,
+        valleyFrame: risingFirst ? c.frame : b.frame,
       });
       i += 2;
     } else {
@@ -611,9 +623,31 @@ function rectMean(
   return sum / Math.max(1, w * h);
 }
 
-function windowFlashFractionAt(
-  peakLum: Float32Array,
-  valleyLum: Float32Array,
+function sampleFrameRange(from: number, to: number): number[] {
+  if (to <= from) {
+    return [from];
+  }
+  const span = to - from;
+  if (span <= 90) {
+    const out: number[] = [];
+    for (let f = from; f <= to; f++) {
+      out.push(f);
+    }
+    return out;
+  }
+  const stride = Math.max(1, Math.floor(span / 45));
+  const out: number[] = [];
+  for (let f = from; f < to; f += stride) {
+    out.push(f);
+  }
+  out.push(to);
+  return out;
+}
+
+function windowDirectedFlashFractionAt(
+  fromLum: Float32Array,
+  toLum: Float32Array,
+  rising: boolean,
   width: number,
   x0: number,
   y0: number,
@@ -625,11 +659,11 @@ function windowFlashFractionAt(
   for (let y = y0; y < y0 + h; y++) {
     for (let x = x0; x < x0 + w; x++) {
       const idx = y * width + x;
-      const pl = peakLum[idx];
-      const vl = valleyLum[idx];
-      const dL = Math.abs(pl - vl);
-      const darker = Math.min(pl, vl);
-      if (dL >= FLASH_MAGNITUDE && darker < FLASH_DARK_STATE) {
+      const a = fromLum[idx];
+      const b = toLum[idx];
+      const diff = rising ? b - a : a - b;
+      const darker = rising ? a : b;
+      if (diff >= FLASH_MAGNITUDE && darker < FLASH_DARK_STATE) {
         flashing += 1;
       }
       total += 1;
@@ -638,13 +672,11 @@ function windowFlashFractionAt(
   return total > 0 ? flashing / total : 0;
 }
 
-function windowRedFractionAt(
-  peakRed: Float32Array,
-  valleyRed: Float32Array,
-  peakU: Float32Array,
-  peakV: Float32Array,
-  valleyU: Float32Array,
-  valleyV: Float32Array,
+function windowOpposingFlashFractionAt(
+  startLum: Float32Array,
+  midLum: Float32Array,
+  endLum: Float32Array,
+  risingFirst: boolean,
   width: number,
   x0: number,
   y0: number,
@@ -656,8 +688,111 @@ function windowRedFractionAt(
   for (let y = y0; y < y0 + h; y++) {
     for (let x = x0; x < x0 + w; x++) {
       const idx = y * width + x;
-      if (peakRed[idx] !== valleyRed[idx]) {
-        const chromaDiff = Math.hypot(peakU[idx] - valleyU[idx], peakV[idx] - valleyV[idx]);
+      const a = startLum[idx];
+      const m = midLum[idx];
+      const c = endLum[idx];
+      if (risingFirst) {
+        if (
+          m - a >= FLASH_MAGNITUDE &&
+          a < FLASH_DARK_STATE &&
+          m - c >= FLASH_MAGNITUDE &&
+          c < FLASH_DARK_STATE
+        ) {
+          flashing += 1;
+        }
+      } else if (
+        a - m >= FLASH_MAGNITUDE &&
+        m < FLASH_DARK_STATE &&
+        c - m >= FLASH_MAGNITUDE &&
+        m < FLASH_DARK_STATE
+      ) {
+        flashing += 1;
+      }
+      total += 1;
+    }
+  }
+  return total > 0 ? flashing / total : 0;
+}
+
+function windowFlashFractionAt(
+  lum: Float32Array[],
+  flash: FlashEvent,
+  width: number,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+): number {
+  const { startFrame, midFrame, endFrame, risingFirst } = flash;
+  const t1Frames = sampleFrameRange(Math.min(endFrame, startFrame + 1), midFrame);
+  const t2Frames = sampleFrameRange(midFrame, Math.max(midFrame, endFrame - 1));
+  const spanFrames = sampleFrameRange(
+    Math.min(endFrame, startFrame + 1),
+    Math.max(startFrame, endFrame - 1),
+  );
+
+  let maxT1 = 0;
+  for (const f of t1Frames) {
+    const frac = risingFirst
+      ? windowDirectedFlashFractionAt(lum[startFrame], lum[f], true, width, x0, y0, w, h)
+      : windowDirectedFlashFractionAt(lum[f], lum[midFrame], false, width, x0, y0, w, h);
+    if (frac > maxT1) {
+      maxT1 = frac;
+    }
+  }
+
+  let maxT2 = 0;
+  for (const f of t2Frames) {
+    const frac = risingFirst
+      ? windowDirectedFlashFractionAt(lum[f], lum[endFrame], false, width, x0, y0, w, h)
+      : windowDirectedFlashFractionAt(lum[midFrame], lum[f], true, width, x0, y0, w, h);
+    if (frac > maxT2) {
+      maxT2 = frac;
+    }
+  }
+
+  let best = Math.min(maxT1, maxT2);
+  for (const f of spanFrames) {
+    const frac = windowOpposingFlashFractionAt(
+      lum[startFrame],
+      lum[f],
+      lum[endFrame],
+      risingFirst,
+      width,
+      x0,
+      y0,
+      w,
+      h,
+    );
+    if (frac > best) {
+      best = frac;
+    }
+  }
+  return best;
+}
+
+function windowDirectedRedFractionAt(
+  fromRed: Float32Array,
+  toRed: Float32Array,
+  fromU: Float32Array,
+  fromV: Float32Array,
+  toU: Float32Array,
+  toV: Float32Array,
+  rising: boolean,
+  width: number,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+): number {
+  let flashing = 0;
+  let total = 0;
+  for (let y = y0; y < y0 + h; y++) {
+    for (let x = x0; x < x0 + w; x++) {
+      const idx = y * width + x;
+      const matchesDir = rising ? toRed[idx] > fromRed[idx] : fromRed[idx] > toRed[idx];
+      if (matchesDir) {
+        const chromaDiff = Math.hypot(toU[idx] - fromU[idx], toV[idx] - fromV[idx]);
         if (chromaDiff > RED_CHROMA_CHANGE) {
           flashing += 1;
         }
@@ -668,9 +803,164 @@ function windowRedFractionAt(
   return total > 0 ? flashing / total : 0;
 }
 
+function windowOpposingRedFractionAt(
+  startRed: Float32Array,
+  midRed: Float32Array,
+  endRed: Float32Array,
+  startU: Float32Array,
+  startV: Float32Array,
+  midU: Float32Array,
+  midV: Float32Array,
+  endU: Float32Array,
+  endV: Float32Array,
+  risingFirst: boolean,
+  width: number,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+): number {
+  let flashing = 0;
+  let total = 0;
+  for (let y = y0; y < y0 + h; y++) {
+    for (let x = x0; x < x0 + w; x++) {
+      const idx = y * width + x;
+      const matchesDir = risingFirst
+        ? midRed[idx] > startRed[idx] && midRed[idx] > endRed[idx]
+        : startRed[idx] > midRed[idx] && endRed[idx] > midRed[idx];
+      if (matchesDir) {
+        const diff1 = Math.hypot(midU[idx] - startU[idx], midV[idx] - startV[idx]);
+        const diff2 = Math.hypot(midU[idx] - endU[idx], midV[idx] - endV[idx]);
+        if (diff1 > RED_CHROMA_CHANGE && diff2 > RED_CHROMA_CHANGE) {
+          flashing += 1;
+        }
+      }
+      total += 1;
+    }
+  }
+  return total > 0 ? flashing / total : 0;
+}
+
+function windowRedFractionAt(
+  red: Float32Array[],
+  u: Float32Array[],
+  v: Float32Array[],
+  flash: FlashEvent,
+  width: number,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+): number {
+  const { startFrame, midFrame, endFrame, risingFirst } = flash;
+  const t1Frames = sampleFrameRange(Math.min(endFrame, startFrame + 1), midFrame);
+  const t2Frames = sampleFrameRange(midFrame, Math.max(midFrame, endFrame - 1));
+  const spanFrames = sampleFrameRange(
+    Math.min(endFrame, startFrame + 1),
+    Math.max(startFrame, endFrame - 1),
+  );
+
+  let maxT1 = 0;
+  for (const f of t1Frames) {
+    const frac = risingFirst
+      ? windowDirectedRedFractionAt(
+          red[startFrame],
+          red[f],
+          u[startFrame],
+          v[startFrame],
+          u[f],
+          v[f],
+          true,
+          width,
+          x0,
+          y0,
+          w,
+          h,
+        )
+      : windowDirectedRedFractionAt(
+          red[f],
+          red[midFrame],
+          u[f],
+          v[f],
+          u[midFrame],
+          v[midFrame],
+          false,
+          width,
+          x0,
+          y0,
+          w,
+          h,
+        );
+    if (frac > maxT1) {
+      maxT1 = frac;
+    }
+  }
+
+  let maxT2 = 0;
+  for (const f of t2Frames) {
+    const frac = risingFirst
+      ? windowDirectedRedFractionAt(
+          red[f],
+          red[endFrame],
+          u[f],
+          v[f],
+          u[endFrame],
+          v[endFrame],
+          false,
+          width,
+          x0,
+          y0,
+          w,
+          h,
+        )
+      : windowDirectedRedFractionAt(
+          red[midFrame],
+          red[f],
+          u[midFrame],
+          v[midFrame],
+          u[f],
+          v[f],
+          true,
+          width,
+          x0,
+          y0,
+          w,
+          h,
+        );
+    if (frac > maxT2) {
+      maxT2 = frac;
+    }
+  }
+
+  let best = Math.min(maxT1, maxT2);
+  for (const f of spanFrames) {
+    const frac = windowOpposingRedFractionAt(
+      red[startFrame],
+      red[f],
+      red[endFrame],
+      u[startFrame],
+      v[startFrame],
+      u[f],
+      v[f],
+      u[endFrame],
+      v[endFrame],
+      risingFirst,
+      width,
+      x0,
+      y0,
+      w,
+      h,
+    );
+    if (frac > best) {
+      best = frac;
+    }
+  }
+  return best;
+}
+
 function worstWindowFlashFraction(
-  peakLum: Float32Array,
-  valleyLum: Float32Array,
+  lum: Float32Array[],
+  flash: FlashEvent,
   width: number,
   height: number,
 ): number {
@@ -681,7 +971,7 @@ function worstWindowFlashFraction(
   let worst = 0;
   for (const y0 of ys) {
     for (const x0 of xs) {
-      const frac = windowFlashFractionAt(peakLum, valleyLum, width, x0, y0, fieldW, fieldH);
+      const frac = windowFlashFractionAt(lum, flash, width, x0, y0, fieldW, fieldH);
       if (frac > worst) {
         worst = frac;
       }
@@ -729,12 +1019,7 @@ export function scoreFlashSafety(rgb: RgbFrames): FlashSafetyResult {
   const globalGeneralFlashes = countFlashes(meanL, FLASH_MAGNITUDE, FLASH_DARK_STATE);
   const globalAreaQualified: FlashEvent[] = [];
   for (const flash of globalGeneralFlashes) {
-    const frac = worstWindowFlashFraction(
-      lum[flash.peakFrame],
-      lum[flash.valleyFrame],
-      width,
-      height,
-    );
+    const frac = worstWindowFlashFraction(lum, flash, width, height);
     if (frac >= FLASH_AREA) {
       globalAreaQualified.push(flash);
     }
@@ -748,16 +1033,7 @@ export function scoreFlashSafety(rgb: RgbFrames): FlashSafetyResult {
   const globalRedCandidates = countFlashes(meanRed, FLASH_MAGNITUDE, 1.0);
   const globalRedQualified: FlashEvent[] = [];
   for (const flash of globalRedCandidates) {
-    const frac = worstWindowRedFraction(
-      red[flash.peakFrame],
-      red[flash.valleyFrame],
-      u[flash.peakFrame],
-      v[flash.peakFrame],
-      u[flash.valleyFrame],
-      v[flash.valleyFrame],
-      width,
-      height,
-    );
+    const frac = worstWindowRedFraction(red, u, v, flash, width, height);
     if (frac >= FLASH_AREA) {
       globalRedQualified.push(flash);
     }
@@ -781,15 +1057,7 @@ export function scoreFlashSafety(rgb: RgbFrames): FlashSafetyResult {
       if (localGen.length > 0) {
         const localQualified: FlashEvent[] = [];
         for (const flash of localGen) {
-          const frac = windowFlashFractionAt(
-            lum[flash.peakFrame],
-            lum[flash.valleyFrame],
-            width,
-            x0,
-            y0,
-            fieldW,
-            fieldH,
-          );
+          const frac = windowFlashFractionAt(lum, flash, width, x0, y0, fieldW, fieldH);
           if (frac >= FLASH_AREA) {
             localQualified.push(flash);
           }
@@ -808,19 +1076,7 @@ export function scoreFlashSafety(rgb: RgbFrames): FlashSafetyResult {
       if (localRed.length > 0) {
         const localRedQual: FlashEvent[] = [];
         for (const flash of localRed) {
-          const frac = windowRedFractionAt(
-            red[flash.peakFrame],
-            red[flash.valleyFrame],
-            u[flash.peakFrame],
-            v[flash.peakFrame],
-            u[flash.valleyFrame],
-            v[flash.valleyFrame],
-            width,
-            x0,
-            y0,
-            fieldW,
-            fieldH,
-          );
+          const frac = windowRedFractionAt(red, u, v, flash, width, x0, y0, fieldW, fieldH);
           if (frac >= FLASH_AREA) {
             localRedQual.push(flash);
           }
@@ -859,12 +1115,10 @@ export function scoreFlashSafety(rgb: RgbFrames): FlashSafetyResult {
 }
 
 function worstWindowRedFraction(
-  peakRed: Float32Array,
-  valleyRed: Float32Array,
-  peakU: Float32Array,
-  peakV: Float32Array,
-  valleyU: Float32Array,
-  valleyV: Float32Array,
+  red: Float32Array[],
+  u: Float32Array[],
+  v: Float32Array[],
+  flash: FlashEvent,
   width: number,
   height: number,
 ): number {
@@ -875,19 +1129,7 @@ function worstWindowRedFraction(
   let worst = 0;
   for (const y0 of ys) {
     for (const x0 of xs) {
-      const frac = windowRedFractionAt(
-        peakRed,
-        valleyRed,
-        peakU,
-        peakV,
-        valleyU,
-        valleyV,
-        width,
-        x0,
-        y0,
-        fieldW,
-        fieldH,
-      );
+      const frac = windowRedFractionAt(red, u, v, flash, width, x0, y0, fieldW, fieldH);
       if (frac > worst) {
         worst = frac;
       }
