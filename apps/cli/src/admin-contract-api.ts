@@ -43,6 +43,7 @@ const adminContract = {
   activate_artifact_consumer: activateArtifactConsumer,
   advance_projection: advanceProjection,
   advance_publish_queue: contract.advance_publish_queue,
+  approve_submission: contract.approve_submission,
   backfill_apple_catalogue: contract.backfill_apple_catalogue,
   backfill_apple_music: contract.backfill_apple_music,
   backfill_artist_credits: contract.backfill_artist_credits,
@@ -63,8 +64,10 @@ const adminContract = {
   compact_artifact_changes: compactArtifactChanges,
   context_track: contract.context_track,
   crawl_catalogue: contract.crawl_catalogue,
+  create_edition: contract.create_edition,
   create_logbook_entry: contract.create_logbook_entry,
   create_recording: contract.create_recording,
+  delete_edition: contract.delete_edition,
   delete_recording: contract.delete_recording,
   draft_track_social: contract.draft_track_social,
   finalize_clip_cut: contract.finalize_clip_cut,
@@ -75,6 +78,7 @@ const adminContract = {
   get_artifact_consumer: getArtifactConsumer,
   get_capture_budget: contract.get_capture_budget,
   get_crawl_status: contract.get_crawl_status,
+  get_follow_digest_state: contract.get_follow_digest_state,
   get_frontier_minting: contract.get_frontier_minting,
   get_mixable_order: contract.get_mixable_order,
   get_operation_receipt: getOperationReceipt,
@@ -82,6 +86,7 @@ const adminContract = {
   get_prompt: contract.get_prompt,
   get_recording: contract.get_recording,
   get_spotify_anchor_breaker: contract.get_spotify_anchor_breaker,
+  get_submission: contract.get_submission,
   get_track_admin: contract.get_track_admin,
   get_vector_serving: contract.get_vector_serving,
   inactivate_artifact_consumer: inactivateArtifactConsumer,
@@ -90,12 +95,14 @@ const adminContract = {
   list_catalogue_tracks: contract.list_catalogue_tracks,
   list_clip_posts: contract.list_clip_posts,
   list_clips: contract.list_clips,
+  list_editions_admin: contract.list_editions_admin,
   list_galaxies_admin: contract.list_galaxies_admin,
   list_logbook_gaps: contract.list_logbook_gaps,
   list_note_rejections: contract.list_note_rejections,
   list_observation_rejections: contract.list_observation_rejections,
   list_prompts: contract.list_prompts,
   list_recordings: contract.list_recordings,
+  list_submissions: contract.list_submissions,
   list_track_embeddings: contract.list_track_embeddings,
   list_track_social: contract.list_track_social,
   list_track_work: contract.list_track_work,
@@ -116,8 +123,10 @@ const adminContract = {
   read_run_ledger: readRunLedger,
   reconcile_operation_receipts: reconcileOperationReceipts,
   record_demand: contract.record_demand,
+  record_platform_stats: contract.record_platform_stats,
   refresh_frontier_playlists: contract.refresh_frontier_playlists,
   register_artifact_consumer: registerArtifactConsumer,
+  reject_submission: contract.reject_submission,
   rekey_due_work_queue: rekeyDueWorkQueue,
   replace_recording_cues: contract.replace_recording_cues,
   requeue_anchor: contract.requeue_anchor,
@@ -125,16 +134,21 @@ const adminContract = {
   requeue_unmatched_captures: contract.requeue_unmatched_captures,
   requeue_video: contract.requeue_video,
   resolve_operation_receipt: resolveOperationReceipt,
+  send_edition: contract.send_edition,
+  send_follow_digests: contract.send_follow_digests,
   set_anchor_apify_budget: contract.set_anchor_apify_budget,
   set_capture_budget: contract.set_capture_budget,
   set_clip_drip: contract.set_clip_drip,
   set_clip_schedule: contract.set_clip_schedule,
+  set_follow_digest_state: contract.set_follow_digest_state,
   set_frontier_minting: contract.set_frontier_minting,
   set_projection_cutover: setProjectionCutover,
   set_publish_advance: contract.set_publish_advance,
   set_spotify_consumer_budget: contract.set_spotify_consumer_budget,
   set_track_dismissed: contract.set_track_dismissed,
   set_vector_serving: contract.set_vector_serving,
+  triage_submission: contract.triage_submission,
+  update_edition: contract.update_edition,
   update_galaxy_map: contract.update_galaxy_map,
   update_logbook_entry: contract.update_logbook_entry,
   update_note_gate: contract.update_note_gate,
@@ -155,9 +169,14 @@ const includePathInBody: ReadonlySet<keyof typeof adminContract> = new Set([
 ]);
 
 const bodylessPosts: ReadonlySet<keyof typeof adminContract> = new Set([
+  "approve_submission",
   "draft_track_social",
+  "finalize_clip_cut",
+  "promote_recording",
   "purge_video",
+  "reject_submission",
   "requeue_video",
+  "send_edition",
 ]);
 
 type Inputs = InferContractRouterInputs<typeof adminContract>;
@@ -220,9 +239,6 @@ export async function adminContractRequest<Operation extends keyof typeof adminC
   const body =
     path === route || includePathInBody.has(operation) ? input : Object.fromEntries(params);
   if (method === "POST") {
-    if (operation === "finalize_clip_cut" || operation === "promote_recording") {
-      return adminApiPost<Outputs[Operation]>(url);
-    }
     return adminApiPost<Outputs[Operation]>(url, body);
   }
   if (method === "PATCH") {
