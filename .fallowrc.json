@@ -37,9 +37,12 @@
           "apps/cli/src/commands/admin-artist-resolution-command.ts",
           "apps/cli/src/commands/admin-artifacts.ts",
           "apps/cli/src/commands/admin-attention.ts",
+          "apps/cli/src/commands/admin-catalogue.ts",
+          "apps/cli/src/commands/admin-frontier.ts",
           "apps/cli/src/commands/admin-operation-receipts.ts",
           "apps/cli/src/commands/admin-projections.ts",
-          "apps/cli/src/commands/admin-telemetry.ts"
+          "apps/cli/src/commands/admin-telemetry.ts",
+          "apps/cli/src/commands/capture.ts"
         ]
       },
       {
@@ -73,10 +76,6 @@
       {
         "name": "cli-entry",
         "patterns": ["apps/cli/src/cli.ts"]
-      },
-      {
-        "name": "cli-catalogue-requests",
-        "patterns": ["apps/cli/src/commands/admin-catalogue.ts"]
       },
       {
         "name": "track-work",
@@ -222,13 +221,7 @@
       },
       {
         "from": "cli-raw-api",
-        "allow": [
-          "cli-entry",
-          "cli-catalogue-requests",
-          "cli-runtime",
-          "cli-raw-api",
-          "cli-admin-contract-commands"
-        ]
+        "allow": ["cli-entry", "cli-runtime", "cli-raw-api", "cli-admin-contract-commands"]
       },
       {
         "from": "web-and-hermes-runtime",
@@ -289,18 +282,8 @@
         "allow": ["web-admin-auth-and-storage", "web-and-hermes-runtime"]
       },
       {
-        "allow": [
-          "cli-entry",
-          "cli-catalogue-requests",
-          "cli-runtime",
-          "cli-raw-api",
-          "cli-admin-contract-commands"
-        ],
+        "allow": ["cli-entry", "cli-runtime", "cli-raw-api", "cli-admin-contract-commands"],
         "from": "cli-runtime"
-      },
-      {
-        "allow": ["cli-entry", "cli-catalogue-requests", "cli-runtime", "cli-raw-api"],
-        "from": "cli-catalogue-requests"
       },
       {
         "from": "anchor-resolver",

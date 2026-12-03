@@ -477,7 +477,7 @@ export function registerCatalogue(admin: Command): void {
           throw new Error("--phase-file cannot be combined with --dry-run");
         }
         const body: unknown = JSON.parse(readFileSync(options.phaseFile, "utf8"));
-        const result = await crawlCataloguePhaseCommand<unknown>(body);
+        const result = await crawlCataloguePhaseCommand(body);
         printJson(result);
         return;
       }
@@ -493,7 +493,7 @@ export function registerCatalogue(admin: Command): void {
       const { commitCrawlNodesCommand } = await import("./admin-catalogue");
       const body: unknown = JSON.parse(readFileSync(options.file, "utf8"));
 
-      printJson(await commitCrawlNodesCommand<unknown>(body));
+      printJson(await commitCrawlNodesCommand(body));
     });
 
   catalogue
