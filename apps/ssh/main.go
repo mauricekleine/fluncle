@@ -464,6 +464,7 @@ type model struct {
 }
 
 type track struct {
+	Type             string   `json:"type"`
 	TrackID          string   `json:"trackId"`
 	LogID            string   `json:"logId,omitempty"`
 	SpotifyURL       string   `json:"spotifyUrl"`
@@ -2126,7 +2127,13 @@ func (m model) fetchLatest() tea.Cmd {
 			TotalCount int     `json:"totalCount"`
 		}
 		err := m.app.getJSON("/api/v1/findings?limit=16", &response)
-		return tracksMsg{tracks: response.Tracks, total: response.TotalCount, err: err}
+		tracks := make([]track, 0, len(response.Tracks))
+		for _, item := range response.Tracks {
+			if item.Type != "mixtape" {
+				tracks = append(tracks, item)
+			}
+		}
+		return tracksMsg{tracks: tracks, total: response.TotalCount, err: err}
 	}
 }
 
