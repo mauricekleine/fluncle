@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
 
 import { type Client } from "@libsql/client/web";
 
@@ -221,7 +221,9 @@ describe("the dry run", () => {
 describe("--confirm", () => {
   test("re-arms the resolver to pending/cursor 0 and stamps ONLY the namesake node", async () => {
     const s = frontierStub(labelRow());
-    const { code } = await run(["--slug", SLUG, "--confirm"], s);
+    const retiredAt = new Date("2026-11-30T12:00:00.000Z");
+    setSystemTime(retiredAt);
+    const { code } = await run(["--slug", SLUG, "--confirm"], s).finally(() => setSystemTime());
 
     expect(code).toBe(0);
     const w = writes(s).map((st) => ({
@@ -235,7 +237,7 @@ describe("--confirm", () => {
     expect(w[0]?.args?.[1]).toBe(resolverNodeId(SLUG));
 
     expect(w[1]?.sql).toBe("update crawl_frontier set note = ?, updated_at = ? where id = ?");
-    expect(w[1]?.args?.[0]).toBe(retiredNote(new Date()));
+    expect(w[1]?.args?.[0]).toBe(retiredNote(retiredAt));
     expect(w[1]?.args?.[2]).toBe(`musicbrainz:label:${WRONG_MBID}`);
 
     expect(w.some((st) => st.args?.includes(`musicbrainz:label:${RIGHT_MBID}`))).toBe(false);

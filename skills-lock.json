@@ -26,7 +26,7 @@
     "fluncle-catalogue-prune": {
       "source": "./packages/skills/fluncle-catalogue-prune",
       "sourceType": "local",
-      "computedHash": "63bb053c49c5a9a2c099df7e4ce3ad085882c2a0c200157d2d03427342342f6d"
+      "computedHash": "3fdd19374996a390d2decc1da130a95e320b6962c929c255fa06c39d026c6de0"
     },
     "fluncle-embed-batch": {
       "source": "./packages/skills/fluncle-embed-batch",
