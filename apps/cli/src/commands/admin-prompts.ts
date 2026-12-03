@@ -1,53 +1,25 @@
 import { existsSync, readFileSync } from "node:fs";
-import { adminApiGet, adminApiPost } from "../api";
+import {
+  adminContractRequest,
+  type AdminContractInput,
+  type AdminContractResponse,
+} from "../admin-contract-api";
 import { CliError } from "../output";
 
-export type PromptVersionItem = {
-  body: string;
-  createdAt: string;
-  createdBy: "agent" | "operator";
-  id: string;
+export type PromptDetail = AdminContractResponse<"list_prompts">["prompts"][number];
+export type PromptVersionItem = PromptDetail["versions"][number];
+export type ResolvedPrompt = AdminContractResponse<"get_prompt">;
 
-  note: string | null;
-  version: number;
-};
-
-export type PromptDetail = {
-  activeBody: string;
-
-  activeVersion: number;
-  defaultBody: string;
-  description: string;
-  slug: string;
-  source: "default" | "override";
-
-  surface: "box" | "worker";
-  title: string;
-  variables: string[];
-
-  versions: PromptVersionItem[];
-};
-
-export type ResolvedPrompt = {
-  body: string;
-  ok: true;
-  slug: string;
-  source: "default" | "override";
-  version: number;
-};
-
-type AppendedVersion = { ok: true; version: number };
+type PromptSlug = AdminContractInput<"get_prompt">["slug"];
 
 export async function promptsListCommand(): Promise<PromptDetail[]> {
-  const response = await adminApiGet<{ ok: true; prompts: PromptDetail[] }>(
-    "/api/v1/admin/prompts",
-  );
+  const response = await adminContractRequest("list_prompts", undefined);
 
   return response.prompts;
 }
 
 export async function promptGetCommand(slug: string): Promise<ResolvedPrompt> {
-  return adminApiGet<ResolvedPrompt>(`/api/v1/admin/prompts/${encodeURIComponent(slug)}`);
+  return adminContractRequest("get_prompt", { slug: slug as PromptSlug });
 }
 
 export async function promptDetailCommand(slug: string): Promise<PromptDetail> {
@@ -96,10 +68,11 @@ export async function promptUpdateCommand(
 ): Promise<{ slug: string; version: number }> {
   const body = resolveBody(options);
   const note = options.note?.trim();
-  const response = await adminApiPost<AppendedVersion>(
-    `/api/v1/admin/prompts/${encodeURIComponent(slug)}`,
-    note ? { body, note } : { body },
-  );
+  const response = await adminContractRequest("update_prompt", {
+    body,
+    slug: slug as PromptSlug,
+    ...(note ? { note } : {}),
+  });
 
   return { slug, version: response.version };
 }
@@ -151,10 +124,11 @@ async function restore(
     return { from: input.from, skipped: true, slug: detail.slug, version: detail.activeVersion };
   }
 
-  const response = await adminApiPost<AppendedVersion>(
-    `/api/v1/admin/prompts/${encodeURIComponent(detail.slug)}`,
-    { body: input.body, note: input.note },
-  );
+  const response = await adminContractRequest("update_prompt", {
+    body: input.body,
+    note: input.note,
+    slug: detail.slug,
+  });
 
   return { from: input.from, skipped: false, slug: detail.slug, version: response.version };
 }
@@ -308,7 +282,11 @@ function resolveAgainstVersion(
   return { body: target.body, label: `v${version}`, version };
 }
 
-export function promptRows(prompts: PromptDetail[]): string[] {
+export function promptRows(
+  prompts: Array<
+    Pick<PromptDetail, "activeVersion" | "source" | "surface" | "title"> & { slug: string }
+  >,
+): string[] {
   const slugWidth = prompts.reduce((width, prompt) => Math.max(width, prompt.slug.length), 0);
   const surfaceWidth = prompts.reduce((width, prompt) => Math.max(width, prompt.surface.length), 0);
 
