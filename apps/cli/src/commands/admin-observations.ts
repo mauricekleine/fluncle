@@ -1,20 +1,16 @@
-import {
-  type ObservationGate,
-  type ObservationRejection,
-  type ObservationRejectionsResponse,
-} from "@fluncle/contracts";
-import { adminApiGet, adminApiPatch } from "../api";
+import { type ObservationGate, type ObservationRejection } from "@fluncle/contracts";
+import { adminContractRequest, type AdminContractResponse } from "../admin-contract-api";
 
 export type { ObservationGate, ObservationRejection };
 
-type ObservationGateResponse = { gate: ObservationGate };
+type ObservationRejectionsResponse = AdminContractResponse<"list_observation_rejections">;
 
 export async function observationHeldCommand(options: {
   settled?: boolean;
 }): Promise<ObservationRejectionsResponse> {
-  const query = options.settled ? "?open=false" : "";
-
-  return adminApiGet<ObservationRejectionsResponse>(`/api/v1/admin/observation-rejections${query}`);
+  return adminContractRequest("list_observation_rejections", {
+    open: options.settled ? "false" : undefined,
+  });
 }
 
 export async function observationGateCommand(options: {
@@ -32,17 +28,12 @@ export async function observationGateCommand(options: {
   }
 
   if (Object.keys(patch).length === 0) {
-    const response = await adminApiGet<ObservationRejectionsResponse>(
-      "/api/v1/admin/observation-rejections",
-    );
+    const response = await adminContractRequest("list_observation_rejections", {});
 
     return response.gate;
   }
 
-  const response = await adminApiPatch<ObservationGateResponse>(
-    "/api/v1/admin/observation-gate",
-    patch,
-  );
+  const response = await adminContractRequest("update_observation_gate", patch);
 
   return response.gate;
 }

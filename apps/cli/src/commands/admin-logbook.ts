@@ -1,7 +1,9 @@
-import { type LogbookEntryResponse, type LogbookGapsResponse } from "@fluncle/contracts";
 import { existsSync, readFileSync } from "node:fs";
-import { adminApiGet, adminApiPatch, adminApiPost } from "../api";
+import { adminContractRequest, type AdminContractResponse } from "../admin-contract-api";
 import { CliError } from "../output";
+
+type LogbookGapsResponse = AdminContractResponse<"list_logbook_gaps">;
+type LogbookEntryResponse = AdminContractResponse<"create_logbook_entry">;
 
 export type LogbookGap = LogbookGapsResponse["gaps"][number];
 export type LogbookSpentEntry = LogbookGapsResponse["spent"][number];
@@ -9,8 +11,9 @@ export type LogbookSpentEntry = LogbookGapsResponse["spent"][number];
 export async function logbookGapsCommand(
   limit?: number,
 ): Promise<{ gaps: LogbookGap[]; spent: LogbookSpentEntry[] }> {
-  const query = typeof limit === "number" ? `?limit=${encodeURIComponent(String(limit))}` : "";
-  const response = await adminApiGet<LogbookGapsResponse>(`/api/v1/admin/logbook/gaps${query}`);
+  const response = await adminContractRequest("list_logbook_gaps", {
+    limit: typeof limit === "number" ? String(limit) : undefined,
+  });
 
   return { gaps: response.gaps, spent: response.spent };
 }
@@ -54,10 +57,11 @@ export async function logbookCreateCommand(
   sector: string,
   options: LogbookWriteOptions,
 ): Promise<LogbookEntryResponse> {
-  return adminApiPost<LogbookEntryResponse>(`/api/v1/admin/logbook/${encodeURIComponent(sector)}`, {
+  return adminContractRequest("create_logbook_entry", {
     body: resolveBody(options),
 
     ...(typeof options.promptVersion === "number" ? { promptVersion: options.promptVersion } : {}),
+    sector,
     title: requireTitle(options),
   });
 }
@@ -66,11 +70,9 @@ export async function logbookUpdateCommand(
   sector: string,
   options: LogbookWriteOptions,
 ): Promise<LogbookEntryResponse> {
-  return adminApiPatch<LogbookEntryResponse>(
-    `/api/v1/admin/logbook/${encodeURIComponent(sector)}`,
-    {
-      body: resolveBody(options),
-      title: requireTitle(options),
-    },
-  );
+  return adminContractRequest("update_logbook_entry", {
+    body: resolveBody(options),
+    sector,
+    title: requireTitle(options),
+  });
 }
