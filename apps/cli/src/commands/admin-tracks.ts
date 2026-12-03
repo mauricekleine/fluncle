@@ -1,6 +1,10 @@
-import { type TrackWorkItem, type TrackWorkScope } from "@fluncle/contracts";
-import { adminApiGet, adminApiPost } from "../api";
-import { mapTrack, type RecentTrack, type TracksResponse } from "./recent";
+import { type TrackWorkScope } from "@fluncle/contracts";
+import {
+  adminContractRequest,
+  type AdminContractInput,
+  type AdminContractResponse,
+} from "../admin-contract-api";
+import { mapTrack, type RecentTrack } from "./recent";
 import { trackUpdateCommand } from "./track";
 
 const pageSize = 48;
@@ -35,49 +39,19 @@ async function fetchAdminTracks(options: {
   let cursor: string | undefined;
 
   do {
-    const params = new URLSearchParams({ limit: String(pageSize), order });
+    const query: AdminContractInput<"list_tracks_admin"> = { limit: String(pageSize), order };
+    query.hasVideo = hasVideo === undefined ? undefined : String(hasVideo);
+    query.hasKey = hasKey === undefined ? undefined : String(hasKey);
+    query.hasEmbedding = hasEmbedding === undefined ? undefined : String(hasEmbedding);
+    query.captureQueue = captureQueue ? "true" : undefined;
+    query.hasContext = hasContext === undefined ? undefined : String(hasContext);
+    query.retryEmptyContext = retryEmptyContext ? "true" : undefined;
+    query.hasNote = hasNote === undefined ? undefined : String(hasNote);
+    query.hasObservation = hasObservation === undefined ? undefined : String(hasObservation);
+    query.status = status;
+    query.cursor = cursor || undefined;
 
-    if (hasVideo !== undefined) {
-      params.set("hasVideo", String(hasVideo));
-    }
-
-    if (hasKey !== undefined) {
-      params.set("hasKey", String(hasKey));
-    }
-
-    if (hasEmbedding !== undefined) {
-      params.set("hasEmbedding", String(hasEmbedding));
-    }
-
-    if (captureQueue) {
-      params.set("captureQueue", "true");
-    }
-
-    if (hasContext !== undefined) {
-      params.set("hasContext", String(hasContext));
-    }
-
-    if (retryEmptyContext) {
-      params.set("retryEmptyContext", "true");
-    }
-
-    if (hasNote !== undefined) {
-      params.set("hasNote", String(hasNote));
-    }
-
-    if (hasObservation !== undefined) {
-      params.set("hasObservation", String(hasObservation));
-    }
-
-    if (status !== undefined) {
-      params.set("status", status);
-    }
-
-    if (cursor) {
-      params.set("cursor", cursor);
-    }
-
-    const response = await adminApiGet<TracksResponse>(`/api/v1/admin/tracks?${params.toString()}`);
+    const response = await adminContractRequest("list_tracks_admin", query);
 
     for (const apiTrack of response.tracks) {
       const track = mapTrack(apiTrack);
@@ -93,7 +67,7 @@ async function fetchAdminTracks(options: {
       }
     }
 
-    cursor = response.nextCursor;
+    cursor = "nextCursor" in response ? response.nextCursor : undefined;
   } while (cursor);
 
   return results;
@@ -141,14 +115,10 @@ export async function captureQueueCommand(limit: number): Promise<RecentTrack[]>
 }
 
 export type TrackWorkKind = "analyze" | "capture" | "embed";
-export type TrackWorkPage = {
-  debtPending?: boolean;
-  dueWork?: import("@fluncle/contracts").DueWorkPendingDetails;
-
-  queued?: number;
-
-  tracks: TrackWorkItem[];
-};
+export type TrackWorkPage = Pick<
+  AdminContractResponse<"list_track_work">,
+  "debtPending" | "dueWork" | "queued" | "tracks"
+>;
 
 export async function trackWorkCommand(options: {
   count?: boolean;
@@ -156,20 +126,17 @@ export async function trackWorkCommand(options: {
   limit: number;
   scope: TrackWorkScope;
 }): Promise<TrackWorkPage> {
-  const params = new URLSearchParams({
+  const query: AdminContractInput<"list_track_work"> = {
     kind: options.kind,
-    limit: String(Math.min(Math.max(1, options.limit), 200)),
+    limit: Math.min(Math.max(1, options.limit), 200),
     scope: options.scope,
-  });
-
+  };
   if (options.count) {
-    params.set("count", "true");
-    params.set("debtAware", "true");
+    query.count = "true";
+    query.debtAware = "true";
   }
 
-  const response = await adminApiGet<TrackWorkPage>(
-    `/api/v1/admin/tracks/work?${params.toString()}`,
-  );
+  const response = await adminContractRequest("list_track_work", query);
 
   return {
     debtPending: response.debtPending,
@@ -276,180 +243,75 @@ export async function noteQueueCommand(limit: number): Promise<RecentTrack[]> {
   });
 }
 
-export type LastfmBackfillResult = {
-  dryRun: boolean;
-  failed: Array<{ error: string; logId: string }>;
-  failedCount: number;
-  loved: string[];
-  lovedCount: number;
+function backfillQuery(limit: number, dryRun: boolean, cursor?: string) {
+  const query: NonNullable<AdminContractInput<"backfill_lastfm">["query"]> = {
+    dryRun: String(dryRun),
+    limit: String(limit),
+  };
+  if (cursor) {
+    query.cursor = cursor;
+  }
+  return query;
+}
 
-  nextCursor: string | null;
-  ok: boolean;
-
-  rateLimited: boolean;
-
-  skipped: string[];
-  skippedCount: number;
-};
+export type LastfmBackfillResult = AdminContractResponse<"backfill_lastfm">;
 
 export async function backfillLastfmCommand(
   limit: number,
   dryRun: boolean,
   cursor?: string,
 ): Promise<LastfmBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  if (cursor) {
-    params.set("cursor", cursor);
-  }
-
-  return adminApiPost<LastfmBackfillResult>(`/api/v1/admin/backfill/lastfm?${params.toString()}`);
+  return adminContractRequest("backfill_lastfm", {
+    query: backfillQuery(limit, dryRun, cursor),
+  });
 }
 
-export type DiscogsBackfillResult = {
-  dryRun: boolean;
-
-  nextCursor: string | null;
-  ok: boolean;
-
-  rateLimited: boolean;
-
-  rateLimitedBy: "discogs" | "musicbrainz" | null;
-  resolved: Array<{ logId: string; masterId?: number; releaseId: number; source: string }>;
-  resolvedCount: number;
-
-  skipped: string[];
-  skippedCount: number;
-  unresolved: string[];
-  unresolvedCount: number;
-};
+export type DiscogsBackfillResult = AdminContractResponse<"backfill_discogs">;
 
 export async function backfillDiscogsCommand(
   limit: number,
   dryRun: boolean,
   cursor?: string,
 ): Promise<DiscogsBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  if (cursor) {
-    params.set("cursor", cursor);
-  }
-
-  return adminApiPost<DiscogsBackfillResult>(`/api/v1/admin/backfill/discogs?${params.toString()}`);
+  return adminContractRequest("backfill_discogs", {
+    query: backfillQuery(limit, dryRun, cursor),
+  });
 }
 
-export type AppleMusicBackfillResult = {
-  albumFactsWritten: number;
-
-  breakerTripped: boolean;
-
-  configured: boolean;
-  dryRun: boolean;
-  failed: Array<{ error: string; logId: string }>;
-  failedCount: number;
-
-  nextCursor: string | null;
-  ok: boolean;
-
-  rateLimited: boolean;
-  resolved: Array<{ logId: string; url: string }>;
-  resolvedCount: number;
-
-  skipped: string[];
-  skippedCount: number;
-
-  unresolved: string[];
-  unresolvedCount: number;
-};
+export type AppleMusicBackfillResult = AdminContractResponse<"backfill_apple_music">;
 
 export async function backfillAppleMusicCommand(
   limit: number,
   dryRun: boolean,
   cursor?: string,
 ): Promise<AppleMusicBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  if (cursor) {
-    params.set("cursor", cursor);
-  }
-
-  return adminApiPost<AppleMusicBackfillResult>(
-    `/api/v1/admin/backfill/apple-music?${params.toString()}`,
-  );
+  return adminContractRequest("backfill_apple_music", {
+    query: backfillQuery(limit, dryRun, cursor),
+  });
 }
 
-export type DiscogsFactsBackfillResult = {
-  configured: boolean;
-  dryRun: boolean;
-
-  failed: Array<{ error: string; slug: string }>;
-  failedCount: number;
-
-  none: string[];
-  noneCount: number;
-
-  rateLimited: boolean;
-  resolved: Array<{ catno: string; slug: string }>;
-  resolvedCount: number;
-};
+export type DiscogsFactsBackfillResult = AdminContractResponse<"backfill_discogs_facts">;
 
 export async function backfillDiscogsFactsCommand(
   limit: number,
   dryRun: boolean,
 ): Promise<DiscogsFactsBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  return adminApiPost<DiscogsFactsBackfillResult>(
-    `/api/v1/admin/backfill/discogs-facts?${params.toString()}`,
-  );
+  return adminContractRequest("backfill_discogs_facts", {
+    query: backfillQuery(limit, dryRun),
+  });
 }
 
-export type BeatportBackfillResult = {
-  catalogueFailed: Array<{ error: string; trackId: string }>;
-  catalogueFailedCount: number;
-  catalogueResolved: Array<{ trackId: string; url: string }>;
-  catalogueResolvedCount: number;
-  catalogueUnresolved: string[];
-  catalogueUnresolvedCount: number;
-  configured: boolean;
-  dryRun: boolean;
+export type BeatportBackfillResult = AdminContractResponse<"backfill_beatport">;
 
-  failed: Array<{ error: string; logId: string }>;
-  failedCount: number;
-  nextCursor: null | string;
-  resolved: Array<{ logId: string; url: string }>;
-  resolvedCount: number;
-  skipped: string[];
-  skippedCount: number;
-
-  unresolved: string[];
-  unresolvedCount: number;
-};
-
-export type DeezerBackfillResult = {
-  dryRun: boolean;
-
-  failed: Array<{ error: string; trackId: string }>;
-  failedCount: number;
-
-  rateLimited: boolean;
-  resolved: Array<{ trackId: string; url: string }>;
-  resolvedCount: number;
-
-  unresolved: string[];
-  unresolvedCount: number;
-
-  unvouchable: string[];
-  unvouchableCount: number;
-};
+export type DeezerBackfillResult = AdminContractResponse<"backfill_deezer">;
 
 export async function backfillDeezerCommand(
   limit: number,
   dryRun: boolean,
 ): Promise<DeezerBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  return adminApiPost<DeezerBackfillResult>(`/api/v1/admin/backfill/deezer?${params.toString()}`);
+  return adminContractRequest("backfill_deezer", {
+    query: backfillQuery(limit, dryRun),
+  });
 }
 
 export async function backfillBeatportCommand(
@@ -457,67 +319,23 @@ export async function backfillBeatportCommand(
   dryRun: boolean,
   cursor?: string,
 ): Promise<BeatportBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  if (cursor) {
-    params.set("cursor", cursor);
-  }
-
-  return adminApiPost<BeatportBackfillResult>(
-    `/api/v1/admin/backfill/beatport?${params.toString()}`,
-  );
+  return adminContractRequest("backfill_beatport", {
+    query: backfillQuery(limit, dryRun, cursor),
+  });
 }
 
-export type AppleCatalogueBackfillResult = {
-  albumFactsWritten: number;
-
-  breakerTripped: boolean;
-  configured: boolean;
-  dryRun: boolean;
-  failed: Array<{ error: string; trackId: string }>;
-  failedCount: number;
-
-  rateLimited: boolean;
-  resolved: Array<{ trackId: string; url: string }>;
-  resolvedCount: number;
-
-  unresolved: string[];
-  unresolvedCount: number;
-};
+export type AppleCatalogueBackfillResult = AdminContractResponse<"backfill_apple_catalogue">;
 
 export async function backfillAppleCatalogueCommand(
   limit: number,
   dryRun: boolean,
 ): Promise<AppleCatalogueBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  return adminApiPost<AppleCatalogueBackfillResult>(
-    `/api/v1/admin/backfill/apple-catalogue?${params.toString()}`,
-  );
+  return adminContractRequest("backfill_apple_catalogue", {
+    query: backfillQuery(limit, dryRun),
+  });
 }
 
-export type RecordingMbidsBackfillResult = {
-  dryRun: boolean;
-  failed: Array<{ error: string; trackId: string }>;
-  failedCount: number;
-
-  isrcRefreshMissed: string[];
-  isrcRefreshMissedCount: number;
-
-  isrcRefreshed: string[];
-  isrcRefreshedCount: number;
-
-  missed: string[];
-  missedCount: number;
-
-  nextCursor: string | null;
-  ok: boolean;
-
-  prefixStripped: number;
-  rateLimited: boolean;
-  resolved: string[];
-  resolvedCount: number;
-};
+export type RecordingMbidsBackfillResult = AdminContractResponse<"backfill_recording_mbids">;
 
 export async function backfillRecordingMbidsCommand(
   limit: number,
@@ -525,95 +343,36 @@ export async function backfillRecordingMbidsCommand(
   cursor?: string,
   isrcRefreshLimit?: number,
 ): Promise<RecordingMbidsBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  if (cursor) {
-    params.set("cursor", cursor);
-  }
-
-  if (isrcRefreshLimit !== undefined) {
-    params.set("isrcRefreshLimit", String(isrcRefreshLimit));
-  }
-
-  return adminApiPost<RecordingMbidsBackfillResult>(
-    `/api/v1/admin/backfill/recording-mbids?${params.toString()}`,
-  );
+  return adminContractRequest("backfill_recording_mbids", {
+    query: {
+      ...backfillQuery(limit, dryRun, cursor),
+      isrcRefreshLimit: isrcRefreshLimit === undefined ? undefined : String(isrcRefreshLimit),
+    },
+  });
 }
 
-export type ArtistEdgesBackfillResult = {
-  dryRun: boolean;
-
-  edgesWritten: number;
-
-  fullyMatched: string[];
-  fullyMatchedCount: number;
-
-  nextCursor: string | null;
-  ok: boolean;
-
-  partiallyMatched: string[];
-  partiallyMatchedCount: number;
-
-  queueDepth: number;
-
-  scanned: number;
-
-  unmatchedNames: number;
-
-  zeroMatched: string[];
-  zeroMatchedCount: number;
-};
+export type ArtistEdgesBackfillResult = AdminContractResponse<"backfill_artist_edges">;
 
 export async function backfillArtistEdgesCommand(
   limit: number,
   dryRun: boolean,
   cursor?: string,
 ): Promise<ArtistEdgesBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  if (cursor) {
-    params.set("cursor", cursor);
-  }
-
-  return adminApiPost<ArtistEdgesBackfillResult>(
-    `/api/v1/admin/backfill/artist-edges?${params.toString()}`,
-  );
+  return adminContractRequest("backfill_artist_edges", {
+    query: backfillQuery(limit, dryRun, cursor),
+  });
 }
 
-export type ArtistCreditsBackfillResult = {
-  adoptedArtists: number;
-  dryRun: boolean;
-
-  edgesWritten: number;
-
-  matchedArtists: number;
-
-  mintedArtists: number;
-
-  nextCursor: string | null;
-  ok: boolean;
-
-  rateLimited: boolean;
-
-  scanned: number;
-
-  skippedNoIdentity: number;
-};
+export type ArtistCreditsBackfillResult = AdminContractResponse<"backfill_artist_credits">;
 
 export async function backfillArtistCreditsCommand(
   limit: number,
   dryRun: boolean,
   cursor?: string,
 ): Promise<ArtistCreditsBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  if (cursor) {
-    params.set("cursor", cursor);
-  }
-
-  return adminApiPost<ArtistCreditsBackfillResult>(
-    `/api/v1/admin/backfill/artist-credits?${params.toString()}`,
-  );
+  return adminContractRequest("backfill_artist_credits", {
+    query: backfillQuery(limit, dryRun, cursor),
+  });
 }
 
 export type VehicleEntry = {
@@ -643,45 +402,33 @@ export async function vehiclesCommand(limit: number): Promise<VehicleEntry[]> {
   }));
 }
 
-export type MixOrderStop = {
-  artists: string[];
-  bpm?: number;
-  flagged: boolean;
-  key?: string;
-  logId: string;
-  title: string;
-  transitionReason?: { kind: "key" | "bpm" | "sonic"; relationship: string };
-  transitionScore?: number;
-};
-
-export type MixableOrderResult = {
-  algorithm: "held-karp" | "greedy-2opt";
-  ok: true;
-  order: MixOrderStop[];
-  totalCost: number;
-};
+export type MixableOrderResult = AdminContractResponse<"get_mixable_order">;
+export type MixOrderStop = MixableOrderResult["order"][number];
 
 export async function mixableOrderCommand(
   logIds: string[],
   seed?: string,
 ): Promise<MixableOrderResult> {
-  const params = new URLSearchParams({ ids: logIds.join(",") });
-
-  if (seed) {
-    params.set("seed", seed);
-  }
-
-  return adminApiGet<MixableOrderResult>(`/api/v1/admin/tracks/mixable-order?${params.toString()}`);
+  return adminContractRequest("get_mixable_order", {
+    ids: logIds.join(","),
+    seed: seed || undefined,
+  });
 }
 
-export async function prepareTrackCapturesCommand<T>(body: unknown): Promise<T> {
-  return adminApiPost<T>("/api/v1/admin/tracks/captures/prepare", body);
+export async function prepareTrackCapturesCommand(
+  body: AdminContractInput<"prepare_track_captures">,
+) {
+  return adminContractRequest("prepare_track_captures", body);
 }
 
-export async function commitTrackCapturesCommand<T>(body: unknown): Promise<T> {
-  return adminApiPost<T>("/api/v1/admin/tracks/captures/commit", body);
+export async function commitTrackCapturesCommand(
+  body: AdminContractInput<"commit_track_captures">,
+) {
+  return adminContractRequest("commit_track_captures", body);
 }
 
-export async function updateTrackEmbeddingsCommand<T>(body: unknown): Promise<T> {
-  return adminApiPost<T>("/api/v1/admin/tracks/embeddings", body);
+export async function updateTrackEmbeddingsCommand(
+  body: AdminContractInput<"update_track_embeddings">,
+) {
+  return adminContractRequest("update_track_embeddings", body);
 }

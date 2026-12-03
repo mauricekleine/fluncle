@@ -34,6 +34,7 @@
       {
         "name": "cli-admin-contract-commands",
         "patterns": [
+          "apps/cli/src/commands/add.ts",
           "apps/cli/src/commands/admin-albums.ts",
           "apps/cli/src/commands/admin-artifacts.ts",
           "apps/cli/src/commands/admin-artist-resolution-command.ts",
@@ -45,7 +46,11 @@
           "apps/cli/src/commands/admin-operation-receipts.ts",
           "apps/cli/src/commands/admin-projections.ts",
           "apps/cli/src/commands/admin-telemetry.ts",
-          "apps/cli/src/commands/capture.ts"
+          "apps/cli/src/commands/admin-tracks.ts",
+          "apps/cli/src/commands/admin-vectors.ts",
+          "apps/cli/src/commands/capture.ts",
+          "apps/cli/src/commands/galaxies.ts",
+          "apps/cli/src/commands/publish.ts"
         ]
       },
       {
