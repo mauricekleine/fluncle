@@ -6,48 +6,20 @@ import {
   VIDEO_ARTIFACTS,
   type VideoArtifactId,
 } from "@fluncle/contracts/video-bundle";
-import {
-  type FinalizeResponse,
-  type PresignResponse,
-  type TrackGetResponse,
-  type TrackListItem,
-  type TrackSocialShowResponse,
-  type TrackSocialUpdateResponse,
-  type TrackUpdateResponse,
-} from "@fluncle/contracts";
-import {
-  adminApiDelete,
-  adminApiGet,
-  adminApiPatch,
-  adminApiPost,
-  adminApiPut,
-  publicApiGet,
-} from "../api";
+import { adminContractRequest, type AdminContractResponse } from "../admin-contract-api";
 import { CliError } from "../output";
 
-export type TrackGetResult = TrackGetResponse;
+export {
+  trackGetCommand,
+  trackSimilarCommand,
+  type TrackGetResult,
+  type TrackSimilarResult,
+} from "./public-track";
 
-export async function trackGetCommand(idOrLogId: string): Promise<TrackGetResult> {
-  return publicApiGet<TrackGetResult>(`/api/v1/tracks/${encodeURIComponent(idOrLogId)}`);
-}
-
-export type TrackSimilarResult = { findings: TrackListItem[]; ok: true };
-
-export async function trackSimilarCommand(
-  idOrLogId: string,
-  limit?: number,
-): Promise<TrackSimilarResult> {
-  const query = limit === undefined ? "" : `?limit=${encodeURIComponent(String(limit))}`;
-
-  return publicApiGet<TrackSimilarResult>(
-    `/api/v1/tracks/${encodeURIComponent(idOrLogId)}/similar${query}`,
-  );
-}
-
-export type TrackGetAdminResult = { ok: true; track: TrackListItem };
+export type TrackGetAdminResult = AdminContractResponse<"get_track_admin">;
 
 export async function trackGetAdminCommand(idOrLogId: string): Promise<TrackGetAdminResult> {
-  return adminApiGet<TrackGetAdminResult>(`/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}`);
+  return adminContractRequest("get_track_admin", { trackId: idOrLogId });
 }
 
 export type TrackUpdateOptions = {
@@ -216,10 +188,10 @@ export async function trackVideoCommand(
 
   const platesOnly = isPlatesOnlyUpload(files);
 
-  const presign = await adminApiPost<PresignResponse>(
-    `/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}/video/uploads`,
-    { fields: present.map((spec) => spec.field) },
-  );
+  const presign = await adminContractRequest("presign_track_video_uploads", {
+    fields: present.map((spec) => spec.field),
+    trackId: idOrLogId,
+  });
 
   const byField = new Map(presign.uploads.map((upload) => [upload.field, upload]));
   const urls: Record<string, string> = {};
@@ -268,18 +240,16 @@ export async function trackVideoCommand(
   const squared = Boolean(
     urls[VIDEO_ARTIFACTS.footage.field] && urls[VIDEO_ARTIFACTS.footageSocial.field],
   );
-  const finalize = await adminApiPost<FinalizeResponse>(
-    `/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}/video/finalize`,
-    {
-      videoModel,
-      videoModelReasoning,
-      ...(squared ? { squared: true } : {}),
-      ...(manifest.vehicle ? { videoVehicle: manifest.vehicle } : {}),
-      ...(manifest.grain ? { videoGrain: manifest.grain } : {}),
-      ...(manifest.register ? { videoRegister: manifest.register } : {}),
-      ...(manifest.palette ? { videoPalette: manifest.palette } : {}),
-    },
-  );
+  const finalize = await adminContractRequest("finalize_track_video", {
+    trackId: idOrLogId,
+    videoModel,
+    videoModelReasoning,
+    ...(squared ? { squared: true } : {}),
+    ...(manifest.vehicle ? { videoVehicle: manifest.vehicle } : {}),
+    ...(manifest.grain ? { videoGrain: manifest.grain } : {}),
+    ...(manifest.register ? { videoRegister: manifest.register } : {}),
+    ...(manifest.palette ? { videoPalette: manifest.palette } : {}),
+  });
 
   return { logId: finalize.logId, ok: true, trackId: finalize.trackId, urls };
 }
@@ -319,21 +289,13 @@ async function readManifestFields(
   return result;
 }
 
-type TrackDraftResult = {
-  externalId: string;
-  ok: true;
-  platform: string;
-  status: string;
-  trackId: string;
-};
+type TrackDraftResult = AdminContractResponse<"draft_track_social">;
 
 export async function trackDraftCommand(
   idOrLogId: string,
   platform: string,
 ): Promise<TrackDraftResult> {
-  return adminApiPost(
-    `/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}/social/${platform}/draft`,
-  );
+  return adminContractRequest("draft_track_social", { platform, trackId: idOrLogId });
 }
 
 export type TrackSocialUpdateOptions = {
@@ -352,7 +314,7 @@ export async function trackSocialUpdateCommand(
   idOrLogId: string,
   platform: string,
   options: TrackSocialUpdateOptions,
-): Promise<TrackSocialUpdateResponse> {
+): Promise<AdminContractResponse<"update_track_social">> {
   const body: TrackSocialUpdateBody = { status: options.status };
 
   if (options.url !== undefined) {
@@ -363,32 +325,27 @@ export async function trackSocialUpdateCommand(
     body.scheduledFor = options.scheduledFor;
   }
 
-  return adminApiPatch(
-    `/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}/social/${platform}`,
-    body,
-  );
+  return adminContractRequest("update_track_social", { platform, trackId: idOrLogId, ...body });
 }
 
-export async function trackSocialShowCommand(idOrLogId: string): Promise<TrackSocialShowResponse> {
-  return adminApiGet(`/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}/social`);
+export async function trackSocialShowCommand(
+  idOrLogId: string,
+): Promise<AdminContractResponse<"list_track_social">> {
+  return adminContractRequest("list_track_social", { trackId: idOrLogId });
 }
 
-export type TrackSocialCaptureResult = {
-  captured: Array<{ platform: string; trackId: string; url: string }>;
-  ok: true;
-  polled: number;
-};
+export type TrackSocialCaptureResult = AdminContractResponse<"capture_post_urls">;
 
 export async function trackSocialCaptureCommand(limit?: number): Promise<TrackSocialCaptureResult> {
   const body = limit === undefined ? {} : { limit: String(limit) };
 
-  return adminApiPost<TrackSocialCaptureResult>(`/api/v1/admin/social/posts/capture`, body);
+  return adminContractRequest("capture_post_urls", body);
 }
 
 export async function trackUpdateCommand(
   trackId: string,
   options: TrackUpdateOptions,
-): Promise<TrackUpdateResponse> {
+): Promise<AdminContractResponse<"update_track">> {
   const body: TrackUpdateBody = {};
 
   if (options.bpm !== undefined) {
@@ -439,70 +396,41 @@ export async function trackUpdateCommand(
     body.analyzedAt = options.analyzedAt;
   }
 
-  return adminApiPatch<TrackUpdateResponse>(
-    `/api/v1/admin/tracks/${encodeURIComponent(trackId)}`,
-    body,
-  );
+  return adminContractRequest("update_track", { trackId, ...body });
 }
 
-export type TrackRequeueVideoResponse = {
-  alreadyClear?: boolean;
-  logId: string;
-  ok: true;
-  trackId: string;
-};
+export type TrackRequeueVideoResponse = AdminContractResponse<"requeue_video">;
 
 export async function trackRequeueVideoCommand(
   idOrLogId: string,
 ): Promise<TrackRequeueVideoResponse> {
-  return adminApiPost<TrackRequeueVideoResponse>(
-    `/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}/video/requeue`,
-  );
+  return adminContractRequest("requeue_video", { trackId: idOrLogId });
 }
 
-export type TrackPurgeVideoResponse = {
-  logId: string;
-  noVideo?: boolean;
-  ok: true;
-  trackId: string;
-};
+export type TrackPurgeVideoResponse = AdminContractResponse<"purge_video">;
 
 export async function trackPurgeVideoCommand(idOrLogId: string): Promise<TrackPurgeVideoResponse> {
-  return adminApiPost<TrackPurgeVideoResponse>(
-    `/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}/video/purge`,
-  );
+  return adminContractRequest("purge_video", { trackId: idOrLogId });
 }
 
-export type TrackCaptureSourcePinResponse = {
-  captureSourcePin: null | string;
-
-  captureSourcePinAllowDuration: boolean;
-  captureStatus: string;
-  logId: null | string;
-  ok: true;
-  trackId: string;
-};
+export type TrackCaptureSourcePinResponse = AdminContractResponse<"pin_capture_source">;
 
 export async function trackPinSourceCommand(
   idOrLogId: string,
   youtube: string,
   options: { allowDurationMismatch?: boolean } = {},
 ): Promise<TrackCaptureSourcePinResponse> {
-  return adminApiPut<TrackCaptureSourcePinResponse>(
-    `/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}/capture-source`,
-    {
-      ...(options.allowDurationMismatch === true ? { allowDurationMismatch: true } : {}),
-      youtubeVideoId: youtube,
-    },
-  );
+  return adminContractRequest("pin_capture_source", {
+    trackId: idOrLogId,
+    ...(options.allowDurationMismatch === true ? { allowDurationMismatch: true } : {}),
+    youtubeVideoId: youtube,
+  });
 }
 
 export async function trackClearSourcePinCommand(
   idOrLogId: string,
 ): Promise<TrackCaptureSourcePinResponse> {
-  return adminApiDelete<TrackCaptureSourcePinResponse>(
-    `/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}/capture-source`,
-  );
+  return adminContractRequest("clear_capture_source", { trackId: idOrLogId });
 }
 
 export type TrackObserveOptions = {
@@ -528,18 +456,7 @@ type ObserveBody = {
   voiceId?: string;
 };
 
-export type TrackObserveResult = {
-  audioUrl: string;
-  durationMs: number;
-  generatedAt: string;
-  jsonUrl: string;
-  logId: string;
-  ok: true;
-  skipped?: boolean;
-  textUrl: string;
-  trackId: string;
-  voiceId: string;
-};
+export type TrackObserveResult = AdminContractResponse<"observe_track">;
 
 export async function trackObserveCommand(
   idOrLogId: string,
@@ -566,10 +483,7 @@ export async function trackObserveCommand(
     body.force = true;
   }
 
-  return adminApiPost<TrackObserveResult>(
-    `/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}/observe`,
-    body,
-  );
+  return adminContractRequest("observe_track", { trackId: idOrLogId, ...body });
 }
 
 export type TrackContextOptions = {
@@ -582,15 +496,7 @@ type ContextBody = {
   refresh?: boolean;
 };
 
-export type TrackContextResult = {
-  contextNote: string;
-  logId: string;
-  ok: true;
-
-  skipped?: boolean;
-  sources: string[];
-  trackId: string;
-};
+export type TrackContextResult = AdminContractResponse<"context_track">;
 
 export async function trackContextCommand(
   idOrLogId: string,
@@ -606,10 +512,7 @@ export async function trackContextCommand(
     body.refresh = true;
   }
 
-  return adminApiPost<TrackContextResult>(
-    `/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}/context`,
-    body,
-  );
+  return adminContractRequest("context_track", { trackId: idOrLogId, ...body });
 }
 
 export type TrackNoteOptions = {
@@ -626,27 +529,7 @@ type NoteBody = {
   note: string;
 };
 
-type TrackNoteEcho = {
-  logId: string | null;
-
-  overlap: number;
-
-  phrase: string;
-};
-
-export type TrackNoteResult = {
-  dryRun?: boolean;
-
-  echo?: TrackNoteEcho;
-  logId: string;
-
-  neighbors?: string[];
-  note: string;
-  ok: true;
-
-  skipped?: boolean;
-  trackId: string;
-};
+export type TrackNoteResult = AdminContractResponse<"note_track">;
 
 export async function trackNoteCommand(
   idOrLogId: string,
@@ -662,8 +545,5 @@ export async function trackNoteCommand(
     body.promptVersion = options.promptVersion;
   }
 
-  return adminApiPost<TrackNoteResult>(
-    `/api/v1/admin/tracks/${encodeURIComponent(idOrLogId)}/note`,
-    body,
-  );
+  return adminContractRequest("note_track", { trackId: idOrLogId, ...body });
 }
