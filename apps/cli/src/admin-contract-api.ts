@@ -62,7 +62,10 @@ const adminContract = {
   crawl_catalogue: contract.crawl_catalogue,
   create_recording: contract.create_recording,
   delete_recording: contract.delete_recording,
+  exchange_lastfm_session: contract.exchange_lastfm_session,
   finalize_clip_cut: contract.finalize_clip_cut,
+  finalize_mixtape_mixcloud: contract.finalize_mixtape_mixcloud,
+  finalize_mixtape_youtube: contract.finalize_mixtape_youtube,
   flag_wrong_audio: contract.flag_wrong_audio,
   force_capture: contract.force_capture,
   get_anchor_apify_budget: contract.get_anchor_apify_budget,
@@ -71,28 +74,34 @@ const adminContract = {
   get_crawl_status: contract.get_crawl_status,
   get_frontier_minting: contract.get_frontier_minting,
   get_mixable_order: contract.get_mixable_order,
+  get_mixtape_social: contract.get_mixtape_social,
   get_operation_receipt: getOperationReceipt,
   get_projection_status: getProjectionStatus,
   get_recording: contract.get_recording,
   get_spotify_anchor_breaker: contract.get_spotify_anchor_breaker,
   get_vector_serving: contract.get_vector_serving,
   inactivate_artifact_consumer: inactivateArtifactConsumer,
+  initiate_mixtape_youtube: contract.initiate_mixtape_youtube,
   list_artifact_changes: listArtifactChanges,
   list_artifact_snapshot: listArtifactSnapshot,
   list_catalogue_tracks: contract.list_catalogue_tracks,
   list_clip_posts: contract.list_clip_posts,
   list_clips: contract.list_clips,
   list_galaxies_admin: contract.list_galaxies_admin,
+  list_mixtapes_admin: contract.list_mixtapes_admin,
   list_recordings: contract.list_recordings,
   list_track_embeddings: contract.list_track_embeddings,
   list_track_work: contract.list_track_work,
   list_tracks_admin: contract.list_tracks_admin,
   list_unverified_captures: contract.list_unverified_captures,
   migrate_preview_archive: contract.migrate_preview_archive,
+  mint_mixcloud_token: contract.mint_mixcloud_token,
+  mint_youtube_token: contract.mint_youtube_token,
   prepare_track_captures: contract.prepare_track_captures,
   presign_clip_upload: contract.presign_clip_upload,
   presign_recording_upload: contract.presign_recording_upload,
   promote_recording: contract.promote_recording,
+  publish_mixtape_youtube: contract.publish_mixtape_youtube,
   publish_track: contract.publish_track,
   rank_catalogue: contract.rank_catalogue,
   read_run_ledger: readRunLedger,
@@ -106,6 +115,9 @@ const adminContract = {
   requeue_isrc_recovery: contract.requeue_isrc_recovery,
   requeue_unmatched_captures: contract.requeue_unmatched_captures,
   resolve_operation_receipt: resolveOperationReceipt,
+  resync_mixtape_mixcloud: contract.resync_mixtape_mixcloud,
+  resync_mixtape_youtube: contract.resync_mixtape_youtube,
+  revoke_admin_grants: contract.revoke_admin_grants,
   set_anchor_apify_budget: contract.set_anchor_apify_budget,
   set_capture_budget: contract.set_capture_budget,
   set_clip_drip: contract.set_clip_drip,
@@ -116,11 +128,21 @@ const adminContract = {
   set_spotify_consumer_budget: contract.set_spotify_consumer_budget,
   set_track_dismissed: contract.set_track_dismissed,
   set_vector_serving: contract.set_vector_serving,
+  start_lastfm_auth: contract.start_lastfm_auth,
   update_galaxy_map: contract.update_galaxy_map,
+  update_mixtape: contract.update_mixtape,
   update_recording: contract.update_recording,
   update_track_embeddings: contract.update_track_embeddings,
   verify_capture: contract.verify_capture,
 } satisfies Partial<typeof contract>;
+
+const bodylessPathPosts: ReadonlySet<keyof typeof adminContract> = new Set([
+  "finalize_clip_cut",
+  "promote_recording",
+  "publish_mixtape_youtube",
+  "resync_mixtape_mixcloud",
+  "resync_mixtape_youtube",
+]);
 
 const includePathInBody: ReadonlySet<keyof typeof adminContract> = new Set([
   "acknowledge_artifact_changes",
@@ -183,7 +205,7 @@ export async function adminContractRequest<Operation extends keyof typeof adminC
   const body =
     path === route || includePathInBody.has(operation) ? input : Object.fromEntries(params);
   if (method === "POST") {
-    if (operation === "finalize_clip_cut" || operation === "promote_recording") {
+    if (bodylessPathPosts.has(operation)) {
       return adminApiPost<Outputs[Operation]>(url);
     }
     return adminApiPost<Outputs[Operation]>(url, body);

@@ -1,11 +1,10 @@
-import { type MixtapeDTO, type MixtapesResponse } from "@fluncle/contracts";
-import { adminApiGet } from "../api";
+import { adminContractRequest, type AdminContractResponse } from "../admin-contract-api";
 import { CliError } from "../output";
 
-export type MixtapeListItem = MixtapeDTO;
+export type MixtapeListItem = AdminContractResponse<"list_mixtapes_admin">["mixtapes"][number];
 
 export async function mixtapeListCommand(): Promise<MixtapeListItem[]> {
-  const response = await adminApiGet<MixtapesResponse>("/api/v1/admin/mixtapes");
+  const response = await adminContractRequest("list_mixtapes_admin", undefined);
 
   return response.mixtapes;
 }
