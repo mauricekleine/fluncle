@@ -1,19 +1,10 @@
-import {
-  type ClipCutFinalizeResponse,
-  type ClipDripStateResponse,
-  type ClipPresignResponse,
-  type ClipScheduleResponse,
-  type ClipSocialPost,
-  type ClipSocialPostsResponse,
-  type ClipsResponse,
-  type ClipDTO,
-} from "@fluncle/contracts";
+import { type ClipSocialPost, type ClipDTO } from "@fluncle/contracts";
 import { r2PublicUrl } from "@fluncle/contracts/util";
 import { randomUUID } from "node:crypto";
 import { rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adminApiGet, adminApiPatch, adminApiPost, adminApiPut } from "../api";
+import { adminContractRequest } from "../admin-contract-api";
 import { CliError } from "../output";
 
 const FOUND_BASE = "https://found.fluncle.com";
@@ -88,26 +79,16 @@ export function clipCutFfmpegArgs(options: ClipCutFfmpegOptions): string[] {
 export async function clipsListCommand(
   filter: { recordingId?: string; status?: string } = {},
 ): Promise<ClipDTO[]> {
-  const params = new URLSearchParams();
-
-  if (filter.recordingId) {
-    params.set("recordingId", filter.recordingId);
-  }
-
-  if (filter.status) {
-    params.set("status", filter.status);
-  }
-
-  const query = params.toString();
-  const response = await adminApiGet<ClipsResponse>(
-    `/api/v1/admin/clips${query ? `?${query}` : ""}`,
-  );
+  const response = await adminContractRequest("list_clips", {
+    recordingId: filter.recordingId || undefined,
+    status: filter.status || undefined,
+  });
 
   return response.clips;
 }
 
 export async function clipPostsListCommand(): Promise<ClipSocialPost[]> {
-  const response = await adminApiGet<ClipSocialPostsResponse>("/api/v1/admin/clips/social");
+  const response = await adminContractRequest("list_clip_posts", undefined);
 
   return response.posts;
 }
@@ -116,16 +97,13 @@ export async function clipScheduleCommand(
   clipId: string,
   scheduledFor: string,
 ): Promise<ClipSocialPost> {
-  const response = await adminApiPatch<ClipScheduleResponse>(
-    `/api/v1/admin/clips/${encodeURIComponent(clipId)}/schedule`,
-    { scheduledFor },
-  );
+  const response = await adminContractRequest("set_clip_schedule", { clipId, scheduledFor });
 
   return response.post;
 }
 
 export async function clipDripPauseCommand(paused: boolean): Promise<boolean> {
-  const response = await adminApiPut<ClipDripStateResponse>("/api/v1/admin/clips/drip/state", {
+  const response = await adminContractRequest("set_clip_drip", {
     paused,
   });
 
@@ -200,16 +178,14 @@ export async function clipCutCommand(
     }
 
     onProgress(`Clip ${clipId}: uploading ${(sizeBytes / 1_000_000).toFixed(1)} MB…`);
-    const presign = await adminApiPost<ClipPresignResponse>(
-      `/api/v1/admin/clips/${encodeURIComponent(clipId)}/cut/presign`,
-      { contentType: "video/mp4" },
-    );
+    const presign = await adminContractRequest("presign_clip_upload", {
+      clipId,
+      contentType: "video/mp4",
+    });
 
     await putClip(presign.url, presign.contentType, outputPath);
 
-    await adminApiPost<ClipCutFinalizeResponse>(
-      `/api/v1/admin/clips/${encodeURIComponent(clipId)}/cut/finalize`,
-    );
+    await adminContractRequest("finalize_clip_cut", { clipId });
 
     onProgress(`Clip ${clipId}: done → ${FOUND_BASE}/${presign.key}`);
 

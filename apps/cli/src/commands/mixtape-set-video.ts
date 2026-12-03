@@ -11,7 +11,6 @@ import { randomUUID } from "node:crypto";
 import { existsSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adminApiPost } from "../api";
 import { deadlineSignal } from "../deadline";
 import { CliError } from "../output";
 
@@ -64,7 +63,7 @@ type RenditionPresign = {
 
 export async function uploadRenditionMultipart(
   masterPath: string,
-  presignPath: string,
+  presignUpload: (partCount: number) => Promise<RenditionPresign>,
   onProgress: (message: string) => void = () => {},
 ): Promise<StageSetVideoResult> {
   if (!existsSync(masterPath)) {
@@ -86,9 +85,7 @@ export async function uploadRenditionMultipart(
       `Set video: uploading ${(size / 1_000_000_000).toFixed(2)} GB in ${plan.partCount} part(s)…`,
     );
 
-    const presign = await adminApiPost<{ ok: true } & RenditionPresign>(presignPath, {
-      partCount: plan.partCount,
-    });
+    const presign = await presignUpload(plan.partCount);
 
     const urlByPart = new Map(presign.parts.map((part) => [part.partNumber, part.url]));
     const completed: CompletedPart[] = [];
