@@ -34,10 +34,14 @@
       {
         "name": "cli-admin-contract-commands",
         "patterns": [
-          "apps/cli/src/commands/admin-artist-resolution-command.ts",
+          "apps/cli/src/commands/admin-albums.ts",
           "apps/cli/src/commands/admin-artifacts.ts",
+          "apps/cli/src/commands/admin-artist-resolution-command.ts",
+          "apps/cli/src/commands/admin-artists.ts",
           "apps/cli/src/commands/admin-attention.ts",
+          "apps/cli/src/commands/admin-covers.ts",
           "apps/cli/src/commands/admin-frontier.ts",
+          "apps/cli/src/commands/admin-labels.ts",
           "apps/cli/src/commands/admin-operation-receipts.ts",
           "apps/cli/src/commands/admin-projections.ts",
           "apps/cli/src/commands/admin-telemetry.ts",

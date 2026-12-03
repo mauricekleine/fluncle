@@ -22,7 +22,14 @@ import {
   resolveArtist,
 } from "@fluncle/contracts/orpc";
 import { type InferContractRouterInputs, type InferContractRouterOutputs } from "@orpc/contract";
-import { adminApiGet, adminApiPost, adminApiPut, adminRequest } from "./api";
+import {
+  adminApiDelete,
+  adminApiGet,
+  adminApiPatch,
+  adminApiPost,
+  adminApiPut,
+  adminRequest,
+} from "./api";
 
 const attentionAndResolutionContract = {
   get_attention: getAttention,
@@ -30,8 +37,37 @@ const attentionAndResolutionContract = {
   resolve_artist: resolveArtist,
 } satisfies Partial<typeof contract>;
 
+const catalogueEntityContract = {
+  add_artist_rule: contract.add_artist_rule,
+  backfill_artist_images: contract.backfill_artist_images,
+  backfill_artists: contract.backfill_artists,
+  backfill_cover_masters: contract.backfill_cover_masters,
+  backfill_label_images: contract.backfill_label_images,
+  backfill_label_lineage: contract.backfill_label_lineage,
+  describe_album: contract.describe_album,
+  describe_artist: contract.describe_artist,
+  describe_label: contract.describe_label,
+  draft_album_bio: contract.draft_album_bio,
+  draft_artist_bio: contract.draft_artist_bio,
+  draft_label_bio: contract.draft_label_bio,
+  list_albums_missing_bio: contract.list_albums_missing_bio,
+  list_artist_rules: contract.list_artist_rules,
+  list_artists_missing_bio: contract.list_artists_missing_bio,
+  list_label_artist_rules: contract.list_label_artist_rules,
+  list_labels_admin: contract.list_labels_admin,
+  list_labels_missing_bio: contract.list_labels_missing_bio,
+  merge_label: contract.merge_label,
+  mint_label: contract.mint_label,
+  rank_artists: contract.rank_artists,
+  record_label_triage: contract.record_label_triage,
+  remove_artist_rule: contract.remove_artist_rule,
+  replace_label_artist_rules: contract.replace_label_artist_rules,
+  update_label: contract.update_label,
+} satisfies Partial<typeof contract>;
+
 const adminContract = {
   ...attentionAndResolutionContract,
+  ...catalogueEntityContract,
   acknowledge_artifact_changes: acknowledgeArtifactChanges,
   activate_artifact_consumer: activateArtifactConsumer,
   advance_projection: advanceProjection,
@@ -83,7 +119,13 @@ const includePathInBody: ReadonlySet<keyof typeof adminContract> = new Set([
   "inactivate_artifact_consumer",
 ]);
 
-type Inputs = InferContractRouterInputs<typeof adminContract>;
+type ContractInputs = InferContractRouterInputs<typeof adminContract>;
+type Inputs = Omit<ContractInputs, "record_label_triage"> & {
+  record_label_triage: {
+    slug: ContractInputs["record_label_triage"]["slug"];
+    body: Omit<ContractInputs["record_label_triage"], "slug">;
+  };
+};
 type Outputs = InferContractRouterOutputs<typeof adminContract>;
 
 export type AdminContractInput<Operation extends keyof typeof adminContract> = Inputs[Operation];
@@ -95,7 +137,7 @@ export async function adminContractRequest<Operation extends keyof typeof adminC
   operation: Operation,
   input: Inputs[Operation],
 ): Promise<Outputs[Operation]> {
-  const { method, path } = adminContract[operation]["~orpc"].route;
+  const { inputStructure, method, path } = adminContract[operation]["~orpc"].route;
   if (!path) {
     throw new TypeError(operation);
   }
@@ -122,18 +164,28 @@ export async function adminContractRequest<Operation extends keyof typeof adminC
     return adminRequest<Outputs[Operation]>(url, method);
   }
 
-  if (method === "POST" && operation === "crawl_catalogue") {
-    const { body, query } = input as Inputs["crawl_catalogue"];
-    const pathWithQuery = appendQuery(url, Object.entries(query));
+  if (method === "POST" && inputStructure === "detailed") {
+    const { body, query } = input as { body?: unknown; query?: Record<string, unknown> };
+    const pathWithQuery = appendQuery(url, Object.entries(query ?? {}));
     return body === undefined
       ? adminApiPost<Outputs[Operation]>(pathWithQuery)
       : adminApiPost<Outputs[Operation]>(pathWithQuery, body);
+  }
+
+  if (method === "DELETE") {
+    return adminApiDelete<Outputs[Operation]>(url);
+  }
+  if (operation === "record_label_triage") {
+    return adminApiPost<Outputs[Operation]>(url, (input as Inputs["record_label_triage"]).body);
   }
 
   const body =
     path === route || includePathInBody.has(operation) ? input : Object.fromEntries(params);
   if (method === "POST") {
     return adminApiPost<Outputs[Operation]>(url, body);
+  }
+  if (method === "PATCH") {
+    return adminApiPatch<Outputs[Operation]>(url, body);
   }
   if (method === "PUT") {
     return adminApiPut<Outputs[Operation]>(url, body);

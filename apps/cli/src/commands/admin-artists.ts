@@ -1,10 +1,5 @@
-import {
-  type AddArtistRuleInput,
-  type ArtistRule,
-  type ArtistRuleAddResponse,
-  type ArtistRulesResponse,
-} from "@fluncle/contracts";
-import { adminApiDelete, adminApiGet, adminApiPost } from "../api";
+import { type AddArtistRuleInput, type ArtistRule } from "@fluncle/contracts";
+import { adminContractRequest, type AdminContractResponse } from "../admin-contract-api";
 
 const MBID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -35,43 +30,25 @@ export function artistRuleInput(
 }
 
 export async function listArtistRulesCommand(): Promise<ArtistRule[]> {
-  const response = await adminApiGet<ArtistRulesResponse>("/api/v1/admin/artist-rules");
+  const response = await adminContractRequest("list_artist_rules", {});
   return response.rules;
 }
 
 export async function addArtistRuleCommand(input: AddArtistRuleInput): Promise<ArtistRule> {
-  const response = await adminApiPost<ArtistRuleAddResponse>("/api/v1/admin/artist-rules", input);
+  const response = await adminContractRequest("add_artist_rule", input);
   return response.rule;
 }
 
 export async function removeArtistRuleCommand(id: string): Promise<{ ok: true }> {
-  return adminApiDelete<{ ok: true }>(`/api/v1/admin/artist-rules/${encodeURIComponent(id)}`);
+  return adminContractRequest("remove_artist_rule", { id });
 }
 
-export type EntityBioWorkItem = { id: string; name: string; slug: string };
+export type EntityBioWorkItem =
+  AdminContractResponse<"list_artists_missing_bio">["artists"][number];
 
-export type EntityBioDraft = {
-  findingCount: number;
-  found: boolean;
-  hasFacts: boolean;
-  name: string;
-  prompt: string;
-  promptVersion: number;
-};
+export type EntityBioDraft = AdminContractResponse<"draft_artist_bio">;
 
-export type EntityBioResult = {
-  bio: string;
-
-  dryRun?: boolean;
-
-  gateBypassed?: boolean;
-  ok: boolean;
-
-  skipped?: boolean;
-  slug: string;
-
-  voiceViolations?: string[];
-};
+export type EntityBioResult = AdminContractResponse<"describe_artist">;
 
 type BioBody = { bio: string; dryRun?: boolean; finalAttempt?: boolean; promptVersion?: number };
 
@@ -102,31 +79,20 @@ export async function describeArtistCommand(
   slug: string,
   options: { bio: string; dryRun?: boolean; finalAttempt?: boolean; promptVersion?: number },
 ): Promise<EntityBioResult> {
-  return adminApiPost<EntityBioResult>(
-    `/api/v1/admin/artists/${encodeURIComponent(slug)}/bio`,
-    buildBioBody(options),
-  );
+  return adminContractRequest("describe_artist", { slug, ...buildBioBody(options) });
 }
 
 export async function draftArtistBioCommand(slug: string): Promise<EntityBioDraft> {
-  return adminApiGet<EntityBioDraft>(`/api/v1/admin/artists/${encodeURIComponent(slug)}/bio-draft`);
+  return adminContractRequest("draft_artist_bio", { slug });
 }
 
 export async function artistsBioQueueCommand(limit: number): Promise<EntityBioWorkItem[]> {
-  const response = await adminApiGet<{ artists: EntityBioWorkItem[]; ok: boolean }>(
-    `/api/v1/admin/artists/bio-queue?limit=${limit}`,
-  );
+  const response = await adminContractRequest("list_artists_missing_bio", { limit: String(limit) });
 
   return response.artists;
 }
 
-export type RankArtistsSummary = {
-  centroidsComputed: number;
-  centroidsRemoved: number;
-  edgesWritten: number;
-  logicVersion: string;
-  remaining: number;
-};
+export type RankArtistsSummary = AdminContractResponse<"rank_artists">["summary"];
 
 export async function rankArtistsCommand(options: {
   countRemaining?: boolean;
@@ -134,63 +100,30 @@ export async function rankArtistsCommand(options: {
 }): Promise<{ summary: RankArtistsSummary }> {
   const limit = options.limit ? Number.parseInt(options.limit, 10) : undefined;
 
-  const response = await adminApiPost<{ ok: true; summary: RankArtistsSummary }>(
-    "/api/v1/admin/artists/rank",
-    {
-      ...(limit ? { limit } : {}),
-      ...(options.countRemaining ? { countRemaining: true } : {}),
-    },
-  );
+  const response = await adminContractRequest("rank_artists", {
+    ...(limit ? { limit } : {}),
+    ...(options.countRemaining ? { countRemaining: true } : {}),
+  });
 
   return { summary: response.summary };
 }
 
-export type ArtistsBackfillResult = {
-  dryRun: boolean;
-  failed: Array<{ error: string; logId: string }>;
-  failedCount: number;
+export type ArtistsBackfillResult = AdminContractResponse<"backfill_artists">;
 
-  nextCursor: string | null;
-  ok: boolean;
-  skipped: string[];
-  skippedCount: number;
-  upserted: string[];
-  upsertedCount: number;
-};
-
-export type ArtistImagesBackfillResult = {
-  budgetLimited: boolean;
-  checkedCount: number;
-  dryRun: boolean;
-  failed: Array<{ artistId: string; error: string }>;
-  failedCount: number;
-  filled: string[];
-  filledCount: number;
-
-  nextCursor: string | null;
-  ok: boolean;
-
-  queueDepth: number;
-  rateLimited: boolean;
-
-  skipped: string[];
-  skippedCount: number;
-};
+export type ArtistImagesBackfillResult = AdminContractResponse<"backfill_artist_images">;
 
 export async function backfillArtistImagesCommand(
   limit: number,
   dryRun: boolean,
   cursor?: string,
 ): Promise<ArtistImagesBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  if (cursor) {
-    params.set("cursor", cursor);
-  }
-
-  return adminApiPost<ArtistImagesBackfillResult>(
-    `/api/v1/admin/backfill/artist-images?${params.toString()}`,
-  );
+  return adminContractRequest("backfill_artist_images", {
+    query: {
+      dryRun: String(dryRun),
+      limit: String(limit),
+      ...(cursor ? { cursor } : {}),
+    },
+  });
 }
 
 export async function backfillArtistsCommand(
@@ -198,11 +131,11 @@ export async function backfillArtistsCommand(
   dryRun: boolean,
   cursor?: string,
 ): Promise<ArtistsBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), limit: String(limit) });
-
-  if (cursor) {
-    params.set("cursor", cursor);
-  }
-
-  return adminApiPost<ArtistsBackfillResult>(`/api/v1/admin/backfill/artists?${params.toString()}`);
+  return adminContractRequest("backfill_artists", {
+    query: {
+      dryRun: String(dryRun),
+      limit: String(limit),
+      ...(cursor ? { cursor } : {}),
+    },
+  });
 }
