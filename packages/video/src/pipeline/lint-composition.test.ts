@@ -141,6 +141,45 @@ for (const [label, stmt] of [
   );
 }
 
+for (const [label, body] of [
+  ["a translation", ["float amount = u_time * 0.1 + u_bass * 0.9;", "p += vec2(amount, 0.0);"]],
+  [
+    "a directed offset",
+    ["float amount = u_time * 0.1 + u_bass * 0.9;", "vec2 q = p + dir * amount;"],
+  ],
+  [
+    "an offset beside a scale",
+    ["float pulse = u_time * 0.1 + u_bass * 0.9;", "vec2 q = p * 1.2 + vec2(pulse, 0.0);"],
+  ],
+  [
+    "a sampling offset",
+    ["float amount = u_time * 0.1 + u_bass * 0.9;", "float n = fbm(p + vec2(0.0, amount), 4);"],
+  ],
+] as const) {
+  assert.ok(
+    lintComposition(["void main() {", ...body, "}"].join("\n")).some(
+      (f) => f.reason === "audio-tainted-phase" || f.reason === "audio-exceeds-clock",
+    ),
+    `an audio-tainted material-named local that moves coordinates must flag: ${label}`,
+  );
+}
+
+for (const [label, body] of [
+  ["a zoom", ["float scale = 1.0 + u_bass * 0.3;", "vec2 q = p * scale;"]],
+  ["a centred zoom", ["float scale = 1.0 + u_bass * 0.3;", "uv = (uv - 0.5) * scale + 0.5;"]],
+  [
+    "a scaled sample",
+    ["float scale = 1.0 + u_bass * 0.3;", "float n = fbm(p * scale + vec2(0.0, u_time * 0.1), 4);"],
+  ],
+  ["a width threshold", ["float width = 0.02 + u_bass * 0.05;", "float d = abs(p.x) - width;"]],
+] as const) {
+  assert.equal(
+    lintComposition(["void main() {", ...body, "}"].join("\n")).length,
+    0,
+    `an audio-driven material local used in place must stay clean: ${label}`,
+  );
+}
+
 const flowBendNotClock = lintComposition(
   "void main() { float drift = u_flowBend * 1.0 + u_bass * 0.5; }",
 );

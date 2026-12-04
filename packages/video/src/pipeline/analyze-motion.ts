@@ -1787,6 +1787,7 @@ const ARC_FLOOR = 0.22;
 const ARC_REGION_FLOOR = 0.36;
 
 export const ARC_PRESENCE_STRIKING = 0.22;
+const ARC_PRESENCE_STRUCTURE = 0.1;
 const ARC_WINDOW_DIV = 3;
 const ARC_WINDOW_STRIDE_DIV = 2;
 const ARC_MIN_FRAMES = 10;
@@ -2044,6 +2045,7 @@ function bestSubWindowChange(
   frameB: Float32Array,
   width: number,
   height: number,
+  colorWeight = ARC_COLOR_WEIGHT,
 ): number {
   const w = Math.max(1, Math.min(width, Math.round(width / ARC_WINDOW_DIV)));
   const h = Math.max(1, Math.min(height, Math.round(height / ARC_WINDOW_DIV)));
@@ -2055,11 +2057,14 @@ function bestSubWindowChange(
     for (const x0 of xs) {
       const grayMad = madFloatWindow(lumaA, lumaB, width, x0, y0, w, h);
       const edgeMad = madFloatWindow(edgeA, edgeB, width, x0, y0, w, h);
-      const colorDist = bhattacharyya(
-        hsvHistogramWindow(frameA, width, x0, y0, w, h),
-        hsvHistogramWindow(frameB, width, x0, y0, w, h),
-      );
-      const combined = grayMad + edgeMad + ARC_COLOR_WEIGHT * colorDist;
+      const colorDist =
+        colorWeight > 0
+          ? bhattacharyya(
+              hsvHistogramWindow(frameA, width, x0, y0, w, h),
+              hsvHistogramWindow(frameB, width, x0, y0, w, h),
+            )
+          : 0;
+      const combined = grayMad + edgeMad + colorWeight * colorDist;
       if (combined > best) {
         best = combined;
       }
@@ -2478,11 +2483,24 @@ export function scoreArc(input: ArcInput): ArcResult {
 
   const evolving = wholeClipChange >= ARC_FLOOR || bestWindowChange >= ARC_REGION_FLOOR;
 
+  let bestWindowStructure = 0;
+  for (let k = 0; k < lastIdx; k++) {
+    for (const j of k === 0 ? [k + 1, lastIdx] : [k + 1]) {
+      const a = anchorFeats[k];
+      const b = anchorFeats[j];
+      bestWindowStructure = Math.max(
+        bestWindowStructure,
+        bestSubWindowChange(a.luma, b.luma, a.edges, b.edges, a.avg, b.avg, width, height, 0),
+      );
+    }
+  }
+
   const presenceQuiet =
     !evolving &&
     beatPullPass === true &&
     flashPass === true &&
-    bestWindowChange >= ARC_PRESENCE_STRIKING;
+    bestWindowChange >= ARC_PRESENCE_STRIKING &&
+    bestWindowStructure >= ARC_PRESENCE_STRUCTURE;
 
   const dead = !evolving && !presenceQuiet;
 

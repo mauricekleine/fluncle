@@ -42,6 +42,7 @@ type Statement = {
 };
 
 type TaintInfo = {
+  material: boolean;
   audioTokens: string[];
   audioCoeff: number;
   clockCoeff: number;
@@ -307,6 +308,73 @@ function splitStatements(
   return statements;
 }
 
+const COORD_RE = /\b(?:p|q|uv|coord|coords|st|pos|position)\b/;
+
+function splitTopLevel(expr: string, operators: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (ch === "(" || ch === "[") {
+      depth += 1;
+    } else if (ch === ")" || ch === "]") {
+      depth -= 1;
+    } else if (depth === 0 && operators.includes(ch)) {
+      const before = expr.slice(0, i).trimEnd();
+      const prev = before.at(-1) ?? "";
+      const exponent = /\d[eE]$/.test(before);
+      if (/[\w).\]]/.test(prev) && !exponent) {
+        parts.push(expr.slice(from, i));
+        from = i + 1;
+      }
+    }
+  }
+  parts.push(expr.slice(from));
+  return parts;
+}
+
+function unwrapParens(term: string): string | null {
+  const t = term.trim();
+  if (!t.startsWith("(") || !t.endsWith(")")) {
+    return null;
+  }
+  let depth = 0;
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === "(") {
+      depth += 1;
+    } else if (t[i] === ")") {
+      depth -= 1;
+      if (depth === 0 && i < t.length - 1) {
+        return null;
+      }
+    }
+  }
+  return t.slice(1, -1);
+}
+
+function onlyScalesCoordinates(expr: string, nameRe: RegExp): boolean {
+  return splitTopLevel(expr, "+-").every((term) => {
+    if (!nameRe.test(term)) {
+      return true;
+    }
+    const inner = unwrapParens(term);
+    if (inner !== null) {
+      return onlyScalesCoordinates(inner, nameRe);
+    }
+    const factors = splitTopLevel(term, "*/");
+    return (
+      factors.some((f) => COORD_RE.test(f) && !nameRe.test(f)) &&
+      factors.every((f) => !nameRe.test(f) || !COORD_RE.test(f))
+    );
+  });
+}
+
+function localFeeds(expr: string, name: string, info: TaintInfo): boolean {
+  const nameRe = new RegExp(`\\b${escapeRegExp(name)}\\b`);
+  return nameRe.test(expr) && !(info.material && onlyScalesCoordinates(expr, nameRe));
+}
+
 function inspectStatementAudio(
   rhs: string,
   taintedUniforms: Set<string>,
@@ -327,7 +395,7 @@ function inspectStatementAudio(
   let inheritedClock = 0;
   let sourceLocal: TaintInfo | null = null;
   for (const [name, info] of taintedLocals) {
-    if (new RegExp(`\\b${escapeRegExp(name)}\\b`).test(rhs)) {
+    if (localFeeds(rhs, name, info)) {
       const scale = coeffFor(rhs, name);
       const effAudio = info.audioCoeff * scale;
       const effClock = info.clockCoeff * scale;
@@ -442,7 +510,7 @@ function scanSection(
     } else if (COORD_FEED.test(text)) {
       const rhs = decl ? decl[2] : assign ? assign[3] : text;
       for (const [name, info] of taintedLocals) {
-        if (!info.flagged && new RegExp(`\\b${escapeRegExp(name)}\\b`).test(rhs)) {
+        if (!info.flagged && localFeeds(rhs, name, info)) {
           info.flagged = true;
           pushUnique({
             audioCoeff: info.audioCoeff,
@@ -470,7 +538,7 @@ function scanSection(
       }
     }
 
-    if (decl && !MATERIAL_VAR_RE.test(decl[1]) && !isTranslation) {
+    if (decl && !isTranslation) {
       const inspected = inspectStatementAudio(decl[2], taintedUniforms, taintedLocals);
       if (inspected.audioTokens.length > 0) {
         const clockCoeff = Math.max(
@@ -484,6 +552,7 @@ function scanSection(
             clockCoeff,
             flagged: false,
             line: stmt.line,
+            material: MATERIAL_VAR_RE.test(decl[1]),
             raw: stmt.raw,
           });
         }

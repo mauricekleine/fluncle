@@ -1472,6 +1472,26 @@ try {
     "aliased cycle must block on arc.dead",
   );
 
+  const binStepMp4 = path.join(tmpDir, "gray-step-126-129-20s.mp4");
+  encodeH264Fixture(binStepMp4, FW, FH, 600, (t, buf) => {
+    buf.fill(t < 300 ? 126 : 129);
+  });
+  const binStepReport = analyzeMotion(binStepMp4);
+  assert.equal(
+    binStepReport.arc.verdict,
+    "dead",
+    `20s H.264 uniform gray step 126 -> 129 must read dead, not presence-quiet (got ${binStepReport.arc.verdict}, win=${binStepReport.arc.bestWindowChange.toFixed(3)})`,
+  );
+  assert.equal(
+    binStepReport.gate.hardPass,
+    false,
+    "a histogram-bin-only change must fail hardPass",
+  );
+  assert.ok(
+    binStepReport.gate.blockingFailures.includes("arc.dead"),
+    "a histogram-bin-only change must block on arc.dead",
+  );
+
   const counterphaseMp4 = path.join(tmpDir, "counterphase-5hz.mp4");
   encodeH264Fixture(counterphaseMp4, FW, FH, 150, (t, buf) => {
     for (let y = 0; y < FH; y++) {
