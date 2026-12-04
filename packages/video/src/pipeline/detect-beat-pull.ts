@@ -6,6 +6,9 @@ const SAMPLE_W = 48;
 const SAMPLE_H = 86;
 const DEFAULT_FPS = 30;
 const MIN_FLOW_SPEED = 0.03;
+const JUMP_MIN_PX = 3;
+const JUMP_RESIDUAL_RATIO = 0.5;
+const JUMP_MIN_RESIDUAL = 0.05;
 
 export type BeatPullOptions = {
   fps?: number;
@@ -475,6 +478,123 @@ function estimateRegionFlow(
   return solveRegionFlow(computeRegionFlowStats(a, b, width, height, x0, y0, x1, y1));
 }
 
+function axisProfile(
+  frame: Float32Array,
+  width: number,
+  height: number,
+  alongX: boolean,
+): Float64Array {
+  const len = alongX ? width : height;
+  const profile = new Float64Array(len);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      profile[alongX ? x : y] += frame[y * width + x];
+    }
+  }
+  const across = alongX ? height : width;
+  for (let i = 0; i < len; i++) {
+    profile[i] /= across;
+  }
+  return profile;
+}
+
+function profileResidual(a: Float64Array, b: Float64Array, shift: number): number {
+  const last = a.length - 1;
+  let sum = 0;
+  for (let i = 0; i <= last; i++) {
+    sum += Math.abs(a[i] - b[Math.min(last, Math.max(0, i + shift))]);
+  }
+  return a.length > 0 ? sum / a.length : 0;
+}
+
+function profileJump(a: Float64Array, b: Float64Array): number {
+  const still = profileResidual(a, b, 0);
+  if (still < JUMP_MIN_RESIDUAL) {
+    return 0;
+  }
+  const reach = Math.floor(a.length / 2);
+  let bestShift = 0;
+  let best = still;
+  for (let shift = -reach; shift <= reach; shift++) {
+    const r = profileResidual(a, b, shift);
+    if (r < best) {
+      best = r;
+      bestShift = shift;
+    }
+  }
+  return Math.abs(bestShift) >= JUMP_MIN_PX && best <= JUMP_RESIDUAL_RATIO * still ? bestShift : 0;
+}
+
+function frameResidual(
+  a: Float32Array,
+  b: Float32Array,
+  width: number,
+  height: number,
+  dx: number,
+  dy: number,
+): number {
+  let sum = 0;
+  for (let y = 0; y < height; y++) {
+    const by = Math.min(height - 1, Math.max(0, y + dy));
+    for (let x = 0; x < width; x++) {
+      const bx = Math.min(width - 1, Math.max(0, x + dx));
+      sum += Math.abs(a[y * width + x] - b[by * width + bx]);
+    }
+  }
+  return sum / Math.max(1, width * height);
+}
+
+function estimateJump(
+  a: Float32Array,
+  b: Float32Array,
+  width: number,
+  height: number,
+): [number, number] {
+  const jx = profileJump(axisProfile(a, width, height, true), axisProfile(b, width, height, true));
+  const jy = profileJump(
+    axisProfile(a, width, height, false),
+    axisProfile(b, width, height, false),
+  );
+  if (jx === 0 && jy === 0) {
+    return [0, 0];
+  }
+  const still = frameResidual(a, b, width, height, 0, 0);
+  return frameResidual(a, b, width, height, jx, jy) <= JUMP_RESIDUAL_RATIO * still
+    ? [jx, jy]
+    : [0, 0];
+}
+
+function globalFlowSeries(
+  frames: Float32Array[],
+  unsmoothed: Float32Array[],
+  width: number,
+  height: number,
+): { globalVx: number[]; globalVy: number[]; globalSpeeds: number[] } {
+  const globalVx: number[] = [];
+  const globalVy: number[] = [];
+  const globalSpeeds: number[] = [];
+  for (let i = 0; i < frames.length - 1; i++) {
+    const [dx, dy] = estimateRegionFlow(
+      frames[i],
+      frames[i + 1],
+      width,
+      height,
+      0,
+      0,
+      width,
+      height,
+    );
+    const [jx, jy] = estimateJump(unsmoothed[i], unsmoothed[i + 1], width, height);
+    const jumped = Math.hypot(jx, jy) > Math.hypot(dx, dy) + JUMP_MIN_PX;
+    const vx = jumped ? jx : dx;
+    const vy = jumped ? jy : dy;
+    globalVx.push(vx);
+    globalVy.push(vy);
+    globalSpeeds.push(Math.hypot(vx, vy));
+  }
+  return { globalSpeeds, globalVx, globalVy };
+}
+
 function reversalStatsAtLag(
   vx: number[],
   vy: number[],
@@ -558,25 +678,8 @@ export function scoreBeatPull(
 
   const { width, height } = inferDimensions(rawFrames[0].length, options.width, options.height);
   const frames = normalizeContrastFrames(rawFrames, smoothFrames);
-
-  const globalVx: number[] = [];
-  const globalVy: number[] = [];
-  const globalSpeeds: number[] = [];
-  for (let i = 0; i < n - 1; i++) {
-    const [dx, dy] = estimateRegionFlow(
-      frames[i],
-      frames[i + 1],
-      width,
-      height,
-      0,
-      0,
-      width,
-      height,
-    );
-    globalVx.push(dx);
-    globalVy.push(dy);
-    globalSpeeds.push(Math.hypot(dx, dy));
-  }
+  const unsmoothed = smoothFrames > 0 ? normalizeContrastFrames(rawFrames, 0) : frames;
+  const { globalVx, globalVy, globalSpeeds } = globalFlowSeries(frames, unsmoothed, width, height);
   const globalMeanSpeed = meanArray(globalSpeeds);
 
   const regions = buildFlowRegions(width, height);

@@ -1212,6 +1212,37 @@ assert.equal(
 );
 assert.equal(brighterRegionOnlySynth.unsafe, false, "a 21% region flashing alone must stay safe");
 
+const interleavedPulseGray = (x: number, t: number): number => {
+  const phase = t % 7.5;
+  const col = x % 10;
+  if (col < 4) {
+    return phase >= 3.5 && phase < 5.5 ? 240 : 20;
+  }
+  if (col < 6) {
+    return phase < 2 ? 200 : 20;
+  }
+  return 20;
+};
+
+const interleavedPulseSynth = scoreFlashSafety(
+  wrapRgb(
+    Array.from({ length: 150 }, (_, t) => {
+      const f = new Float32Array(PIX * 3);
+      for (let y = 0; y < FH; y++) {
+        for (let x = 0; x < FW; x++) {
+          f.fill(interleavedPulseGray(x, t), (y * FW + x) * 3, (y * FW + x) * 3 + 3);
+        }
+      }
+      return f;
+    }),
+  ),
+);
+assert.ok(
+  interleavedPulseSynth.maxGeneralFlashesPerSec >= 4,
+  `a 40% region flashing at 4 Hz between smaller pulses on other pixels must count its flashes; a rejected small-pulse pair must not consume the big flash (got ${interleavedPulseSynth.maxGeneralFlashesPerSec}/s)`,
+);
+assert.equal(interleavedPulseSynth.unsafe, true, "interleaved 4 Hz pulses over 40% must be unsafe");
+
 const counterphaseRedSynth = scoreFlashSafety(
   wrapRgb(
     Array.from({ length: 150 }, (_, t) => {
@@ -1490,6 +1521,54 @@ try {
   assert.ok(
     binStepReport.gate.blockingFailures.includes("arc.dead"),
     "a histogram-bin-only change must block on arc.dead",
+  );
+
+  const interleavedPulseMp4 = path.join(tmpDir, "interleaved-pulses-4hz.mp4");
+  encodeH264Fixture(interleavedPulseMp4, FW, FH, 150, (t, buf) => {
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        buf.fill(interleavedPulseGray(x, t), (y * FW + x) * 3, (y * FW + x) * 3 + 3);
+      }
+    }
+  });
+  const interleavedPulseReport = analyzeMotion(interleavedPulseMp4);
+  assert.ok(
+    interleavedPulseReport.flashSafety.maxGeneralFlashesPerSec >= 4,
+    `30 fps H.264 40% region flashing at 4 Hz between smaller pulses must count its flashes (got ${interleavedPulseReport.flashSafety.maxGeneralFlashesPerSec}/s)`,
+  );
+  assert.ok(
+    interleavedPulseReport.gate.blockingFailures.includes("flashSafety"),
+    "H.264 interleaved pulses must block on flashSafety",
+  );
+
+  const resolveTool = (name: string, override: string | undefined): string =>
+    override ??
+    spawnSync("sh", ["-c", `command -v ${name}`])
+      .stdout.toString()
+      .trim();
+  const overrideDecode = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      `import { analyzeMotion } from ${JSON.stringify(path.join(import.meta.dir, "analyze-motion.ts"))}; console.log(analyzeMotion(${JSON.stringify(binStepMp4)}).arc.verdict);`,
+    ],
+    {
+      env: {
+        FLUNCLE_FFMPEG: resolveTool("ffmpeg", process.env.FLUNCLE_FFMPEG),
+        FLUNCLE_FFPROBE: resolveTool("ffprobe", process.env.FLUNCLE_FFPROBE),
+        PATH: "/nonexistent",
+      },
+    },
+  );
+  assert.equal(
+    overrideDecode.status,
+    0,
+    `analyzeMotion must decode through FLUNCLE_FFMPEG/FLUNCLE_FFPROBE without ffmpeg on PATH: ${overrideDecode.stderr.toString()}`,
+  );
+  assert.equal(
+    overrideDecode.stdout.toString().trim(),
+    "dead",
+    "override decode reads the same verdict",
   );
 
   const counterphaseMp4 = path.join(tmpDir, "counterphase-5hz.mp4");

@@ -426,6 +426,61 @@ try {
     true,
     `analyzeMotion must pass hardPass on evolving fixed-center width pulse (failures=${filMotionReport.gate.blockingFailures.join(",")})`,
   );
+
+  const jumpMp4Path = path.join(tmpDir, "jumping-filament-174bpm-20s.mp4");
+  const jumpRaw = Buffer.alloc(frameBytes * filFrames);
+  for (let t = 0; t < filFrames; t++) {
+    const jumped = t % (30 * (60 / 174)) < 2;
+    const cx = jumped ? (2 * vidW) / 3 : vidW / 3;
+    const base = t * frameBytes;
+    const bgLift = Math.round((t / filFrames) * 85);
+    for (let y = 0; y < vidH; y++) {
+      for (let x = 0; x < vidW; x++) {
+        const edge = Math.max(0, Math.min(1, (6 - Math.abs(x - cx) + 1.5) / 3));
+        const v = Math.max(0, Math.min(255, Math.round(25 + bgLift + (235 - bgLift) * edge)));
+        jumpRaw.fill(v, base + (y * vidW + x) * 3, base + (y * vidW + x) * 3 + 3);
+      }
+    }
+  }
+  const jumpEnc = spawnSync(
+    ffmpegBin,
+    [
+      "-y",
+      "-v",
+      "error",
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgb24",
+      "-s",
+      `${vidW}x${vidH}`,
+      "-r",
+      "30",
+      "-i",
+      "pipe:0",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-crf",
+      "12",
+      "-pix_fmt",
+      "yuv420p",
+      jumpMp4Path,
+    ],
+    { input: jumpRaw, maxBuffer: 128 * 1024 * 1024 },
+  );
+  assert.equal(jumpEnc.status, 0, `ffmpeg failed: ${jumpEnc.stderr?.toString() ?? ""}`);
+  const jumpReport = analyzeMotion(jumpMp4Path);
+  assert.equal(
+    jumpReport.beatPull.beatLocked,
+    true,
+    `a filament jumping a third of the frame on each 174 BPM beat and snapping back two frames later must fail beatPull (score=${jumpReport.beatPull.score.toFixed(3)}, flow=${jumpReport.beatPull.meanFlowSpeed?.toFixed(3)})`,
+  );
+  assert.ok(
+    jumpReport.gate.blockingFailures.includes("beatPull"),
+    "the jumping filament must block on beatPull",
+  );
 } finally {
   rmSync(tmpDir, { force: true, recursive: true });
 }

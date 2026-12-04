@@ -523,7 +523,12 @@ type FlashEvent = {
   endFrame: number;
 };
 
-function countFlashes(series: number[], mag: number, darkLimit: number): FlashEvent[] {
+function countFlashes(
+  series: number[],
+  mag: number,
+  darkLimit: number,
+  qualifies: (flash: FlashEvent) => boolean = () => true,
+): FlashEvent[] {
   const ext = extremaWithDeadband(series, FLASH_DEADBAND);
   const flashes: FlashEvent[] = [];
 
@@ -536,8 +541,16 @@ function countFlashes(series: number[], mag: number, darkLimit: number): FlashEv
     const opposing = Math.sign(b.value - a.value) === -Math.sign(c.value - b.value);
     const darker1 = Math.min(a.value, b.value);
     const darker2 = Math.min(b.value, c.value);
-    if (opposing && t1 >= mag && t2 >= mag && darker1 < darkLimit && darker2 < darkLimit) {
-      flashes.push({ endFrame: c.frame, midFrame: b.frame, startFrame: a.frame });
+    const flash = { endFrame: c.frame, midFrame: b.frame, startFrame: a.frame };
+    if (
+      opposing &&
+      t1 >= mag &&
+      t2 >= mag &&
+      darker1 < darkLimit &&
+      darker2 < darkLimit &&
+      qualifies(flash)
+    ) {
+      flashes.push(flash);
       i += 2;
     } else {
       i += 1;
@@ -780,33 +793,35 @@ export function scoreFlashSafety(rgb: RgbFrames): FlashSafetyResult {
   let worstWindowArea = 0;
   let worstWindowStartMs = 0;
 
-  const globalGeneralFlashes = countFlashes(meanL, FLASH_MAGNITUDE, FLASH_DARK_STATE);
-  const globalAreaQualified: FlashEvent[] = [];
-  for (const flash of globalGeneralFlashes) {
-    const frac = worstWindowFlashFraction(lum, flash, width, height);
-    if (frac >= FLASH_AREA) {
-      globalAreaQualified.push(flash);
-    }
-    if (frac > worstWindowArea) {
-      worstWindowArea = frac;
-      worstWindowStartMs = Math.round((flash.midFrame / fps) * 1000);
-    }
-  }
-  let maxGeneral = maxFlashesPerSecond(globalAreaQualified, fps);
+  const areaQualifies =
+    (areaOf: (flash: FlashEvent) => number) =>
+    (flash: FlashEvent): boolean => {
+      const frac = areaOf(flash);
+      if (frac > worstWindowArea) {
+        worstWindowArea = frac;
+        worstWindowStartMs = Math.round((flash.midFrame / fps) * 1000);
+      }
+      return frac >= FLASH_AREA;
+    };
 
-  const globalRedCandidates = countFlashes(meanRed, FLASH_MAGNITUDE, 1.0);
-  const globalRedQualified: FlashEvent[] = [];
-  for (const flash of globalRedCandidates) {
-    const frac = worstWindowRedFraction(red, u, v, flash, width, height);
-    if (frac >= FLASH_AREA) {
-      globalRedQualified.push(flash);
-    }
-    if (frac > worstWindowArea) {
-      worstWindowArea = frac;
-      worstWindowStartMs = Math.round((flash.midFrame / fps) * 1000);
-    }
-  }
-  let maxRed = maxFlashesPerSecond(globalRedQualified, fps);
+  let maxGeneral = maxFlashesPerSecond(
+    countFlashes(
+      meanL,
+      FLASH_MAGNITUDE,
+      FLASH_DARK_STATE,
+      areaQualifies((flash) => worstWindowFlashFraction(lum, flash, width, height)),
+    ),
+    fps,
+  );
+  let maxRed = maxFlashesPerSecond(
+    countFlashes(
+      meanRed,
+      FLASH_MAGNITUDE,
+      1.0,
+      areaQualifies((flash) => worstWindowRedFraction(red, u, v, flash, width, height)),
+    ),
+    fps,
+  );
 
   const winLumSeries = Array.from<number>({ length: n }).fill(0);
   const winRedSeries = Array.from<number>({ length: n }).fill(0);
@@ -817,43 +832,23 @@ export function scoreFlashSafety(rgb: RgbFrames): FlashSafetyResult {
         winRedSeries[f] = rectMean(redSats[f], width, x0, y0, fieldW, fieldH);
       }
 
-      const localGen = countFlashes(winLumSeries, FLASH_MAGNITUDE, FLASH_DARK_STATE);
-      if (localGen.length > 0) {
-        const localQualified: FlashEvent[] = [];
-        for (const flash of localGen) {
-          const frac = windowFlashFractionAt(lum, flash, width, x0, y0, fieldW, fieldH);
-          if (frac >= FLASH_AREA) {
-            localQualified.push(flash);
-          }
-          if (frac > worstWindowArea) {
-            worstWindowArea = frac;
-            worstWindowStartMs = Math.round((flash.midFrame / fps) * 1000);
-          }
-        }
-        const rate = maxFlashesPerSecond(localQualified, fps);
-        if (rate > maxGeneral) {
-          maxGeneral = rate;
-        }
-      }
+      const localGeneral = countFlashes(
+        winLumSeries,
+        FLASH_MAGNITUDE,
+        FLASH_DARK_STATE,
+        areaQualifies((flash) => windowFlashFractionAt(lum, flash, width, x0, y0, fieldW, fieldH)),
+      );
+      maxGeneral = Math.max(maxGeneral, maxFlashesPerSecond(localGeneral, fps));
 
-      const localRed = countFlashes(winRedSeries, FLASH_MAGNITUDE, 1.0);
-      if (localRed.length > 0) {
-        const localRedQual: FlashEvent[] = [];
-        for (const flash of localRed) {
-          const frac = windowRedFractionAt(red, u, v, flash, width, x0, y0, fieldW, fieldH);
-          if (frac >= FLASH_AREA) {
-            localRedQual.push(flash);
-          }
-          if (frac > worstWindowArea) {
-            worstWindowArea = frac;
-            worstWindowStartMs = Math.round((flash.midFrame / fps) * 1000);
-          }
-        }
-        const rate = maxFlashesPerSecond(localRedQual, fps);
-        if (rate > maxRed) {
-          maxRed = rate;
-        }
-      }
+      const localRed = countFlashes(
+        winRedSeries,
+        FLASH_MAGNITUDE,
+        1.0,
+        areaQualifies((flash) =>
+          windowRedFractionAt(red, u, v, flash, width, x0, y0, fieldW, fieldH),
+        ),
+      );
+      maxRed = Math.max(maxRed, maxFlashesPerSecond(localRed, fps));
     }
   }
 
