@@ -68,6 +68,20 @@ describe("versionMatches (enrichment preview gate)", () => {
     );
   });
 
+  test("keeps the remixer credit when a feature annotation precedes it after a bare Remix marker", () => {
+    const finding = "Signal - Remix (feat. Vocalist) (Calibre)";
+    expect(versionMatches(finding, "Signal (Noisia Remix)")).toBe(false);
+    expect(versionMatches(finding, "Signal - Remix (feat. Vocalist) (Noisia)")).toBe(false);
+    expect(versionMatches(finding, "Signal (Calibre Remix)")).toBe(true);
+    expect(versionMatches(finding, "Signal - Remix (feat. Vocalist) (Calibre)")).toBe(true);
+    expect(
+      versionMatches(
+        "Signal - Remix (feat. Vocalist) (Calibre) [Explicit]",
+        "Signal (Calibre Remix)",
+      ),
+    ).toBe(true);
+  });
+
   test("titleMatches rejects unrelated tracks by the same artist", () => {
     expect(titleMatches("Quadra", "Quadra (Original Mix)")).toBe(true);
     expect(titleMatches("In And Out Of Phase", "In And Out Of Phase - Calyx & TeeBee Remix")).toBe(
