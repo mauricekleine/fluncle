@@ -1,41 +1,11 @@
 import { OPERATION_RECEIPT_REPAIR_LIMIT_MAX } from "@fluncle/contracts/orpc";
 
-import { adminApiPost } from "../api";
+import { type AdminContractResponse, adminContractRequest } from "../admin-contract-api";
 
-export type OperationReceiptOutcome =
-  | "committed"
-  | "conflict"
-  | "cutover-disabled"
-  | "in-progress"
-  | "not-found"
-  | "rejected"
-  | "safely-retryable";
+type OperationReceiptSummary = AdminContractResponse<"get_operation_receipt">["receipt"];
 
-export type OperationReceiptSummary = {
-  createdAt: string | null;
-  operationId: string | null;
-  outcome: OperationReceiptOutcome;
-  resultIdentity: string | null;
-  state: "accepted" | "committed" | "rejected" | null;
-  terminalAt: string | null;
-  updatedAt: string | null;
-};
-
-export type OperationReceiptResponse = {
-  ok: true;
-  receipt: OperationReceiptSummary;
-};
-
-export type OperationReceiptRepairResponse = {
-  ok: true;
-  repaired: number;
-  scanned: number;
-};
-
-export async function getOperationReceiptCommand(
-  operationKey: string,
-): Promise<OperationReceiptResponse> {
-  return adminApiPost<OperationReceiptResponse>("/api/v1/admin/operation-receipts/inspect", {
+export async function getOperationReceiptCommand(operationKey: string) {
+  return adminContractRequest("get_operation_receipt", {
     operationKey,
   });
 }
@@ -43,19 +13,16 @@ export async function getOperationReceiptCommand(
 export async function repairOperationReceiptsCommand(input: {
   limit: number;
   staleBefore: string;
-}): Promise<OperationReceiptRepairResponse> {
-  return adminApiPost<OperationReceiptRepairResponse>(
-    "/api/v1/admin/operation-receipts/reconcile",
-    input,
-  );
+}) {
+  return adminContractRequest("reconcile_operation_receipts", input);
 }
 
 export async function reconcileOperationReceiptCommand(input: {
   operationId: string;
   operationKey: string;
   requestDigest: string;
-}): Promise<OperationReceiptResponse> {
-  return adminApiPost<OperationReceiptResponse>("/api/v1/admin/operation-receipts/resolve", input);
+}) {
+  return adminContractRequest("resolve_operation_receipt", input);
 }
 
 export function parseOperationReceiptRepairLimit(value: string): number {

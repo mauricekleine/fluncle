@@ -1,25 +1,8 @@
-import { adminApiPost } from "../api";
+import { adminContractRequest, type AdminContractResponse } from "../admin-contract-api";
 
 export type CoverMastersKind = "album" | "artist";
 
-export type CoverMastersBackfillResult = {
-  dryRun: boolean;
-  failed: Array<{ error: string; slug: string }>;
-  failedCount: number;
-  kind: CoverMastersKind;
-
-  nextCursor: string | null;
-
-  none: string[];
-  noneCount: number;
-  ok: boolean;
-  rateLimited: boolean;
-
-  requeued?: string[];
-  requeuedCount?: number;
-  resolved: string[];
-  resolvedCount: number;
-};
+export type CoverMastersBackfillResult = AdminContractResponse<"backfill_cover_masters">;
 
 export async function backfillCoverMastersCommand(
   kind: CoverMastersKind,
@@ -28,17 +11,13 @@ export async function backfillCoverMastersCommand(
   cursor?: string,
   retryNone = false,
 ): Promise<CoverMastersBackfillResult> {
-  const params = new URLSearchParams({ dryRun: String(dryRun), kind, limit: String(limit) });
-
-  if (cursor) {
-    params.set("cursor", cursor);
-  }
-
-  if (retryNone) {
-    params.set("retry", "none");
-  }
-
-  return adminApiPost<CoverMastersBackfillResult>(
-    `/api/v1/admin/backfill/cover-masters?${params.toString()}`,
-  );
+  return adminContractRequest("backfill_cover_masters", {
+    query: {
+      dryRun: String(dryRun),
+      kind,
+      limit: String(limit),
+      ...(cursor ? { cursor } : {}),
+      retry: retryNone ? "none" : undefined,
+    },
+  });
 }

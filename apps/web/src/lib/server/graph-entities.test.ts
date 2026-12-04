@@ -24,6 +24,7 @@ import {
 import { listArtistsHubPage, listArtistsMissingBio, upsertTrackArtists } from "./artists";
 import { flattenArtistGroups, listLabelCatalogue } from "./catalogue-groups";
 import { readClientProperty } from "./db";
+import { LONG_FORM_MS } from "../catalogue-eligibility";
 import { createIntegrationDb, syncHubCounts } from "./integration-db";
 import { getGraphPreview } from "./graph-preview";
 import {
@@ -41,6 +42,7 @@ async function seedTrack(options: {
   album: null | string;
   dismissedAt?: string;
   duplicateOfTrackId?: string;
+  durationMs?: number;
   isrc?: string;
   label: null | string;
   logId?: string;
@@ -53,6 +55,7 @@ async function seedTrack(options: {
       options.trackId,
       options.title,
       '["Artist"]',
+      options.durationMs ?? 0,
       options.album,
       options.label,
       options.spotifyUrl === undefined ? "https://open.spotify.com/track/x" : options.spotifyUrl,
@@ -63,7 +66,7 @@ async function seedTrack(options: {
     sql: `insert into tracks
             (track_id, title, artists_json, spotify_uri, duration_ms, album, label,
              spotify_url, isrc, duplicate_of_track_id, dismissed_at)
-          values (?, ?, ?, 'uri', 0, ?, ?, ?, ?, ?, ?)`,
+          values (?, ?, ?, 'uri', ?, ?, ?, ?, ?, ?, ?)`,
   });
 
   if (options.logId) {
@@ -349,6 +352,69 @@ describe("the deploy-time bulk stamps credit the maintained hub counters", () =>
     await backfillAlbums(db);
 
     expect(await counts("albums", "wormhole")).toEqual({ certified: 1, renderable: 3 });
+  });
+
+  it("credits renderable only for publicly visible tracks, as the reconcile sweep counts them", async () => {
+    await seedTrack({
+      album: "Wormhole",
+      label: "Hospital Records",
+      logId: "001.1.1A",
+      title: "Cert",
+      trackId: "hc-vis-1",
+    });
+    await seedTrack({
+      album: "Wormhole",
+      label: "Hospital Records",
+      title: "Deep",
+      trackId: "hc-vis-2",
+    });
+    await seedTrack({
+      album: "Wormhole",
+      durationMs: LONG_FORM_MS,
+      label: "Hospital Records",
+      title: "Continuous Mix",
+      trackId: "hc-vis-3",
+    });
+
+    await backfillLabels(db);
+    await backfillAlbums(db);
+
+    const stamped = await db.execute(
+      `select count(*) as n from tracks where track_id like 'hc-vis-%' and label_id is not null and album_id is not null`,
+    );
+
+    expect(Number(stamped.rows[0]?.n)).toBe(3);
+    expect(await counts("labels", "hospital-records")).toEqual({ certified: 1, renderable: 2 });
+    expect(await counts("albums", "wormhole")).toEqual({ certified: 1, renderable: 2 });
+  });
+
+  it("stamps an all-hidden spelling without crediting renderable", async () => {
+    await seedTrack({
+      album: "Wormhole",
+      label: "Hospital Records",
+      logId: "001.1.1A",
+      title: "Cert",
+      trackId: "hc-hid-1",
+    });
+    await seedTrack({
+      album: "WORMHOLE",
+      durationMs: LONG_FORM_MS,
+      label: "HOSPITAL RECORDS",
+      title: "Continuous Mix",
+      trackId: "hc-hid-2",
+    });
+
+    await backfillLabels(db);
+    await backfillAlbums(db);
+
+    const stamped = await db.execute(
+      `select label_id, album_id from tracks where track_id = 'hc-hid-2'`,
+    );
+
+    expect(stamped.rows[0]?.label_id).toBeTypeOf("string");
+    expect(stamped.rows[0]?.album_id).toBeTypeOf("string");
+    expect(await counts("labels", "hospital-records")).toEqual({ certified: 1, renderable: 1 });
+    expect(await counts("albums", "wormhole")).toEqual({ certified: 1, renderable: 1 });
   });
 
   it("credits ONCE when two spellings trim to the same string — the zero-row census skips", async () => {

@@ -1,5 +1,4 @@
-import { type PublishTrackResult } from "@fluncle/contracts";
-import { adminApiPost } from "../api";
+import { adminContractRequest, type AdminContractResponse } from "../admin-contract-api";
 
 type AddOptions = {
   note?: string;
@@ -7,13 +6,13 @@ type AddOptions = {
   json?: boolean;
 };
 
-export type AddCommandResult = PublishTrackResult;
+export type AddCommandResult = Omit<AdminContractResponse<"publish_track">, "ok">;
 
 export async function addCommand(
   spotifyUrl: string,
   options: AddOptions,
 ): Promise<AddCommandResult> {
-  const result = await adminApiPost<AddCommandResult>("/api/v1/admin/tracks", {
+  const result = await adminContractRequest("publish_track", {
     dryRun: options.dryRun,
     note: options.note,
     spotifyUrl,

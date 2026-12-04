@@ -1,21 +1,21 @@
 import { type VectorServingStatus } from "@fluncle/contracts/orpc";
 
-import { adminApiGet, adminApiPut } from "../api";
+import { adminContractRequest, type AdminContractResponse } from "../admin-contract-api";
 
 export type VectorTarget = "tracks";
-export type VectorServingResponse = { ok: true; status: VectorServingStatus };
+export type VectorServingResponse = AdminContractResponse<"get_vector_serving">;
 
 export async function getVectorServingCommand(
-  target: VectorTarget,
+  _target: VectorTarget,
 ): Promise<VectorServingResponse> {
-  return adminApiGet<VectorServingResponse>(`/api/v1/admin/vectors/${target}/serving`);
+  return adminContractRequest("get_vector_serving", undefined);
 }
 
 export async function setVectorServingCommand(input: {
   enabled: boolean;
   target: VectorTarget;
 }): Promise<VectorServingResponse> {
-  return adminApiPut<VectorServingResponse>(`/api/v1/admin/vectors/${input.target}/serving`, {
+  return adminContractRequest("set_vector_serving", {
     enabled: input.enabled,
   });
 }

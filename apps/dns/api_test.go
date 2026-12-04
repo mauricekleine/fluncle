@@ -460,3 +460,26 @@ func TestLiveStatus_RespectsTheOutboundBudget(t *testing.T) {
 		t.Fatalf("outbound requests = %d, want 1 (the budget did not bind)", n)
 	}
 }
+
+func TestLatestSkipsMixtapes(t *testing.T) {
+	for _, tc := range []struct {
+		name, rows string
+		found      bool
+	}{
+		{"track after mixtape", `{"type":"mixtape","title":"Mix","artists":["Fluncle"],"externalUrls":{},"memberCount":0,"members":[],"status":"published"},{"trackId":"track","logId":"001","title":"Tune","artists":["Artist"]}`, true},
+		{"only mixtapes", `{"type":"mixtape","title":"Mix","artists":["Fluncle"],"externalUrls":{},"memberCount":0,"members":[],"status":"published"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, `{"tracks":[%s]}`, tc.rows) }))
+			defer server.Close()
+			got, err := newAPIClient(testConfig(server.URL)).fetchLatest()
+			if tc.found {
+				if err != nil || got.LogID != "001" {
+					t.Fatalf("got %v, %v", got, err)
+				}
+			} else if !errors.Is(err, errNotFound) {
+				t.Fatalf("got %v, %v", got, err)
+			}
+		})
+	}
+}

@@ -30,11 +30,7 @@ vi.mock("./spotify", () => ({
       return Promise.reject(new Error("spotify down"));
     }
 
-    if (path === "/me") {
-      return Promise.resolve(new Response(JSON.stringify({ id: "fluncle" })));
-    }
-
-    if (path.startsWith("/users/fluncle/playlists")) {
+    if (path === "/me/playlists" && init?.method === "POST") {
       return Promise.resolve(new Response(JSON.stringify({ id: "pl-telescope" })));
     }
 
@@ -87,8 +83,12 @@ describe("syncTelescopePlaylist", () => {
       "spotify:track:1111111111111111111111,spotify:track:2222222222222222222222",
     );
 
-    const create = spotifyCalls.find((call) => call.path === "/users/fluncle/playlists");
-    expect(create).toBeDefined();
+    const creates = spotifyCalls.filter(
+      (call) => call.path === "/me/playlists" && call.init?.method === "POST",
+    );
+    expect(creates).toHaveLength(1);
+    expect(spotifyCalls.some((call) => call.path === "/me")).toBe(false);
+    const create = creates[0];
     expect(JSON.parse((create?.init?.body as string) ?? "{}")).toMatchObject({ public: false });
 
     const put = spotifyCalls.find((call) => call.init?.method === "PUT");
@@ -127,6 +127,7 @@ describe("syncTelescopePlaylist", () => {
 
     expect(result).toMatchObject({ changed: true, ok: true });
     expect(spotifyCalls.some((call) => call.init?.method === "PUT")).toBe(true);
+    expect(spotifyCalls.some((call) => call.path === "/me/playlists")).toBe(false);
   });
 
   it("an anchor-less row never reaches the playlist", async () => {

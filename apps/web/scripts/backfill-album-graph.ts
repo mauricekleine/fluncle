@@ -5,6 +5,7 @@ import { REMOTE_DB_CONCURRENCY } from "../src/lib/database-concurrency";
 import { slugify } from "@fluncle/contracts/util/galaxy-slug";
 import { randomUUID } from "node:crypto";
 
+import { publicTrackWhere } from "../src/db/public-track-visibility";
 import { hubCountDeltaStatement } from "../src/lib/server/hub-counts";
 import {
   batchDueWorkSourceMutation,
@@ -103,16 +104,18 @@ export async function linkTracksToAlbums(client: Client): Promise<number> {
 
     const census = await client.execute({
       args: [raw],
-      sql: `select count(*) as n, sum(case when is_catalogue = 0 then 1 else 0 end) as cert
+      sql: `select count(*) as n,
+                   sum(case when ${publicTrackWhere("tracks")} then 1 else 0 end) as renderable,
+                   sum(case when is_catalogue = 0 then 1 else 0 end) as cert
             from tracks
             where album_id is null and trim(album) = ?`,
     });
-    const renderable = Number(census.rows[0]?.n ?? 0);
 
-    if (renderable === 0) {
+    if (Number(census.rows[0]?.n ?? 0) === 0) {
       continue;
     }
 
+    const renderable = Number(census.rows[0]?.renderable ?? 0);
     const certified = Number(census.rows[0]?.cert ?? 0);
 
     const results = await client.batch(

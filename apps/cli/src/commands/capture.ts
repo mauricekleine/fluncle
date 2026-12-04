@@ -1,8 +1,8 @@
-import { type CaptureBudgetResponse, type CaptureBudgetState } from "@fluncle/contracts";
-import { adminApiGet, adminApiPut } from "../api";
+import { type CaptureBudgetState } from "@fluncle/contracts";
+import { adminContractRequest } from "../admin-contract-api";
 
 export async function captureBudgetCommand(): Promise<CaptureBudgetState> {
-  return adminApiGet<CaptureBudgetResponse>("/api/v1/admin/catalogue/capture-budget");
+  return adminContractRequest("get_capture_budget", {});
 }
 
 export async function setCaptureBudgetCommand(input: {
@@ -10,5 +10,5 @@ export async function setCaptureBudgetCommand(input: {
   dailyTracks?: number;
   paused?: boolean;
 }): Promise<CaptureBudgetState> {
-  return adminApiPut<CaptureBudgetResponse>("/api/v1/admin/catalogue/capture-budget", input);
+  return adminContractRequest("set_capture_budget", input);
 }
