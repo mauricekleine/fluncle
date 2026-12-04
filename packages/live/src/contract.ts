@@ -89,6 +89,7 @@ export type ShowState = {
   operatorControl?: {
     authorized: boolean;
     blackoutRev: number;
+    instanceId?: string;
     intensityRev: number;
     rev: number;
   };

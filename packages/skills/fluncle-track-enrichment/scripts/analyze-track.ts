@@ -91,12 +91,12 @@ function remixTokenGroups(value: string): Set<string>[] {
     const group = new Set(bareTokens);
     const isBareMarker = bareTokens.every((t) => VERSION_STOPWORDS.has(t) || REMIX_MARKER.test(t));
     if (isBareMarker) {
-      for (const match of tail.matchAll(/[([]([^)\]]*?)[)\]]/g)) {
-        const inner = match[1] ?? "";
-        if (!VERSION_MARKER.test(inner) && !FEAT_MARKER.test(inner)) {
-          for (const token of titleTokens(inner)) {
-            group.add(token);
-          }
+      const credit = [...tail.matchAll(/[([]([^)\]]*?)[)\]]/g)]
+        .map((match) => match[1] ?? "")
+        .find((inner) => !FEAT_MARKER.test(inner));
+      if (credit !== undefined && !VERSION_MARKER.test(credit)) {
+        for (const token of titleTokens(credit)) {
+          group.add(token);
         }
       }
     }

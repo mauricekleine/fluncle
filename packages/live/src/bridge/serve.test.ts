@@ -192,6 +192,7 @@ describe("operator authorization boundary (LAN peer blackout/intensity protectio
     expect(snap.operatorControl).toEqual({
       authorized: true,
       blackoutRev: 1,
+      instanceId: expect.any(String),
       intensityRev: 0,
       rev: 1,
     });

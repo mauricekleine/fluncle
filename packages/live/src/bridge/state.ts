@@ -30,11 +30,12 @@ export function createShowState(
   plan: PlanEntry[],
   fingerprints: Fingerprint[],
   config: Partial<MatcherConfig> = {},
-  options: { operatorAuthorized?: boolean } = {},
+  options: { instanceId?: string; operatorAuthorized?: boolean } = {},
 ) {
   const matcher = new PlanMatcher(fingerprints, config);
   const matcherReady = fingerprints.some((f) => f.frames !== null);
   const operatorAuthorized = options.operatorAuthorized === true;
+  const instanceId = options.instanceId ?? crypto.randomUUID();
 
   let seq = 0;
   let blackoutRev = 0;
@@ -131,6 +132,7 @@ export function createShowState(
       operatorControl: {
         authorized: operatorAuthorized,
         blackoutRev,
+        instanceId,
         intensityRev,
         rev: blackoutRev + intensityRev,
       },
