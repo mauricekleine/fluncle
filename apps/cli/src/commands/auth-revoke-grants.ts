@@ -1,10 +1,7 @@
-import { type RevokeAdminGrantsResponse } from "@fluncle/contracts";
-import { adminApiPost } from "../api";
+import { adminContractRequest } from "../admin-contract-api";
 
 export async function authRevokeGrantsCommand(options: { json?: boolean } = {}): Promise<void> {
-  const response = await adminApiPost<RevokeAdminGrantsResponse>(
-    "/api/v1/admin/auth/revoke-grants",
-  );
+  const response = await adminContractRequest("revoke_admin_grants", undefined);
 
   if (options.json) {
     console.log(JSON.stringify(response, null, 2));

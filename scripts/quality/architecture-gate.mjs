@@ -5,6 +5,13 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { repositoryRoot } from "./classifier.mjs";
 
+const FALLOW_CONFIG_PATH = ".fallowrc.json";
+const ZONES_WITHOUT_IMPORT_RULES = new Set([
+  "web-and-hermes-tests",
+  "web-scripts",
+  "video-pipeline",
+]);
+
 const CYCLE_BASELINE_PATH = "scripts/quality/cycle-baseline.json";
 
 const CYCLE_KINDS = ["circular_dependencies", "re_export_cycles", "package_cycles"];
@@ -14,6 +21,18 @@ const VIOLATION_KINDS = [
   "boundary_call_violations",
   "policy_violations",
 ];
+
+function findZonesWithoutImportRules(root) {
+  const path = join(root, FALLOW_CONFIG_PATH);
+  if (!existsSync(path)) {
+    return [];
+  }
+  const { boundaries } = JSON.parse(readFileSync(path, "utf8"));
+  const ruleSources = new Set(boundaries?.rules?.map((rule) => rule.from));
+  return (boundaries?.zones ?? []).filter(
+    (zone) => !ruleSources.has(zone.name) && !ZONES_WITHOUT_IMPORT_RULES.has(zone.name),
+  );
+}
 
 function readCycleBaseline(root) {
   const path = join(root, CYCLE_BASELINE_PATH);
@@ -90,6 +109,15 @@ export function runArchitectureGate(
     process.stdout.write(text);
   },
 ) {
+  const missingRules = findZonesWithoutImportRules(root);
+  if (missingRules.length > 0) {
+    for (const zone of missingRules) {
+      write(
+        `${FALLOW_CONFIG_PATH}: zone "${zone.name}" has no import rule; add a boundaries.rules entry with from: "${zone.name}"\n`,
+      );
+    }
+    return 1;
+  }
   const baseline = readCycleBaseline(root);
   const result = evaluateArchitecture(runFallow(root), baseline);
   const lines = formatArchitectureResult(result);

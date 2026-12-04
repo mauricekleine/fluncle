@@ -1,15 +1,10 @@
-import {
-  type MixtapeMember,
-  type MixtapeRequestBody,
-  type MixtapeSocialShowResponse,
-  type MixtapeUpdateResponse,
-  type MixtapesResponse,
-} from "@fluncle/contracts";
+import { type MixtapeMember, type MixtapeRequestBody } from "@fluncle/contracts";
 import { parseDuration } from "@fluncle/contracts/util";
-import { adminApiGet, adminApiPatch, publicApiGet } from "../api";
+import { adminContractRequest, type AdminContractResponse } from "../admin-contract-api";
 import { type MixtapeListItem, mixtapeGetCommand, mixtapeListCommand } from "./mixtape-api";
 import { CliError } from "../output";
 
+export { mixtapesCommand } from "./public-mixtapes";
 export { mixtapeGetCommand, mixtapeListCommand };
 export type { MixtapeListItem };
 
@@ -23,20 +18,11 @@ export type MixtapeUpdateOptions = {
   soundcloudUrl?: string;
 };
 
-export async function mixtapesCommand(): Promise<MixtapeListItem[]> {
-  const response = await publicApiGet<MixtapesResponse>("/api/v1/mixtapes");
-
-  return response.mixtapes;
-}
-
 export async function mixtapeUpdateCommand(
   id: string,
   options: MixtapeUpdateOptions,
-): Promise<MixtapeUpdateResponse> {
-  return adminApiPatch<MixtapeUpdateResponse>(
-    `/api/v1/admin/mixtapes/${encodeURIComponent(id)}`,
-    buildBody(options),
-  );
+): Promise<AdminContractResponse<"update_mixtape">> {
+  return adminContractRequest("update_mixtape", { mixtapeId: id, ...buildBody(options) });
 }
 
 export type MixtapeDistributeOptions = {
@@ -166,9 +152,7 @@ export async function mixtapeResyncCommand(
   let doMixcloud = Boolean(options.mixcloud);
 
   if (!explicit) {
-    const social = await adminApiGet<MixtapeSocialShowResponse>(
-      `/api/v1/admin/mixtapes/${encodeURIComponent(mixtapeId)}/social`,
-    );
+    const social = await adminContractRequest("get_mixtape_social", { mixtapeId });
     const platforms = new Set(social.posts.map((post) => post.platform));
     doYoutube = platforms.has("youtube");
     doMixcloud = platforms.has("mixcloud");

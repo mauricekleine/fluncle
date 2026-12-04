@@ -3,29 +3,10 @@ import {
   ARTIFACT_COMPACTION_API_MAX_LIMIT,
   ARTIFACT_SNAPSHOT_API_MAX_LIMIT,
   ARTIFACT_SUPPORTED_CONTRACTS,
-  type ArtifactChangePage,
-  type ArtifactCompactionResult,
-  type ArtifactConsumerStatus,
   type ArtifactContract,
-  type ArtifactRebuildCheckpoint,
-  type ArtifactSnapshotPage,
   type ArtifactStream,
 } from "@fluncle/contracts/orpc";
-import { adminApiGet, adminApiPost } from "../api";
-
-type ConsumerResponse = {
-  consumer: ArtifactConsumerStatus;
-  ok: true;
-};
-
-type RebuildCheckpointResponse = {
-  checkpoint: ArtifactRebuildCheckpoint;
-  ok: true;
-};
-
-function consumerPath(consumerId: string): string {
-  return `/api/v1/admin/artifacts/consumers/${encodeURIComponent(consumerId)}`;
-}
+import { adminContractRequest } from "../admin-contract-api";
 
 export {
   ARTIFACT_CHANGE_API_MAX_LIMIT,
@@ -101,12 +82,12 @@ export function parseArtifactInteger(
 export async function registerArtifactConsumerCommand(input: {
   consumerId: string;
   contracts: ArtifactContract[];
-}): Promise<ConsumerResponse> {
-  return adminApiPost<ConsumerResponse>("/api/v1/admin/artifacts/consumers", input);
+}) {
+  return adminContractRequest("register_artifact_consumer", input);
 }
 
-export async function getArtifactConsumerCommand(consumerId: string): Promise<ConsumerResponse> {
-  return adminApiGet<ConsumerResponse>(consumerPath(consumerId));
+export async function getArtifactConsumerCommand(consumerId: string) {
+  return adminContractRequest("get_artifact_consumer", { consumerId });
 }
 
 export async function listArtifactSnapshotCommand(input: {
@@ -114,17 +95,13 @@ export async function listArtifactSnapshotCommand(input: {
   limit: number;
   stream: ArtifactStream;
   streamVersion: number;
-}): Promise<ArtifactSnapshotPage> {
-  const params = new URLSearchParams({
+}) {
+  return adminContractRequest("list_artifact_snapshot", {
     consumerId: input.consumerId,
     limit: String(input.limit),
     stream: input.stream,
     streamVersion: String(input.streamVersion),
   });
-
-  return adminApiGet<ArtifactSnapshotPage>(
-    `/api/v1/admin/artifacts/snapshots?${params.toString()}`,
-  );
 }
 
 export async function checkpointArtifactRebuildCommand(input: {
@@ -136,29 +113,19 @@ export async function checkpointArtifactRebuildCommand(input: {
   pageLimit: number;
   stream: ArtifactStream;
   streamVersion: number;
-}): Promise<RebuildCheckpointResponse> {
-  return adminApiPost<RebuildCheckpointResponse>(
-    `${consumerPath(input.consumerId)}/rebuilds/${encodeURIComponent(input.stream)}/checkpoint`,
-    input,
-  );
+}) {
+  return adminContractRequest("checkpoint_artifact_rebuild", input);
 }
 
-export async function activateArtifactConsumerCommand(
-  consumerId: string,
-): Promise<ConsumerResponse> {
-  return adminApiPost<ConsumerResponse>(`${consumerPath(consumerId)}/activate`, { consumerId });
+export async function activateArtifactConsumerCommand(consumerId: string) {
+  return adminContractRequest("activate_artifact_consumer", { consumerId });
 }
 
-export async function listArtifactChangesCommand(input: {
-  consumerId: string;
-  limit: number;
-}): Promise<ArtifactChangePage> {
-  const params = new URLSearchParams({
+export async function listArtifactChangesCommand(input: { consumerId: string; limit: number }) {
+  return adminContractRequest("list_artifact_changes", {
     consumerId: input.consumerId,
     limit: String(input.limit),
   });
-
-  return adminApiGet<ArtifactChangePage>(`/api/v1/admin/artifacts/changes?${params.toString()}`);
 }
 
 export async function acknowledgeArtifactChangesCommand(input: {
@@ -167,20 +134,16 @@ export async function acknowledgeArtifactChangesCommand(input: {
   eventCount: number;
   fromSeq: number;
   throughSeq: number;
-}): Promise<ConsumerResponse> {
-  return adminApiPost<ConsumerResponse>(`${consumerPath(input.consumerId)}/checkpoint`, input);
+}) {
+  return adminContractRequest("acknowledge_artifact_changes", input);
 }
 
-export async function inactivateArtifactConsumerCommand(
-  consumerId: string,
-): Promise<ConsumerResponse> {
-  return adminApiPost<ConsumerResponse>(`${consumerPath(consumerId)}/inactivate`, { consumerId });
+export async function inactivateArtifactConsumerCommand(consumerId: string) {
+  return adminContractRequest("inactivate_artifact_consumer", { consumerId });
 }
 
-export async function compactArtifactChangesCommand(
-  limit: number,
-): Promise<ArtifactCompactionResult> {
-  return adminApiPost<ArtifactCompactionResult>("/api/v1/admin/artifacts/changes/compact", {
+export async function compactArtifactChangesCommand(limit: number) {
+  return adminContractRequest("compact_artifact_changes", {
     limit,
   });
 }

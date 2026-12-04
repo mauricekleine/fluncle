@@ -1,6 +1,10 @@
 import { type CatalogueResponse, type CatalogueTrackItem } from "@fluncle/contracts";
 import { CatalogueLensSchema } from "@fluncle/contracts/orpc";
-import { adminApiGet, adminApiPost, adminApiPut } from "../api";
+import {
+  type AdminContractInput,
+  type AdminContractResponse,
+  adminContractRequest,
+} from "../admin-contract-api";
 import { CliError } from "../output";
 
 export type { CatalogueTrackItem };
@@ -26,11 +30,7 @@ export async function catalogueRankCommand(options: {
 }> {
   const limit = options.limit ? Number.parseInt(options.limit, 10) : undefined;
 
-  const response = await adminApiPost<{
-    ok: true;
-    summary: RankCatalogueSummary;
-    telescope?: TelescopeSyncOutcome;
-  }>("/api/v1/admin/catalogue/rank", {
+  const response = await adminContractRequest("rank_catalogue", {
     ...(limit ? { limit } : {}),
     ...(options.countRemaining ? { countRemaining: true } : {}),
   });
@@ -51,10 +51,7 @@ export type RecordDemandSummary = {
 };
 
 export async function catalogueDemandCommand(): Promise<RecordDemandSummary> {
-  const response = await adminApiPost<{ ok: true; summary: RecordDemandSummary }>(
-    "/api/v1/admin/catalogue/demand",
-    {},
-  );
+  const response = await adminContractRequest("record_demand", {});
 
   return response.summary;
 }
@@ -76,19 +73,14 @@ export async function catalogueListCommand(options: {
     );
   }
 
-  const params = new URLSearchParams();
-
-  params.set("lens", lens.data);
-
-  if (options.limit) {
-    params.set("limit", options.limit);
-  }
-
-  return adminApiGet<CatalogueResponse>(`/api/v1/admin/catalogue?${params.toString()}`);
+  return adminContractRequest("list_catalogue_tracks", {
+    lens: lens.data,
+    limit: options.limit || undefined,
+  });
 }
 
 export async function clearWrongAudioCommand(trackId: string): Promise<{ cleared: boolean }> {
-  return adminApiPost<{ cleared: boolean; ok: true }>("/api/v1/admin/catalogue/wrong-audio/clear", {
+  return adminContractRequest("clear_wrong_audio", {
     trackId,
   });
 }
@@ -97,30 +89,21 @@ export async function requeueUnmatchedCommand(): Promise<{
   requeued: number;
   skippedVetoed: number;
 }> {
-  return adminApiPost<{ ok: true; requeued: number; skippedVetoed: number }>(
-    "/api/v1/admin/catalogue/captures/requeue-unmatched",
-    {},
-  );
+  return adminContractRequest("requeue_unmatched_captures", {});
 }
 
 export async function requeueAnchorCommand(
   trackIds: string[],
   clearPaid = false,
 ): Promise<{ paidCleared: number; requeued: number }> {
-  return adminApiPost<{ ok: true; paidCleared: number; requeued: number }>(
-    "/api/v1/admin/catalogue/anchor/requeue",
-    { clearPaid, trackIds },
-  );
+  return adminContractRequest("requeue_anchor", { clearPaid, trackIds });
 }
 
 export async function requeueIsrcRecoveryCommand(input: {
   dryRun: boolean;
   since: string;
 }): Promise<{ dryRun: boolean; matched: number; requeued: number }> {
-  return adminApiPost<{ dryRun: boolean; matched: number; ok: true; requeued: number }>(
-    "/api/v1/admin/catalogue/isrc-recovery/requeue",
-    input,
-  );
+  return adminContractRequest("requeue_isrc_recovery", input);
 }
 
 export type AnchorApifyBudgetState = {
@@ -161,39 +144,34 @@ export async function setSpotifyConsumerBudgetCommand(
   consumer: SpotifyBudgetConsumer,
   dailyBudget: number,
 ): Promise<{ ok: true }> {
-  return adminApiPut<{ ok: true }>("/api/v1/admin/catalogue/spotify-budget", {
+  return adminContractRequest("set_spotify_consumer_budget", {
     consumer,
     dailyBudget,
   });
 }
 
 export async function anchorApifyBudgetCommand(): Promise<AnchorApifyBudgetState> {
-  return adminApiGet<AnchorApifyBudgetState & { ok: true }>(
-    "/api/v1/admin/catalogue/anchor/apify-budget",
-  );
+  return adminContractRequest("get_anchor_apify_budget", {});
 }
 
 export async function setAnchorApifyBudgetCommand(
   dailyRows: number,
 ): Promise<AnchorApifyBudgetState> {
-  return adminApiPut<AnchorApifyBudgetState & { ok: true }>(
-    "/api/v1/admin/catalogue/anchor/apify-budget",
-    { dailyRows },
-  );
+  return adminContractRequest("set_anchor_apify_budget", { dailyRows });
 }
 
 export async function anchorBreakerCommand(): Promise<AnchorBreakerState> {
-  return adminApiGet<AnchorBreakerState & { ok: true }>("/api/v1/admin/catalogue/anchor/breaker");
+  return adminContractRequest("get_spotify_anchor_breaker", {});
 }
 
 export async function forceCaptureCommand(trackId: string): Promise<{ forced: boolean }> {
-  return adminApiPost<{ forced: boolean; ok: true }>("/api/v1/admin/catalogue/force-capture", {
+  return adminContractRequest("force_capture", {
     trackId,
   });
 }
 
 export async function flagWrongAudioCommand(trackId: string): Promise<{ flagged: boolean }> {
-  return adminApiPost<{ flagged: boolean; ok: true }>("/api/v1/admin/catalogue/wrong-audio/flag", {
+  return adminContractRequest("flag_wrong_audio", {
     trackId,
   });
 }
@@ -202,7 +180,7 @@ export async function certifyTrackCommand(
   trackId: string,
   note?: string,
 ): Promise<{ logId: string }> {
-  return adminApiPost<{ logId: string; ok: true }>("/api/v1/admin/catalogue/certify", {
+  return adminContractRequest("certify_track", {
     ...(note ? { note } : {}),
     trackId,
   });
@@ -212,7 +190,7 @@ export async function setTrackDismissedCommand(
   trackId: string,
   dismissed: boolean,
 ): Promise<{ changed: boolean }> {
-  return adminApiPut<{ changed: boolean; ok: true }>("/api/v1/admin/catalogue/dismissed", {
+  return adminContractRequest("set_track_dismissed", {
     dismissed,
     trackId,
   });
@@ -231,86 +209,53 @@ export type CaptureVerifyItem = {
 export async function listUnverifiedCapturesCommand(options: {
   limit?: string;
 }): Promise<{ tracks: CaptureVerifyItem[] }> {
-  const params = new URLSearchParams();
-
-  if (options.limit) {
-    params.set("limit", options.limit);
-  }
-
-  return adminApiGet<{ ok: true; tracks: CaptureVerifyItem[] }>(
-    `/api/v1/admin/catalogue/captures/unverified?${params.toString()}`,
-  );
+  return adminContractRequest("list_unverified_captures", { limit: options.limit || undefined });
 }
 
 export async function verifyCaptureCommand(
   trackId: string,
   verdict: "match" | "mismatch" | "no-preview",
 ): Promise<{ action: string }> {
-  return adminApiPost<{ action: string; ok: true }>("/api/v1/admin/catalogue/captures/verify", {
+  return adminContractRequest("verify_capture", {
     trackId,
     verdict,
   });
 }
 
-export type CrawlPassResult = {
-  dryRun: boolean;
-  expanded: number;
-  failed: number;
-  frontierPending: number;
-  labelsDiscovered: string[];
-  maxHop: number;
-  nodesEnqueued: number;
-  ok: boolean;
+export type CrawlPassResult = Extract<
+  AdminContractResponse<"crawl_catalogue">,
+  { dryRun: boolean }
+>;
 
-  rateLimited: boolean;
-
-  releasesRearmed: number;
-  seeded: number;
-
-  seedsRearmed: number;
-  tracksFound: number;
-  tracksSkipped: number;
-  tracksWritten: number;
-};
-
-export type CrawlStatusResult = {
-  anchorsPending: number;
-  catalogueTracks: number;
-  frontier: { done: number; failed: number; pending: number; skipped: number };
-  frontierByKind: { artist: number; label: number; release: number };
-  labelsUndecided: number;
-  ok: boolean;
-  seedLabels: string[];
-
-  storablePending: number;
-
-  undecidedLabelsQueued: number;
-
-  unstorablePending: number;
-};
+export type CrawlStatusResult = Extract<
+  AdminContractResponse<"get_crawl_status">,
+  { seedLabels: string[] }
+>;
 
 export async function crawlCatalogueCommand(
   limit: number,
   maxHop: number,
   dryRun: boolean,
 ): Promise<CrawlPassResult> {
-  const params = new URLSearchParams({ limit: String(limit), maxHop: String(maxHop) });
-
-  if (dryRun) {
-    params.set("dryRun", "true");
-  }
-
-  return adminApiPost<CrawlPassResult>(`/api/v1/admin/catalogue/crawl?${params.toString()}`);
+  return (await adminContractRequest("crawl_catalogue", {
+    query: { limit: String(limit), maxHop: String(maxHop), ...(dryRun ? { dryRun: "true" } : {}) },
+  })) as CrawlPassResult;
 }
 
-export async function crawlCataloguePhaseCommand<T>(body: unknown): Promise<T> {
-  return adminApiPost<T>("/api/v1/admin/catalogue/crawl", body);
+export async function crawlCataloguePhaseCommand(body: unknown) {
+  return adminContractRequest("crawl_catalogue", {
+    body: body as AdminContractInput<"crawl_catalogue">["body"],
+    query: {},
+  });
 }
 
-export async function commitCrawlNodesCommand<T>(body: unknown): Promise<T> {
-  return adminApiPost<T>("/api/v1/admin/catalogue/crawl/commits", body);
+export async function commitCrawlNodesCommand(body: unknown) {
+  return adminContractRequest(
+    "commit_crawl_nodes",
+    body as AdminContractInput<"commit_crawl_nodes">,
+  );
 }
 
 export async function crawlStatusCommand(): Promise<CrawlStatusResult> {
-  return adminApiGet<CrawlStatusResult>("/api/v1/admin/catalogue/crawl");
+  return (await adminContractRequest("get_crawl_status", {})) as CrawlStatusResult;
 }

@@ -244,7 +244,7 @@ RUN arch="$(uname -m)" \
        x86_64|amd64)  cpu="x64" ;; \
        *) echo "unsupported arch for the fluncle binary: $arch" >&2; exit 1 ;; \
      esac \
-  && curl -fsSL "https://github.com/mauricekleine/fluncle/releases/download/v0.293.0/fluncle-linux-${cpu}" \
+  && curl -fsSL "https://github.com/mauricekleine/fluncle/releases/download/v0.301.0/fluncle-linux-${cpu}" \
        -o /usr/local/bin/fluncle \
   && chmod 755 /usr/local/bin/fluncle
 
@@ -320,7 +320,7 @@ RUN chmod -R a+rX /opt/fonts
 # Linux managed-settings path, read whatever CLAUDE_CONFIG_DIR is, so every sweep's
 # `claude -p` gets the same settings; root-owned + world-readable so the NON-root cron
 # user reads them but cannot change them.
-RUN npm install -g @anthropic-ai/claude-code@2.1.334
+RUN npm install -g @anthropic-ai/claude-code@2.1.336
 COPY docs/agents/hermes/claude-managed-settings.d /etc/claude-code/managed-settings.d
 RUN chmod -R a+rX /etc/claude-code
 

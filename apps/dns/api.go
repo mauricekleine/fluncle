@@ -202,7 +202,7 @@ func (c *apiClient) fetchByID(id string) (*track, error) {
 // fetchLatest returns the newest finding. The API has no /latest alias, so we
 // read the default list (newest first) and take the head.
 func (c *apiClient) fetchLatest() (*track, error) {
-	u := fmt.Sprintf("%s/api/v1/findings?limit=1", c.base)
+	u := fmt.Sprintf("%s/api/v1/findings?limit=5", c.base)
 	body, status, err := c.do(u)
 	if err != nil {
 		return nil, err
@@ -214,11 +214,12 @@ func (c *apiClient) fetchLatest() (*track, error) {
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return nil, fmt.Errorf("decode latest: %w", err)
 	}
-	if len(resp.Tracks) == 0 {
-		return nil, errNotFound
+	for _, t := range resp.Tracks {
+		if t.Type != "mixtape" {
+			return &t, nil
+		}
 	}
-	t := resp.Tracks[0]
-	return &t, nil
+	return nil, errNotFound
 }
 
 // liveStatus returns the current live-set callout, reading /api/v1/status `.live`

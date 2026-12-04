@@ -715,6 +715,46 @@ describe("the read — the ranked page, and the WHY on every row", () => {
     expect((await listCatalogueTracks("dismissed")).map((track) => track.trackId)).toEqual([]);
   });
 
+  it("reads every lens from the is_catalogue mirror without probing findings per row", async () => {
+    const { listCatalogueTracks } = await import("./catalogue");
+
+    await seedCatalogue("cat-lens");
+
+    const lenses = [
+      "capture",
+      "dismissed",
+      "ear",
+      "failed",
+      "long",
+      "quarantine",
+      "unmatched",
+    ] as const;
+    const executeSpy = vi.spyOn(db, "execute");
+
+    try {
+      for (const lens of lenses) {
+        await listCatalogueTracks(lens);
+      }
+
+      const lensReads = executeSpy.mock.calls
+        .map((call) => {
+          const arg = call[0] as string | { sql: string };
+
+          return typeof arg === "string" ? arg : arg.sql;
+        })
+        .filter((sql) => sql.includes("from tracks ct"));
+
+      expect(lensReads).toHaveLength(lenses.length);
+
+      for (const sql of lensReads) {
+        expect(sql).toContain("ct.is_catalogue = 1");
+        expect(sql).not.toMatch(/\bfrom\s+findings\b/i);
+      }
+    } finally {
+      executeSpy.mockRestore();
+    }
+  });
+
   it("marks a spoken-word catalogue row hidden with its reason while keeping it out of the long lens", async () => {
     const { listCatalogueTracks } = await import("./catalogue");
 
