@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { publicTrackWhere } from "../src/db/public-track-visibility";
 import { hubCountDeltaStatement } from "../src/lib/server/hub-counts";
 import { restaleCatalogueRankByLabelStatement } from "../src/lib/server/catalogue-rank-restale";
 import {
@@ -98,16 +99,18 @@ export async function linkTracksToLabels(
 
     const census = await client.execute({
       args: [raw],
-      sql: `select count(*) as n, sum(case when is_catalogue = 0 then 1 else 0 end) as cert
+      sql: `select count(*) as n,
+                   sum(case when ${publicTrackWhere("tracks")} then 1 else 0 end) as renderable,
+                   sum(case when is_catalogue = 0 then 1 else 0 end) as cert
             from tracks
             where label_id is null and trim(label) = ?`,
     });
-    const renderable = Number(census.rows[0]?.n ?? 0);
 
-    if (renderable === 0) {
+    if (Number(census.rows[0]?.n ?? 0) === 0) {
       continue;
     }
 
+    const renderable = Number(census.rows[0]?.renderable ?? 0);
     const certified = Number(census.rows[0]?.cert ?? 0);
 
     const results = await client.batch(

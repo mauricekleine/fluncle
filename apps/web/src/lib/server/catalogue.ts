@@ -1818,7 +1818,7 @@ const CATALOGUE_SELECT = `ct.track_id, ct.title, ct.artists_json, ct.album_image
   ct.capture_verification, ct.catalogue_ranked_at, ct.duplicate_of_track_id, ct.dismissed_at,
   ct.duration_ms,
   ct.source_audio_attempted_at, (ct.source_audio_key is not null) as has_captured_audio,
-  exists (select 1 from findings f where f.track_id = ct.track_id) as has_finding`;
+  (ct.is_catalogue = 0) as has_finding`;
 
 export async function listCatalogueTracks(
   lens: CatalogueLens,
@@ -1851,7 +1851,6 @@ export async function listCatalogueTracks(
                   from tracks ct indexed by tracks_catalogue_active_track_id_idx
                   where ct.is_catalogue = 1 and ct.dismissed_at is null
                     and not (ct.duration_ms < ${LONG_FORM_MS})
-                    and not exists (select 1 from findings f where f.track_id = ct.track_id)
                   order by ct.track_id asc
                   limit ?`,
           }
