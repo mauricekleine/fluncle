@@ -60,6 +60,26 @@ describe("versionMatches (enrichment preview gate)", () => {
     expect(versionMatches("Signal (Calibre Remix)", "Signal - Remix (Noisia) [Calibre Edit]")).toBe(
       false,
     );
+    expect(versionMatches("Signal - Remix (Calibre) [Explicit]", "Signal (Calibre Remix)")).toBe(
+      true,
+    );
+    expect(versionMatches("Signal - Remix (Noisia) [Explicit]", "Signal (Calibre Remix)")).toBe(
+      false,
+    );
+  });
+
+  test("keeps the remixer credit when a feature annotation precedes it after a bare Remix marker", () => {
+    const finding = "Signal - Remix (feat. Vocalist) (Calibre)";
+    expect(versionMatches(finding, "Signal (Noisia Remix)")).toBe(false);
+    expect(versionMatches(finding, "Signal - Remix (feat. Vocalist) (Noisia)")).toBe(false);
+    expect(versionMatches(finding, "Signal (Calibre Remix)")).toBe(true);
+    expect(versionMatches(finding, "Signal - Remix (feat. Vocalist) (Calibre)")).toBe(true);
+    expect(
+      versionMatches(
+        "Signal - Remix (feat. Vocalist) (Calibre) [Explicit]",
+        "Signal (Calibre Remix)",
+      ),
+    ).toBe(true);
   });
 
   test("titleMatches rejects unrelated tracks by the same artist", () => {

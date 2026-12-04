@@ -1429,14 +1429,39 @@ function matchPrefixEntriesByLoop(
   return null;
 }
 
+function compareObservationGeneratedAt(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): number {
+  const left = a ?? "";
+  const right = b ?? "";
+  if (left === right) {
+    return 0;
+  }
+  if (left === "") {
+    return -1;
+  }
+  if (right === "") {
+    return 1;
+  }
+  const leftMs = Date.parse(left);
+  const rightMs = Date.parse(right);
+  if (Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs !== rightMs) {
+    return leftMs < rightMs ? -1 : 1;
+  }
+  return left < right ? -1 : 1;
+}
+
+function sameScheduleTiming(a: RadioScheduleEntry, b: RadioScheduleEntry): boolean {
+  return (
+    a.trackId === b.trackId && a.logId === b.logId && segmentDurationMs(a) === segmentDurationMs(b)
+  );
+}
+
 function sameScheduleEntry(a: RadioScheduleEntry, b: RadioScheduleEntry): boolean {
   return (
-    a.trackId === b.trackId &&
-    a.logId === b.logId &&
-    segmentDurationMs(a) === segmentDurationMs(b) &&
-    (a.observationGeneratedAt === undefined ||
-      b.observationGeneratedAt === undefined ||
-      a.observationGeneratedAt === b.observationGeneratedAt)
+    sameScheduleTiming(a, b) &&
+    (a.observationGeneratedAt ?? null) === (b.observationGeneratedAt ?? null)
   );
 }
 
@@ -1453,7 +1478,30 @@ function sameScheduleEntries(
   });
 }
 
-function allEntriesCompatible(
+function hasOlderObservationRevision(
+  candidateEntries: readonly RadioScheduleEntry[],
+  storedEntries: readonly RadioScheduleEntry[],
+): boolean {
+  const storedByTrackId = new Map(storedEntries.map((entry) => [entry.trackId, entry]));
+  for (const candidate of candidateEntries) {
+    const stored = storedByTrackId.get(candidate.trackId);
+    if (
+      stored !== undefined &&
+      stored.observationGeneratedAt !== undefined &&
+      stored.observationGeneratedAt !== null &&
+      candidate.observationGeneratedAt !== undefined &&
+      compareObservationGeneratedAt(
+        candidate.observationGeneratedAt,
+        stored.observationGeneratedAt,
+      ) < 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function allEntriesTimingCompatible(
   activeEntries: readonly RadioScheduleEntry[],
   liveEntries: readonly RadioScheduleEntry[],
 ): boolean {
@@ -1463,120 +1511,203 @@ function allEntriesCompatible(
   const liveByTrackId = new Map(liveEntries.map((entry) => [entry.trackId, entry]));
   return activeEntries.every((entry) => {
     const live = liveByTrackId.get(entry.trackId);
-    return live !== undefined && sameScheduleEntry(entry, live);
+    return live !== undefined && sameScheduleTiming(entry, live);
   });
+}
+
+function mergeRevisionUpdates(
+  activeEntries: readonly RadioScheduleEntry[],
+  liveEntries: readonly RadioScheduleEntry[],
+): { changed: boolean; entries: RadioScheduleEntry[] } {
+  const liveByTrackId = new Map(liveEntries.map((entry) => [entry.trackId, entry]));
+  let changed = false;
+  const entries = activeEntries.map((entry) => {
+    const live = liveByTrackId.get(entry.trackId);
+    if (
+      live !== undefined &&
+      sameScheduleTiming(entry, live) &&
+      live.observationGeneratedAt !== undefined &&
+      compareObservationGeneratedAt(live.observationGeneratedAt, entry.observationGeneratedAt) > 0
+    ) {
+      changed = true;
+      return { ...entry, observationGeneratedAt: live.observationGeneratedAt };
+    }
+    return entry;
+  });
+  return { changed, entries };
 }
 
 async function writeRadioScheduleState(
   db: Awaited<ReturnType<typeof getDb>>,
   state: StoredRadioScheduleState,
   nowMs: number,
-): Promise<void> {
+  expectedVersion?: string,
+): Promise<boolean> {
   const generatedAt = new Date(nowMs).toISOString();
-  await db.execute({
-    args: [state.active.epochMs, generatedAt, JSON.stringify(state)],
-    sql: `insert into radio_schedule (service, epoch_ms, generated_at, version)
-          values ('radio', ?, ?, ?)
-          on conflict(service) do update set
-            epoch_ms = excluded.epoch_ms,
-            generated_at = excluded.generated_at,
-            version = excluded.version`,
-  });
+  const serialized = JSON.stringify(state);
+  const result =
+    expectedVersion === undefined
+      ? await db.execute({
+          args: [state.active.epochMs, generatedAt, serialized],
+          sql: `insert into radio_schedule (service, epoch_ms, generated_at, version)
+                values ('radio', ?, ?, ?)
+                on conflict(service) do nothing`,
+        })
+      : await db.execute({
+          args: [state.active.epochMs, generatedAt, serialized, expectedVersion],
+          sql: `insert into radio_schedule (service, epoch_ms, generated_at, version)
+                values ('radio', ?, ?, ?)
+                on conflict(service) do update set
+                  epoch_ms = excluded.epoch_ms,
+                  generated_at = excluded.generated_at,
+                  version = excluded.version
+                where radio_schedule.version = ?`,
+        });
+  return result.rowsAffected !== 0;
 }
 
-export async function getRadioScheduleAnchor(
-  entries: readonly RadioScheduleEntry[],
-  nowMs: number = Date.now(),
-): Promise<RadioScheduleAnchor> {
-  const db = await getDb();
-  const stored = typedRow<RadioScheduleRow>(
-    (
-      await db.execute({
-        args: ["radio"],
-        sql: `select epoch_ms, version from radio_schedule where service = ?`,
-      })
-    ).rows,
-  );
+type RadioScheduleStep = {
+  anchor: RadioScheduleAnchor;
+  nextState?: StoredRadioScheduleState;
+};
 
-  const currentEntries = [...entries];
-  const version = radioScheduleFingerprint(currentEntries);
-  const currentLoopMs = totalLoopDurationMs(currentEntries);
-
-  const activateFresh = async (epochMs: number): Promise<RadioScheduleAnchor> => {
-    const active: StoredScheduleSnapshot = {
-      entries: currentEntries,
-      epochMs,
-      loopDurationMs: currentLoopMs,
-      version,
-    };
-    await writeRadioScheduleState(db, { active }, nowMs);
-    return { entries: active.entries, epochMs: active.epochMs, version: active.version };
+function makeFreshStep(
+  entries: RadioScheduleEntry[],
+  epochMs: number,
+  loopDurationMs: number,
+  version: string,
+): RadioScheduleStep {
+  const active: StoredScheduleSnapshot = { entries, epochMs, loopDurationMs, version };
+  return {
+    anchor: { entries: active.entries, epochMs: active.epochMs, version: active.version },
+    nextState: { active },
   };
+}
 
-  if (!stored) {
-    return activateFresh(nowMs);
-  }
-
+function hydrateStoredSchedule(
+  stored: RadioScheduleRow,
+  currentEntries: RadioScheduleEntry[],
+  version: string,
+  currentLoopMs: number,
+  nowMs: number,
+):
+  | {
+      active: StoredScheduleSnapshot;
+      dirty: boolean;
+      kind: "loaded";
+      pending?: StoredScheduleSnapshot;
+    }
+  | { kind: "done"; step: RadioScheduleStep } {
   const parsed = parseStoredSchedule(stored);
-
-  let active: StoredScheduleSnapshot;
-  let pending: StoredScheduleSnapshot | undefined;
-  let dirty = false;
-
   if (parsed.kind === "legacy") {
     if (parsed.version === version) {
-      active = {
-        entries: currentEntries,
-        epochMs: parsed.epochMs,
-        loopDurationMs: currentLoopMs,
-        version,
+      return {
+        kind: "done",
+        step: makeFreshStep(currentEntries, parsed.epochMs, currentLoopMs, version),
       };
-      await writeRadioScheduleState(db, { active }, nowMs);
-      return { entries: active.entries, epochMs: active.epochMs, version: active.version };
     }
-
     const recoveredEntries =
       parsed.loopDurationMs === null
         ? null
         : matchPrefixEntriesByLoop(currentEntries, parsed.loopDurationMs);
-
     if (!recoveredEntries || parsed.loopDurationMs === null) {
-      return activateFresh(nowMs);
+      return {
+        kind: "done",
+        step: makeFreshStep(currentEntries, nowMs, currentLoopMs, version),
+      };
     }
-
-    active = {
-      entries: recoveredEntries,
-      epochMs: parsed.epochMs,
-      loopDurationMs: parsed.loopDurationMs,
-      version: parsed.version,
+    return {
+      active: {
+        entries: recoveredEntries,
+        epochMs: parsed.epochMs,
+        loopDurationMs: parsed.loopDurationMs,
+        version: parsed.version,
+      },
+      dirty: true,
+      kind: "loaded",
     };
-    dirty = true;
-  } else {
-    active = parsed.state.active;
-    pending = parsed.state.pending;
+  }
 
-    if (pending && nowMs >= pending.epochMs) {
-      active = pending;
-      pending = undefined;
+  let active = parsed.state.active;
+  let pending = parsed.state.pending;
+  let dirty = false;
+  if (pending && nowMs >= pending.epochMs) {
+    active = pending;
+    pending = undefined;
+    dirty = true;
+  }
+  return { active, dirty, kind: "loaded", pending };
+}
+
+function resolveRadioScheduleStep(
+  stored: RadioScheduleRow | undefined,
+  currentEntries: RadioScheduleEntry[],
+  version: string,
+  currentLoopMs: number,
+  nowMs: number,
+): RadioScheduleStep {
+  if (!stored) {
+    return makeFreshStep(currentEntries, nowMs, currentLoopMs, version);
+  }
+
+  const hydrated = hydrateStoredSchedule(stored, currentEntries, version, currentLoopMs, nowMs);
+  if (hydrated.kind === "done") {
+    return hydrated.step;
+  }
+
+  let { active, dirty } = hydrated;
+  const { pending } = hydrated;
+
+  if (
+    hasOlderObservationRevision(currentEntries, active.entries) ||
+    (pending !== undefined && hasOlderObservationRevision(currentEntries, pending.entries))
+  ) {
+    return {
+      anchor: {
+        ...(pending ? { cutoverEpochMs: pending.epochMs } : {}),
+        entries: active.entries,
+        epochMs: active.epochMs,
+        version: active.version,
+      },
+      ...(dirty ? { nextState: pending ? { active, pending } : { active } } : {}),
+    };
+  }
+
+  if (sameScheduleEntries(active.entries, currentEntries)) {
+    if (active.version !== version) {
+      active = { ...active, version };
       dirty = true;
     }
+    return {
+      anchor: { entries: active.entries, epochMs: active.epochMs, version: active.version },
+      ...(pending !== undefined || dirty ? { nextState: { active } } : {}),
+    };
   }
 
-  if (active.version === version && sameScheduleEntries(active.entries, currentEntries)) {
-    if (pending !== undefined || dirty) {
-      await writeRadioScheduleState(db, { active }, nowMs);
+  if (!allEntriesTimingCompatible(active.entries, currentEntries) || currentLoopMs <= 0) {
+    return makeFreshStep(currentEntries, nowMs, currentLoopMs, version);
+  }
+
+  const merged = mergeRevisionUpdates(active.entries, currentEntries);
+  if (merged.changed) {
+    active = {
+      entries: merged.entries,
+      epochMs: active.epochMs,
+      loopDurationMs: active.loopDurationMs,
+      version: radioScheduleFingerprint(merged.entries),
+    };
+    dirty = true;
+    if (sameScheduleEntries(active.entries, currentEntries)) {
+      return {
+        anchor: { entries: active.entries, epochMs: active.epochMs, version: active.version },
+        nextState: { active },
+      };
     }
-    return { entries: active.entries, epochMs: active.epochMs, version: active.version };
-  }
-
-  if (!allEntriesCompatible(active.entries, currentEntries) || currentLoopMs <= 0) {
-    return activateFresh(nowMs);
   }
 
   const cutoverEpochMs = nextBoundaryEpochMs(active.epochMs, active.loopDurationMs, nowMs);
-
   if (cutoverEpochMs <= nowMs) {
-    return activateFresh(cutoverEpochMs);
+    return makeFreshStep(currentEntries, cutoverEpochMs, currentLoopMs, version);
   }
 
   const nextPending: StoredScheduleSnapshot = {
@@ -1585,7 +1716,6 @@ export async function getRadioScheduleAnchor(
     loopDurationMs: currentLoopMs,
     version,
   };
-
   const pendingUnchanged =
     pending !== undefined &&
     pending.version === nextPending.version &&
@@ -1593,16 +1723,46 @@ export async function getRadioScheduleAnchor(
     pending.loopDurationMs === nextPending.loopDurationMs &&
     sameScheduleEntries(pending.entries, nextPending.entries);
 
-  if (!pendingUnchanged || dirty) {
-    await writeRadioScheduleState(db, { active, pending: nextPending }, nowMs);
+  return {
+    anchor: {
+      cutoverEpochMs: nextPending.epochMs,
+      entries: active.entries,
+      epochMs: active.epochMs,
+      version: active.version,
+    },
+    ...(!pendingUnchanged || dirty ? { nextState: { active, pending: nextPending } } : {}),
+  };
+}
+
+export async function getRadioScheduleAnchor(
+  entries: readonly RadioScheduleEntry[],
+  nowMs: number = Date.now(),
+): Promise<RadioScheduleAnchor> {
+  const db = await getDb();
+  const currentEntries = [...entries];
+  const version = radioScheduleFingerprint(currentEntries);
+  const currentLoopMs = totalLoopDurationMs(currentEntries);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const stored = typedRow<RadioScheduleRow>(
+      (
+        await db.execute({
+          args: ["radio"],
+          sql: `select epoch_ms, version from radio_schedule where service = ?`,
+        })
+      ).rows,
+    );
+    const step = resolveRadioScheduleStep(stored, currentEntries, version, currentLoopMs, nowMs);
+    if (!step.nextState) {
+      return step.anchor;
+    }
+    const written = await writeRadioScheduleState(db, step.nextState, nowMs, stored?.version);
+    if (written || attempt === 1) {
+      return step.anchor;
+    }
   }
 
-  return {
-    cutoverEpochMs: nextPending.epochMs,
-    entries: active.entries,
-    epochMs: active.epochMs,
-    version: active.version,
-  };
+  return { entries: currentEntries, epochMs: nowMs, version };
 }
 
 export type TrackNeighbor = {
