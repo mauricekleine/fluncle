@@ -268,168 +268,166 @@ assert.equal(
 );
 
 const ffmpegBin = process.env.FLUNCLE_FFMPEG ?? "ffmpeg";
-const hasFfmpeg = spawnSync(ffmpegBin, ["-version"], { stdio: "ignore" }).status === 0;
+assert.equal(
+  spawnSync(ffmpegBin, ["-version"], { stdio: "ignore" }).status,
+  0,
+  `the H.264 beat-pull gate fixtures need ffmpeg: install it or point FLUNCLE_FFMPEG at a working binary (${ffmpegBin} -version failed)`,
+);
 
-if (hasFfmpeg) {
-  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "fluncle-beat-pull-"));
-  try {
-    const mp4Path = path.join(tmpDir, "mirrored-174bpm-lossless.mp4");
-    const vidW = 96;
-    const vidH = 172;
-    const vidFrames = 300;
-    const frameBytes = vidW * vidH * 3;
-    const raw = Buffer.alloc(frameBytes * vidFrames);
-    for (let t = 0; t < vidFrames; t++) {
-      const offset = 5.0 * Math.sin((2 * Math.PI * t) / 10.34);
-      const base = t * frameBytes;
-      const bgLift = Math.round((t / vidFrames) * 80);
-      for (let y = 0; y < vidH; y++) {
-        const sign = y < vidH / 2 ? 1 : -1;
-        const shift = sign * offset;
-        for (let x = 0; x < vidW; x++) {
-          const wave = Math.sin((2 * Math.PI * (x - shift)) / 24);
-          const v = Math.max(0, Math.min(255, Math.round(90 + bgLift + 75 * wave)));
-          const p = base + (y * vidW + x) * 3;
-          raw[p] = v;
-          raw[p + 1] = v;
-          raw[p + 2] = v;
-        }
+const tmpDir = mkdtempSync(path.join(os.tmpdir(), "fluncle-beat-pull-"));
+try {
+  const mp4Path = path.join(tmpDir, "mirrored-174bpm-lossless.mp4");
+  const vidW = 96;
+  const vidH = 172;
+  const vidFrames = 300;
+  const frameBytes = vidW * vidH * 3;
+  const raw = Buffer.alloc(frameBytes * vidFrames);
+  for (let t = 0; t < vidFrames; t++) {
+    const offset = 5.0 * Math.sin((2 * Math.PI * t) / 10.34);
+    const base = t * frameBytes;
+    const bgLift = Math.round((t / vidFrames) * 80);
+    for (let y = 0; y < vidH; y++) {
+      const sign = y < vidH / 2 ? 1 : -1;
+      const shift = sign * offset;
+      for (let x = 0; x < vidW; x++) {
+        const wave = Math.sin((2 * Math.PI * (x - shift)) / 24);
+        const v = Math.max(0, Math.min(255, Math.round(90 + bgLift + 75 * wave)));
+        const p = base + (y * vidW + x) * 3;
+        raw[p] = v;
+        raw[p + 1] = v;
+        raw[p + 2] = v;
       }
     }
-    const enc = spawnSync(
-      ffmpegBin,
-      [
-        "-y",
-        "-v",
-        "error",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgb24",
-        "-s",
-        `${vidW}x${vidH}`,
-        "-r",
-        "30",
-        "-i",
-        "pipe:0",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
-        "-crf",
-        "0",
-        "-pix_fmt",
-        "yuv444p",
-        mp4Path,
-      ],
-      { input: raw, maxBuffer: 64 * 1024 * 1024 },
-    );
-    assert.equal(enc.status, 0, `ffmpeg failed: ${enc.stderr?.toString() ?? ""}`);
-
-    const extracted = extractFrames(mp4Path);
-    const losslessR = scoreBeatPull(extracted.frames, {
-      fps: extracted.fps,
-      height: extracted.height,
-      width: extracted.width,
-    });
-    assert.ok(
-      losslessR.pictureActivity > 1.5,
-      `lossless mirrored bands fixture must exceed 1.5 pictureActivity (got ${losslessR.pictureActivity.toFixed(2)})`,
-    );
-    assert.equal(
-      losslessR.beatLocked,
-      true,
-      `lossless H.264 mirrored 174 BPM bands must trigger beatPull (score=${losslessR.score.toFixed(3)})`,
-    );
-
-    const motionReport = analyzeMotion(mp4Path);
-    assert.equal(motionReport.beatPull.beatLocked, true, "analyzeMotion catches mirrored beatPull");
-    assert.equal(
-      motionReport.gate.hardPass,
-      false,
-      "analyzeMotion fails hardPass on mirrored bands",
-    );
-    assert.ok(
-      motionReport.gate.blockingFailures.includes("beatPull"),
-      "blockingFailures includes beatPull",
-    );
-
-    const filamentMp4Path = path.join(tmpDir, "width-pulse-filament-174bpm-20s.mp4");
-    const filFrames = 600;
-    const filRaw = Buffer.alloc(frameBytes * filFrames);
-    for (let t = 0; t < filFrames; t++) {
-      const halfW = 9 + 5 * Math.sin((2 * Math.PI * t) / 10.34);
-      const base = t * frameBytes;
-      const bgLift = Math.round((t / filFrames) * 85);
-      const cx = vidW / 2;
-      for (let y = 0; y < vidH; y++) {
-        for (let x = 0; x < vidW; x++) {
-          const dist = Math.abs(x - cx);
-          const edge = Math.max(0, Math.min(1, (halfW - dist + 1.5) / 3));
-          const v = Math.max(0, Math.min(255, Math.round(25 + bgLift + (235 - bgLift) * edge)));
-          const p = base + (y * vidW + x) * 3;
-          filRaw[p] = v;
-          filRaw[p + 1] = v;
-          filRaw[p + 2] = v;
-        }
-      }
-    }
-    const filEnc = spawnSync(
-      ffmpegBin,
-      [
-        "-y",
-        "-v",
-        "error",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgb24",
-        "-s",
-        `${vidW}x${vidH}`,
-        "-r",
-        "30",
-        "-i",
-        "pipe:0",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
-        "-crf",
-        "12",
-        "-pix_fmt",
-        "yuv420p",
-        filamentMp4Path,
-      ],
-      { input: filRaw, maxBuffer: 128 * 1024 * 1024 },
-    );
-    assert.equal(filEnc.status, 0, `ffmpeg failed: ${filEnc.stderr?.toString() ?? ""}`);
-
-    const filExtracted = extractFrames(filamentMp4Path);
-    const filBeatPullR = scoreBeatPull(filExtracted.frames, {
-      fps: filExtracted.fps,
-      height: filExtracted.height,
-      width: filExtracted.width,
-    });
-    assert.equal(
-      filBeatPullR.beatLocked,
-      false,
-      `20s H.264 fixed-center filament pulsing threshold width at 174 BPM must pass beatPull (score=${filBeatPullR.score.toFixed(3)})`,
-    );
-
-    const filMotionReport = analyzeMotion(filamentMp4Path);
-    assert.equal(
-      filMotionReport.beatPull.beatLocked,
-      false,
-      `analyzeMotion must not flag beatPull on fixed-center width pulse (score=${filMotionReport.beatPull.score.toFixed(3)})`,
-    );
-    assert.equal(
-      filMotionReport.gate.hardPass,
-      true,
-      `analyzeMotion must pass hardPass on evolving fixed-center width pulse (failures=${filMotionReport.gate.blockingFailures.join(",")})`,
-    );
-  } finally {
-    rmSync(tmpDir, { force: true, recursive: true });
   }
+  const enc = spawnSync(
+    ffmpegBin,
+    [
+      "-y",
+      "-v",
+      "error",
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgb24",
+      "-s",
+      `${vidW}x${vidH}`,
+      "-r",
+      "30",
+      "-i",
+      "pipe:0",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-crf",
+      "0",
+      "-pix_fmt",
+      "yuv444p",
+      mp4Path,
+    ],
+    { input: raw, maxBuffer: 64 * 1024 * 1024 },
+  );
+  assert.equal(enc.status, 0, `ffmpeg failed: ${enc.stderr?.toString() ?? ""}`);
+
+  const extracted = extractFrames(mp4Path);
+  const losslessR = scoreBeatPull(extracted.frames, {
+    fps: extracted.fps,
+    height: extracted.height,
+    width: extracted.width,
+  });
+  assert.ok(
+    losslessR.pictureActivity > 1.5,
+    `lossless mirrored bands fixture must exceed 1.5 pictureActivity (got ${losslessR.pictureActivity.toFixed(2)})`,
+  );
+  assert.equal(
+    losslessR.beatLocked,
+    true,
+    `lossless H.264 mirrored 174 BPM bands must trigger beatPull (score=${losslessR.score.toFixed(3)})`,
+  );
+
+  const motionReport = analyzeMotion(mp4Path);
+  assert.equal(motionReport.beatPull.beatLocked, true, "analyzeMotion catches mirrored beatPull");
+  assert.equal(motionReport.gate.hardPass, false, "analyzeMotion fails hardPass on mirrored bands");
+  assert.ok(
+    motionReport.gate.blockingFailures.includes("beatPull"),
+    "blockingFailures includes beatPull",
+  );
+
+  const filamentMp4Path = path.join(tmpDir, "width-pulse-filament-174bpm-20s.mp4");
+  const filFrames = 600;
+  const filRaw = Buffer.alloc(frameBytes * filFrames);
+  for (let t = 0; t < filFrames; t++) {
+    const halfW = 9 + 5 * Math.sin((2 * Math.PI * t) / 10.34);
+    const base = t * frameBytes;
+    const bgLift = Math.round((t / filFrames) * 85);
+    const cx = vidW / 2;
+    for (let y = 0; y < vidH; y++) {
+      for (let x = 0; x < vidW; x++) {
+        const dist = Math.abs(x - cx);
+        const edge = Math.max(0, Math.min(1, (halfW - dist + 1.5) / 3));
+        const v = Math.max(0, Math.min(255, Math.round(25 + bgLift + (235 - bgLift) * edge)));
+        const p = base + (y * vidW + x) * 3;
+        filRaw[p] = v;
+        filRaw[p + 1] = v;
+        filRaw[p + 2] = v;
+      }
+    }
+  }
+  const filEnc = spawnSync(
+    ffmpegBin,
+    [
+      "-y",
+      "-v",
+      "error",
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgb24",
+      "-s",
+      `${vidW}x${vidH}`,
+      "-r",
+      "30",
+      "-i",
+      "pipe:0",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-crf",
+      "12",
+      "-pix_fmt",
+      "yuv420p",
+      filamentMp4Path,
+    ],
+    { input: filRaw, maxBuffer: 128 * 1024 * 1024 },
+  );
+  assert.equal(filEnc.status, 0, `ffmpeg failed: ${filEnc.stderr?.toString() ?? ""}`);
+
+  const filExtracted = extractFrames(filamentMp4Path);
+  const filBeatPullR = scoreBeatPull(filExtracted.frames, {
+    fps: filExtracted.fps,
+    height: filExtracted.height,
+    width: filExtracted.width,
+  });
+  assert.equal(
+    filBeatPullR.beatLocked,
+    false,
+    `20s H.264 fixed-center filament pulsing threshold width at 174 BPM must pass beatPull (score=${filBeatPullR.score.toFixed(3)})`,
+  );
+
+  const filMotionReport = analyzeMotion(filamentMp4Path);
+  assert.equal(
+    filMotionReport.beatPull.beatLocked,
+    false,
+    `analyzeMotion must not flag beatPull on fixed-center width pulse (score=${filMotionReport.beatPull.score.toFixed(3)})`,
+  );
+  assert.equal(
+    filMotionReport.gate.hardPass,
+    true,
+    `analyzeMotion must pass hardPass on evolving fixed-center width pulse (failures=${filMotionReport.gate.blockingFailures.join(",")})`,
+  );
+} finally {
+  rmSync(tmpDir, { force: true, recursive: true });
 }
 
 console.log(

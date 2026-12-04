@@ -109,6 +109,38 @@ assert.equal(blockCommented.length, 0, "block-commented audio drift must be igno
 const inlineSampling = lintComposition("void main() { float n = fbm(p + u_bass * 0.5, 4); }");
 assert.ok(inlineSampling.length >= 1, "inline audio offset in fbm(p + u_bass) must be flagged");
 
+for (const [label, stmt] of [
+  ["x component of a nested vec2 in fbm", "float n = fbm(p + vec2(u_bass * 0.5, 0.0), 4);"],
+  ["y component of a nested vec2 in fbm", "float n = fbm(p + vec2(0.0, u_bass * 0.5), 4);"],
+  [
+    "y component of a nested vec2 in texture",
+    "vec4 c = texture(u_tex, uv + vec2(0.0, u_bass * 0.5));",
+  ],
+  [
+    "a nested offset after an earlier call in the statement",
+    "float n = fbm(q, 2) * fbm(p + vec2(0.0, u_bass * 0.5), 4);",
+  ],
+] as const) {
+  assert.ok(
+    lintComposition(`void main() { ${stmt} }`).length >= 1,
+    `inline audio offset must be flagged: ${label}`,
+  );
+}
+
+for (const [label, stmt] of [
+  [
+    "audio scaling the sample, not its coordinate",
+    "float n = fbm(p + vec2(0.0, 1.0), 4) * u_bass;",
+  ],
+  ["audio in the octave argument", "float n = fbm(p + vec2(0.0, u_time * 0.5), 4 + int(u_bass));"],
+] as const) {
+  assert.equal(
+    lintComposition(`void main() { ${stmt} }`).length,
+    0,
+    `audio outside the sampling coordinate must stay clean: ${label}`,
+  );
+}
+
 const flowBendNotClock = lintComposition(
   "void main() { float drift = u_flowBend * 1.0 + u_bass * 0.5; }",
 );

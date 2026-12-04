@@ -11,7 +11,7 @@ const COORD_FEED = new RegExp(
 );
 
 const INLINE_SAMPLE_RE =
-  /\b(?:fbm|fbm3|snoise|noise|noise3|vnoise|caustic|neuroWeb|voronoi|texture2D|texture)\s*\(([^;]*)\)/g;
+  /\b(fbm|fbm3|snoise|noise|noise3|vnoise|caustic|neuroWeb|voronoi|texture2D|texture)\s*\(/g;
 
 const AUDIO_TOKEN =
   /\bu_audio[A-Za-z]+\b|\bu_bass(?:Fast)?\b|\bu_mid(?:Fast)?\b|\bu_treble(?:Fast)?\b|\bu_energy(?:Fast)?\b|\bu_beatPulse\b|\bu_onsetPulse\b|\bu_flux\b|\bu_sub\b|\bu_kickHit\b|\bu_snareHit\b|\bu_air\b|\bu_downbeatPulse\b|\b(?:swell|drop|hit|onset|bass|mid|treble|energy|flux|beat|sub|kickHit|snareHit|air)(?:Fast)?\b/g;
@@ -344,6 +344,29 @@ function inspectStatementAudio(
   return { audioCoeff, audioTokens: [...tokens], inheritedClock, sourceLocal };
 }
 
+function topLevelCallArguments(text: string, argsStart: number): string[] {
+  const args: string[] = [];
+  let depth = 0;
+  let from = argsStart;
+  for (let i = argsStart; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "(" || ch === "[") {
+      depth += 1;
+    } else if (ch === ")" || ch === "]") {
+      if (depth === 0) {
+        args.push(text.slice(from, i));
+        return args;
+      }
+      depth -= 1;
+    } else if (ch === "," && depth === 0) {
+      args.push(text.slice(from, i));
+      from = i + 1;
+    }
+  }
+  args.push(text.slice(from));
+  return args;
+}
+
 function hasInlineCoordAudio(
   stmtText: string,
   taintedUniforms: Set<string>,
@@ -352,11 +375,8 @@ function hasInlineCoordAudio(
   INLINE_SAMPLE_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = INLINE_SAMPLE_RE.exec(stmtText)) !== null) {
-    const argStr = match[1];
-    const firstArg = argStr.split(",")[0] ?? "";
-    const checkArg = /\b(?:texture2D|texture)\s*\(/.test(match[0])
-      ? (argStr.split(",")[1] ?? "")
-      : firstArg;
+    const args = topLevelCallArguments(stmtText, match.index + match[0].length);
+    const checkArg = (match[1].startsWith("texture") ? args[1] : args[0]) ?? "";
     if (!/[+-]/.test(checkArg)) {
       continue;
     }

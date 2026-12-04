@@ -521,10 +521,6 @@ type FlashEvent = {
   startFrame: number;
   midFrame: number;
   endFrame: number;
-  peakFrame: number;
-  valleyFrame: number;
-  risingFirst: boolean;
-  magnitude: number;
 };
 
 function countFlashes(series: number[], mag: number, darkLimit: number): FlashEvent[] {
@@ -541,16 +537,7 @@ function countFlashes(series: number[], mag: number, darkLimit: number): FlashEv
     const darker1 = Math.min(a.value, b.value);
     const darker2 = Math.min(b.value, c.value);
     if (opposing && t1 >= mag && t2 >= mag && darker1 < darkLimit && darker2 < darkLimit) {
-      const risingFirst = b.value >= a.value;
-      flashes.push({
-        endFrame: c.frame,
-        magnitude: Math.min(t1, t2),
-        midFrame: b.frame,
-        peakFrame: risingFirst ? b.frame : a.frame,
-        risingFirst,
-        startFrame: a.frame,
-        valleyFrame: risingFirst ? c.frame : b.frame,
-      });
+      flashes.push({ endFrame: c.frame, midFrame: b.frame, startFrame: a.frame });
       i += 2;
     } else {
       i += 1;
@@ -644,74 +631,11 @@ function sampleFrameRange(from: number, to: number): number[] {
   return out;
 }
 
-function windowDirectedFlashFractionAt(
-  fromLum: Float32Array,
-  toLum: Float32Array,
-  rising: boolean,
-  width: number,
-  x0: number,
-  y0: number,
-  w: number,
-  h: number,
-): number {
-  let flashing = 0;
-  let total = 0;
-  for (let y = y0; y < y0 + h; y++) {
-    for (let x = x0; x < x0 + w; x++) {
-      const idx = y * width + x;
-      const a = fromLum[idx];
-      const b = toLum[idx];
-      const diff = rising ? b - a : a - b;
-      const darker = rising ? a : b;
-      if (diff >= FLASH_MAGNITUDE && darker < FLASH_DARK_STATE) {
-        flashing += 1;
-      }
-      total += 1;
-    }
-  }
-  return total > 0 ? flashing / total : 0;
-}
-
-function windowOpposingFlashFractionAt(
-  startLum: Float32Array,
-  midLum: Float32Array,
-  endLum: Float32Array,
-  risingFirst: boolean,
-  width: number,
-  x0: number,
-  y0: number,
-  w: number,
-  h: number,
-): number {
-  let flashing = 0;
-  let total = 0;
-  for (let y = y0; y < y0 + h; y++) {
-    for (let x = x0; x < x0 + w; x++) {
-      const idx = y * width + x;
-      const a = startLum[idx];
-      const m = midLum[idx];
-      const c = endLum[idx];
-      if (risingFirst) {
-        if (
-          m - a >= FLASH_MAGNITUDE &&
-          a < FLASH_DARK_STATE &&
-          m - c >= FLASH_MAGNITUDE &&
-          c < FLASH_DARK_STATE
-        ) {
-          flashing += 1;
-        }
-      } else if (
-        a - m >= FLASH_MAGNITUDE &&
-        m < FLASH_DARK_STATE &&
-        c - m >= FLASH_MAGNITUDE &&
-        m < FLASH_DARK_STATE
-      ) {
-        flashing += 1;
-      }
-      total += 1;
-    }
-  }
-  return total > 0 ? flashing / total : 0;
+function interiorFrames(flash: FlashEvent): number[] {
+  return sampleFrameRange(
+    Math.min(flash.endFrame, flash.startFrame + 1),
+    Math.max(flash.startFrame, flash.endFrame - 1),
+  );
 }
 
 function windowFlashFractionAt(
@@ -723,122 +647,39 @@ function windowFlashFractionAt(
   w: number,
   h: number,
 ): number {
-  const { startFrame, midFrame, endFrame, risingFirst } = flash;
-  const t1Frames = sampleFrameRange(Math.min(endFrame, startFrame + 1), midFrame);
-  const t2Frames = sampleFrameRange(midFrame, Math.max(midFrame, endFrame - 1));
-  const spanFrames = sampleFrameRange(
-    Math.min(endFrame, startFrame + 1),
-    Math.max(startFrame, endFrame - 1),
-  );
-
-  let maxT1 = 0;
-  for (const f of t1Frames) {
-    const frac = risingFirst
-      ? windowDirectedFlashFractionAt(lum[startFrame], lum[f], true, width, x0, y0, w, h)
-      : windowDirectedFlashFractionAt(lum[f], lum[midFrame], false, width, x0, y0, w, h);
-    if (frac > maxT1) {
-      maxT1 = frac;
-    }
-  }
-
-  let maxT2 = 0;
-  for (const f of t2Frames) {
-    const frac = risingFirst
-      ? windowDirectedFlashFractionAt(lum[f], lum[endFrame], false, width, x0, y0, w, h)
-      : windowDirectedFlashFractionAt(lum[midFrame], lum[f], true, width, x0, y0, w, h);
-    if (frac > maxT2) {
-      maxT2 = frac;
-    }
-  }
-
-  let best = Math.min(maxT1, maxT2);
-  for (const f of spanFrames) {
-    const frac = windowOpposingFlashFractionAt(
-      lum[startFrame],
-      lum[f],
-      lum[endFrame],
-      risingFirst,
-      width,
-      x0,
-      y0,
-      w,
-      h,
-    );
-    if (frac > best) {
-      best = frac;
-    }
-  }
-  return best;
-}
-
-function windowDirectedRedFractionAt(
-  fromRed: Float32Array,
-  toRed: Float32Array,
-  fromU: Float32Array,
-  fromV: Float32Array,
-  toU: Float32Array,
-  toV: Float32Array,
-  rising: boolean,
-  width: number,
-  x0: number,
-  y0: number,
-  w: number,
-  h: number,
-): number {
+  const startLum = lum[flash.startFrame];
+  const endLum = lum[flash.endFrame];
+  const interior = interiorFrames(flash).map((f) => lum[f]);
   let flashing = 0;
-  let total = 0;
   for (let y = y0; y < y0 + h; y++) {
     for (let x = x0; x < x0 + w; x++) {
       const idx = y * width + x;
-      const matchesDir = rising ? toRed[idx] > fromRed[idx] : fromRed[idx] > toRed[idx];
-      if (matchesDir) {
-        const chromaDiff = Math.hypot(toU[idx] - fromU[idx], toV[idx] - fromV[idx]);
-        if (chromaDiff > RED_CHROMA_CHANGE) {
-          flashing += 1;
+      const a = startLum[idx];
+      const c = endLum[idx];
+      let peak = Number.NEGATIVE_INFINITY;
+      let trough = Number.POSITIVE_INFINITY;
+      for (const plane of interior) {
+        const m = plane[idx];
+        if (m > peak) {
+          peak = m;
+        }
+        if (m < trough) {
+          trough = m;
         }
       }
-      total += 1;
-    }
-  }
-  return total > 0 ? flashing / total : 0;
-}
-
-function windowOpposingRedFractionAt(
-  startRed: Float32Array,
-  midRed: Float32Array,
-  endRed: Float32Array,
-  startU: Float32Array,
-  startV: Float32Array,
-  midU: Float32Array,
-  midV: Float32Array,
-  endU: Float32Array,
-  endV: Float32Array,
-  risingFirst: boolean,
-  width: number,
-  x0: number,
-  y0: number,
-  w: number,
-  h: number,
-): number {
-  let flashing = 0;
-  let total = 0;
-  for (let y = y0; y < y0 + h; y++) {
-    for (let x = x0; x < x0 + w; x++) {
-      const idx = y * width + x;
-      const matchesDir = risingFirst
-        ? midRed[idx] > startRed[idx] && midRed[idx] > endRed[idx]
-        : startRed[idx] > midRed[idx] && endRed[idx] > midRed[idx];
-      if (matchesDir) {
-        const diff1 = Math.hypot(midU[idx] - startU[idx], midV[idx] - startV[idx]);
-        const diff2 = Math.hypot(midU[idx] - endU[idx], midV[idx] - endV[idx]);
-        if (diff1 > RED_CHROMA_CHANGE && diff2 > RED_CHROMA_CHANGE) {
-          flashing += 1;
-        }
+      const risesThenFalls =
+        a < FLASH_DARK_STATE &&
+        c < FLASH_DARK_STATE &&
+        peak - a >= FLASH_MAGNITUDE &&
+        peak - c >= FLASH_MAGNITUDE;
+      const fallsThenRises =
+        trough < FLASH_DARK_STATE && a - trough >= FLASH_MAGNITUDE && c - trough >= FLASH_MAGNITUDE;
+      if (risesThenFalls || fallsThenRises) {
+        flashing += 1;
       }
-      total += 1;
     }
   }
-  return total > 0 ? flashing / total : 0;
+  return w * h > 0 ? flashing / (w * h) : 0;
 }
 
 function windowRedFractionAt(
@@ -852,110 +693,33 @@ function windowRedFractionAt(
   w: number,
   h: number,
 ): number {
-  const { startFrame, midFrame, endFrame, risingFirst } = flash;
-  const t1Frames = sampleFrameRange(Math.min(endFrame, startFrame + 1), midFrame);
-  const t2Frames = sampleFrameRange(midFrame, Math.max(midFrame, endFrame - 1));
-  const spanFrames = sampleFrameRange(
-    Math.min(endFrame, startFrame + 1),
-    Math.max(startFrame, endFrame - 1),
-  );
-
-  let maxT1 = 0;
-  for (const f of t1Frames) {
-    const frac = risingFirst
-      ? windowDirectedRedFractionAt(
-          red[startFrame],
-          red[f],
-          u[startFrame],
-          v[startFrame],
-          u[f],
-          v[f],
-          true,
-          width,
-          x0,
-          y0,
-          w,
-          h,
-        )
-      : windowDirectedRedFractionAt(
-          red[f],
-          red[midFrame],
-          u[f],
-          v[f],
-          u[midFrame],
-          v[midFrame],
-          false,
-          width,
-          x0,
-          y0,
-          w,
-          h,
-        );
-    if (frac > maxT1) {
-      maxT1 = frac;
+  const { startFrame, endFrame } = flash;
+  const interior = interiorFrames(flash);
+  let flashing = 0;
+  for (let y = y0; y < y0 + h; y++) {
+    for (let x = x0; x < x0 + w; x++) {
+      const idx = y * width + x;
+      const a = red[startFrame][idx];
+      const c = red[endFrame][idx];
+      const au = u[startFrame][idx];
+      const av = v[startFrame][idx];
+      const cu = u[endFrame][idx];
+      const cv = v[endFrame][idx];
+      for (const f of interior) {
+        const m = red[f][idx];
+        const opposing = (m > a && m > c) || (m < a && m < c);
+        if (
+          opposing &&
+          Math.hypot(u[f][idx] - au, v[f][idx] - av) > RED_CHROMA_CHANGE &&
+          Math.hypot(u[f][idx] - cu, v[f][idx] - cv) > RED_CHROMA_CHANGE
+        ) {
+          flashing += 1;
+          break;
+        }
+      }
     }
   }
-
-  let maxT2 = 0;
-  for (const f of t2Frames) {
-    const frac = risingFirst
-      ? windowDirectedRedFractionAt(
-          red[f],
-          red[endFrame],
-          u[f],
-          v[f],
-          u[endFrame],
-          v[endFrame],
-          false,
-          width,
-          x0,
-          y0,
-          w,
-          h,
-        )
-      : windowDirectedRedFractionAt(
-          red[midFrame],
-          red[f],
-          u[midFrame],
-          v[midFrame],
-          u[f],
-          v[f],
-          true,
-          width,
-          x0,
-          y0,
-          w,
-          h,
-        );
-    if (frac > maxT2) {
-      maxT2 = frac;
-    }
-  }
-
-  let best = Math.min(maxT1, maxT2);
-  for (const f of spanFrames) {
-    const frac = windowOpposingRedFractionAt(
-      red[startFrame],
-      red[f],
-      red[endFrame],
-      u[startFrame],
-      v[startFrame],
-      u[f],
-      v[f],
-      u[endFrame],
-      v[endFrame],
-      risingFirst,
-      width,
-      x0,
-      y0,
-      w,
-      h,
-    );
-    if (frac > best) {
-      best = frac;
-    }
-  }
-  return best;
+  return w * h > 0 ? flashing / (w * h) : 0;
 }
 
 function worstWindowFlashFraction(

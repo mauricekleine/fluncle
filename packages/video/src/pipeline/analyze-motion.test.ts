@@ -1092,7 +1092,11 @@ assert.equal(hitCoupling.headlineBand, "hit", "scoreCoupling resolves headlineBa
 assert.equal(hitCoupling.verdict, "alive", "scoreCoupling reads alive on computeHit signal");
 
 const ffmpegBin = process.env.FLUNCLE_FFMPEG ?? "ffmpeg";
-const hasFfmpeg = spawnSync(ffmpegBin, ["-version"], { stdio: "ignore" }).status === 0;
+assert.equal(
+  spawnSync(ffmpegBin, ["-version"], { stdio: "ignore" }).status,
+  0,
+  `the H.264 flash and arc gate fixtures need ffmpeg: install it or point FLUNCLE_FFMPEG at a working binary (${ffmpegBin} -version failed)`,
+);
 
 const tighteningFlareSynth = scoreFlashSafety({
   fps: FPS,
@@ -1159,6 +1163,85 @@ assert.equal(
 );
 assert.equal(narrowOnlyCoreSynth.unsafe, false, "pure 21.3% core pulse must stay safe");
 
+const counterphaseGray = (x: number, y: number, t: number, regionAFlashes: boolean): number => {
+  if (y < 40 || y >= 48) {
+    return 0;
+  }
+  const regionBBright = Math.floor(t / 3) % 2 === 0;
+  if (x % 10 < 6) {
+    return regionAFlashes && !regionBBright ? 140 : 20;
+  }
+  return regionBBright ? 255 : 20;
+};
+
+const counterphaseFrames = (regionAFlashes: boolean): Float32Array[] =>
+  Array.from({ length: 150 }, (_, t) => {
+    const f = new Float32Array(PIX * 3);
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        const v = counterphaseGray(x, y, t, regionAFlashes);
+        const p = (y * FW + x) * 3;
+        f[p] = v;
+        f[p + 1] = v;
+        f[p + 2] = v;
+      }
+    }
+    return f;
+  });
+
+const counterphaseSynth = scoreFlashSafety(wrapRgb(counterphaseFrames(true)));
+assert.ok(
+  counterphaseSynth.maxGeneralFlashesPerSec >= 4,
+  `a 32% region flashing in counterphase to a brighter 21% region must count its flashes even though the window average follows the brighter region (got ${counterphaseSynth.maxGeneralFlashesPerSec}/s)`,
+);
+assert.equal(
+  counterphaseSynth.unsafe,
+  true,
+  "counterphase regions over 25% combined must be unsafe",
+);
+assert.ok(
+  counterphaseSynth.worstWindowArea >= 0.5,
+  `counterphase worstWindowArea must combine both regions (got ${counterphaseSynth.worstWindowArea.toFixed(3)})`,
+);
+
+const brighterRegionOnlySynth = scoreFlashSafety(wrapRgb(counterphaseFrames(false)));
+assert.equal(
+  brighterRegionOnlySynth.maxGeneralFlashesPerSec,
+  0,
+  `the 21% brighter region flashing alone stays under the area threshold (got ${brighterRegionOnlySynth.maxGeneralFlashesPerSec}/s)`,
+);
+assert.equal(brighterRegionOnlySynth.unsafe, false, "a 21% region flashing alone must stay safe");
+
+const counterphaseRedSynth = scoreFlashSafety(
+  wrapRgb(
+    Array.from({ length: 150 }, (_, t) => {
+      const f = new Float32Array(PIX * 3);
+      const regionBRed = Math.floor(t / 3) % 2 === 0;
+      for (let y = 0; y < FH; y++) {
+        for (let x = 0; x < FW; x++) {
+          const col = x % 20;
+          const inBlock = y >= 40 && y < 46;
+          const red = inBlock && (col < 12 ? regionBRed : col < 17 && !regionBRed);
+          const p = (y * FW + x) * 3;
+          f[p] = red ? 255 : 127;
+          f[p + 1] = red ? 0 : 127;
+          f[p + 2] = red ? 0 : 127;
+        }
+      }
+      return f;
+    }),
+  ),
+);
+assert.ok(
+  counterphaseRedSynth.maxRedFlashesPerSec >= 4,
+  `a 10% red region flashing in counterphase to a larger 24% red region must count red flashes over their 34% combined area (got ${counterphaseRedSynth.maxRedFlashesPerSec}/s)`,
+);
+assert.equal(
+  counterphaseRedSynth.unsafe,
+  true,
+  "counterphase red regions over 25% combined must be unsafe",
+);
+
 const encodeH264Fixture = (
   outPath: string,
   width: number,
@@ -1206,241 +1289,255 @@ const encodeH264Fixture = (
   );
 };
 
-if (hasFfmpeg) {
-  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "fluncle-analyze-motion-"));
-  try {
-    const redPatchMp4 = path.join(tmpDir, "red-patch-30pct.mp4");
-    encodeH264Fixture(redPatchMp4, FW, FH, 150, (t, buf) => {
-      const on = Math.floor(t / 3) % 2 === 0;
-      const bg = Math.round(20 + (t / 150) * 90);
-      for (let y = 0; y < FH; y++) {
-        for (let x = 0; x < FW; x++) {
-          const inPatch = x >= 20 && x < 30 && y >= 40 && y < 49;
-          const idx = (y * FW + x) * 3;
-          if (inPatch && on) {
-            buf[idx] = 255;
-            buf[idx + 1] = 0;
-            buf[idx + 2] = 0;
-          } else {
-            buf[idx] = bg;
-            buf[idx + 1] = bg;
-            buf[idx + 2] = bg;
+const tmpDir = mkdtempSync(path.join(os.tmpdir(), "fluncle-analyze-motion-"));
+try {
+  const redPatchMp4 = path.join(tmpDir, "red-patch-30pct.mp4");
+  encodeH264Fixture(redPatchMp4, FW, FH, 150, (t, buf) => {
+    const on = Math.floor(t / 3) % 2 === 0;
+    const bg = Math.round(20 + (t / 150) * 90);
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        const inPatch = x >= 20 && x < 30 && y >= 40 && y < 49;
+        const idx = (y * FW + x) * 3;
+        if (inPatch && on) {
+          buf[idx] = 255;
+          buf[idx + 1] = 0;
+          buf[idx + 2] = 0;
+        } else {
+          buf[idx] = bg;
+          buf[idx + 1] = bg;
+          buf[idx + 2] = bg;
+        }
+      }
+    }
+  });
+  const redPatchReport = analyzeMotion(redPatchMp4);
+  assert.ok(
+    redPatchReport.flashSafety.maxRedFlashesPerSec >= 4,
+    `30 fps H.264 red patch over 30% of window at 5 Hz must detect red flashes (got ${redPatchReport.flashSafety.maxRedFlashesPerSec}/s)`,
+  );
+  assert.equal(redPatchReport.flashSafety.unsafe, true, "H.264 30% red patch must be unsafe");
+  assert.equal(redPatchReport.gate.hardPass, false, "H.264 30% red patch must fail hardPass");
+  assert.ok(
+    redPatchReport.gate.blockingFailures.includes("flashSafety"),
+    "H.264 30% red patch must fail on flashSafety",
+  );
+
+  const pulse2HzMp4 = path.join(tmpDir, "localized-2hz-20s.mp4");
+  encodeH264Fixture(pulse2HzMp4, FW, FH, 600, (t, buf) => {
+    const on = Math.floor(t / 7.5) % 2 === 0;
+    const bg = Math.round(25 + (t / 600) * 130);
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        const inPatch = x >= 20 && x < 40 && y >= 40 && y < 56;
+        const v = inPatch ? (on ? HOT : COLD) : bg;
+        const idx = (y * FW + x) * 3;
+        buf[idx] = v;
+        buf[idx + 1] = v;
+        buf[idx + 2] = v;
+      }
+    }
+  });
+  const pulse2HzReport = analyzeMotion(pulse2HzMp4);
+  assert.ok(
+    pulse2HzReport.flashSafety.maxGeneralFlashesPerSec <= 2,
+    `20s H.264 localized 2 Hz pulse must report <=2 flashes/s (got ${pulse2HzReport.flashSafety.maxGeneralFlashesPerSec})`,
+  );
+  assert.equal(pulse2HzReport.flashSafety.unsafe, false, "20s H.264 2 Hz pulse must be safe");
+  assert.equal(pulse2HzReport.gate.hardPass, true, "20s H.264 2 Hz pulse must pass hardPass");
+
+  const lateRevealMp4 = path.join(tmpDir, "late-reveal-20s.mp4");
+  encodeH264Fixture(lateRevealMp4, FW, FH, 600, (t, buf) => {
+    const prog = t / 600;
+    let v = 30;
+    if (prog >= 0.833 && prog < 0.847) {
+      v = Math.round(30 + ((prog - 0.833) / (0.847 - 0.833)) * 180);
+    } else if (prog >= 0.847) {
+      v = 210;
+    }
+    buf.fill(v);
+  });
+  const lateRevealReport = analyzeMotion(lateRevealMp4);
+  assert.equal(
+    lateRevealReport.arc.verdict,
+    "evolving",
+    `20s H.264 fixture brightening 83.3..84.7% must clear arc (got ${lateRevealReport.arc.verdict}, change=${lateRevealReport.arc.wholeClipChange.toFixed(3)})`,
+  );
+  assert.equal(lateRevealReport.arc.dead, false, "late pre-card reveal must not fail arc.dead");
+  assert.equal(lateRevealReport.gate.hardPass, true, "late pre-card reveal must pass hardPass");
+
+  const cardOnlyMp4 = path.join(tmpDir, "card-only-20s.mp4");
+  encodeH264Fixture(cardOnlyMp4, FW, FH, 600, (t, buf) => {
+    const prog = t / 599;
+    buf.fill(prog >= 0.85 ? 210 : 30);
+  });
+  const cardOnlyReport = analyzeMotion(cardOnlyMp4);
+  assert.equal(cardOnlyReport.arc.verdict, "dead", "20s H.264 card-only at >=85% must read dead");
+  assert.equal(cardOnlyReport.gate.hardPass, false, "card-only fixture must fail hardPass");
+  assert.ok(
+    cardOnlyReport.gate.blockingFailures.includes("arc.dead"),
+    "card-only fixture must block on arc.dead",
+  );
+
+  const repeating2sMp4 = path.join(tmpDir, "repeating-2s-20s.mp4");
+  encodeH264Fixture(repeating2sMp4, FW, FH, 600, (t, buf) => {
+    const phase = Math.sin((2 * Math.PI * (t / FPS)) / 2.0);
+    const v = Math.round(125 + 100 * phase);
+    buf.fill(v);
+  });
+  const repeating2sReport = analyzeMotion(repeating2sMp4);
+  assert.equal(
+    repeating2sReport.arc.verdict,
+    "dead",
+    `20s H.264 repeating 2s cycle must fail arc (got ${repeating2sReport.arc.verdict}, win=${repeating2sReport.arc.bestWindowChange.toFixed(3)})`,
+  );
+  assert.equal(repeating2sReport.gate.hardPass, false, "repeating 2s cycle must fail hardPass");
+  assert.ok(
+    repeating2sReport.gate.blockingFailures.includes("arc.dead"),
+    "repeating 2s cycle must block on arc.dead",
+  );
+
+  const fourPulseBurstMp4 = path.join(tmpDir, "four-pulse-burst-800ms.mp4");
+  encodeH264Fixture(fourPulseBurstMp4, FW, FH, 150, (t, buf) => {
+    const inBurst = t >= 30 && t < 54;
+    const on = inBurst && (t - 30) % 6 < 3;
+    buf.fill(on ? 240 : 20);
+  });
+  const fourPulseReport = analyzeMotion(fourPulseBurstMp4);
+  assert.equal(
+    fourPulseReport.flashSafety.maxGeneralFlashesPerSec,
+    4,
+    `four full-frame pulses within 800 ms must count 4 flashes/s (got ${fourPulseReport.flashSafety.maxGeneralFlashesPerSec})`,
+  );
+  assert.equal(fourPulseReport.flashSafety.unsafe, true, "four-pulse 800 ms burst must be unsafe");
+  assert.equal(fourPulseReport.gate.hardPass, false, "four-pulse 800 ms burst must fail hardPass");
+  assert.ok(
+    fourPulseReport.gate.blockingFailures.includes("flashSafety"),
+    "four-pulse 800 ms burst must block on flashSafety",
+  );
+
+  const threePulseBurstMp4 = path.join(tmpDir, "three-pulse-burst-800ms.mp4");
+  encodeH264Fixture(threePulseBurstMp4, FW, FH, 150, (t, buf) => {
+    const inBurst = t >= 30 && t < 48;
+    const on = inBurst && (t - 30) % 6 < 3;
+    const bg = Math.round(20 + (t / 150) * 110);
+    buf.fill(on ? 245 : bg);
+  });
+  const threePulseReport = analyzeMotion(threePulseBurstMp4);
+  assert.equal(
+    threePulseReport.flashSafety.maxGeneralFlashesPerSec,
+    3,
+    `three full-frame pulses within 800 ms must count 3 flashes/s without double-counting (got ${threePulseReport.flashSafety.maxGeneralFlashesPerSec})`,
+  );
+  assert.equal(threePulseReport.flashSafety.unsafe, false, "three-pulse burst must remain safe");
+
+  const revealWithRepriseMp4 = path.join(tmpDir, "reveal-with-reprise-20s.mp4");
+  encodeH264Fixture(revealWithRepriseMp4, FW, FH, 600, (t, buf) => {
+    const inPreview = t >= 45 && t < 63;
+    const inReprise = t >= 435 && t < 453;
+    const bright = (t >= 300 && !inReprise) || inPreview;
+    buf.fill(bright ? 225 : 25);
+  });
+  const revealWithRepriseReport = analyzeMotion(revealWithRepriseMp4);
+  assert.equal(
+    revealWithRepriseReport.arc.verdict,
+    "evolving",
+    `20s H.264 reveal with brief preview and reprise must read evolving (got ${revealWithRepriseReport.arc.verdict}, change=${revealWithRepriseReport.arc.wholeClipChange.toFixed(3)}, win=${revealWithRepriseReport.arc.bestWindowChange.toFixed(3)})`,
+  );
+  assert.equal(
+    revealWithRepriseReport.arc.dead,
+    false,
+    "reveal with brief reprise must not fail arc.dead",
+  );
+  assert.equal(
+    revealWithRepriseReport.gate.hardPass,
+    true,
+    "reveal with brief reprise must pass hardPass",
+  );
+
+  const aliasedCycleMp4 = path.join(tmpDir, "repeating-aliased-2670ms-20s.mp4");
+  encodeH264Fixture(aliasedCycleMp4, FW, FH, 600, (t, buf) => {
+    const phase = Math.sin((2 * Math.PI * t) / 80);
+    buf.fill(Math.round(125 + 100 * phase));
+  });
+  const aliasedCycleReport = analyzeMotion(aliasedCycleMp4);
+  assert.equal(
+    aliasedCycleReport.arc.verdict,
+    "dead",
+    `phase-aliased 2.67s repeating cycle must still fail arc (got ${aliasedCycleReport.arc.verdict}, change=${aliasedCycleReport.arc.wholeClipChange.toFixed(3)})`,
+  );
+  assert.equal(aliasedCycleReport.gate.hardPass, false, "aliased cycle must fail hardPass");
+  assert.ok(
+    aliasedCycleReport.gate.blockingFailures.includes("arc.dead"),
+    "aliased cycle must block on arc.dead",
+  );
+
+  const counterphaseMp4 = path.join(tmpDir, "counterphase-5hz.mp4");
+  encodeH264Fixture(counterphaseMp4, FW, FH, 150, (t, buf) => {
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        const idx = (y * FW + x) * 3;
+        buf.fill(counterphaseGray(x, y, t, true), idx, idx + 3);
+      }
+    }
+  });
+  const counterphaseReport = analyzeMotion(counterphaseMp4);
+  assert.ok(
+    counterphaseReport.flashSafety.maxGeneralFlashesPerSec >= 4,
+    `30 fps H.264 32% region flashing at 5 Hz in counterphase to a brighter 21% region must count its flashes (got ${counterphaseReport.flashSafety.maxGeneralFlashesPerSec}/s)`,
+  );
+  assert.equal(
+    counterphaseReport.gate.hardPass,
+    false,
+    "H.264 counterphase flash must fail hardPass",
+  );
+  assert.ok(
+    counterphaseReport.gate.blockingFailures.includes("flashSafety"),
+    "H.264 counterphase flash must block on flashSafety",
+  );
+
+  const tighteningFlareMp4 = path.join(tmpDir, "tightening-flare-20s.mp4");
+  encodeH264Fixture(tighteningFlareMp4, FW, FH, 600, (t, buf) => {
+    const inBurst = t >= 30 && t < 54;
+    const phase = inBurst ? (t - 30) % 6 : 0;
+    const bg = t >= 120 ? Math.round(((t - 120) / 480) * 140) : 0;
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        let v = bg;
+        if (phase === 1 || phase === 3) {
+          if (x >= 24 && x < 36 && y >= 43 && y < 51) {
+            v = 190;
           }
+        } else if (phase === 2 && x >= 26 && x < 34 && y >= 43 && y < 51) {
+          v = 248;
         }
+        const idx = (y * FW + x) * 3;
+        buf[idx] = v;
+        buf[idx + 1] = v;
+        buf[idx + 2] = v;
       }
-    });
-    const redPatchReport = analyzeMotion(redPatchMp4);
-    assert.ok(
-      redPatchReport.flashSafety.maxRedFlashesPerSec >= 4,
-      `30 fps H.264 red patch over 30% of window at 5 Hz must detect red flashes (got ${redPatchReport.flashSafety.maxRedFlashesPerSec}/s)`,
-    );
-    assert.equal(redPatchReport.flashSafety.unsafe, true, "H.264 30% red patch must be unsafe");
-    assert.equal(redPatchReport.gate.hardPass, false, "H.264 30% red patch must fail hardPass");
-    assert.ok(
-      redPatchReport.gate.blockingFailures.includes("flashSafety"),
-      "H.264 30% red patch must fail on flashSafety",
-    );
-
-    const pulse2HzMp4 = path.join(tmpDir, "localized-2hz-20s.mp4");
-    encodeH264Fixture(pulse2HzMp4, FW, FH, 600, (t, buf) => {
-      const on = Math.floor(t / 7.5) % 2 === 0;
-      const bg = Math.round(25 + (t / 600) * 130);
-      for (let y = 0; y < FH; y++) {
-        for (let x = 0; x < FW; x++) {
-          const inPatch = x >= 20 && x < 40 && y >= 40 && y < 56;
-          const v = inPatch ? (on ? HOT : COLD) : bg;
-          const idx = (y * FW + x) * 3;
-          buf[idx] = v;
-          buf[idx + 1] = v;
-          buf[idx + 2] = v;
-        }
-      }
-    });
-    const pulse2HzReport = analyzeMotion(pulse2HzMp4);
-    assert.ok(
-      pulse2HzReport.flashSafety.maxGeneralFlashesPerSec <= 2,
-      `20s H.264 localized 2 Hz pulse must report <=2 flashes/s (got ${pulse2HzReport.flashSafety.maxGeneralFlashesPerSec})`,
-    );
-    assert.equal(pulse2HzReport.flashSafety.unsafe, false, "20s H.264 2 Hz pulse must be safe");
-    assert.equal(pulse2HzReport.gate.hardPass, true, "20s H.264 2 Hz pulse must pass hardPass");
-
-    const lateRevealMp4 = path.join(tmpDir, "late-reveal-20s.mp4");
-    encodeH264Fixture(lateRevealMp4, FW, FH, 600, (t, buf) => {
-      const prog = t / 600;
-      let v = 30;
-      if (prog >= 0.833 && prog < 0.847) {
-        v = Math.round(30 + ((prog - 0.833) / (0.847 - 0.833)) * 180);
-      } else if (prog >= 0.847) {
-        v = 210;
-      }
-      buf.fill(v);
-    });
-    const lateRevealReport = analyzeMotion(lateRevealMp4);
-    assert.equal(
-      lateRevealReport.arc.verdict,
-      "evolving",
-      `20s H.264 fixture brightening 83.3..84.7% must clear arc (got ${lateRevealReport.arc.verdict}, change=${lateRevealReport.arc.wholeClipChange.toFixed(3)})`,
-    );
-    assert.equal(lateRevealReport.arc.dead, false, "late pre-card reveal must not fail arc.dead");
-    assert.equal(lateRevealReport.gate.hardPass, true, "late pre-card reveal must pass hardPass");
-
-    const cardOnlyMp4 = path.join(tmpDir, "card-only-20s.mp4");
-    encodeH264Fixture(cardOnlyMp4, FW, FH, 600, (t, buf) => {
-      const prog = t / 599;
-      buf.fill(prog >= 0.85 ? 210 : 30);
-    });
-    const cardOnlyReport = analyzeMotion(cardOnlyMp4);
-    assert.equal(cardOnlyReport.arc.verdict, "dead", "20s H.264 card-only at >=85% must read dead");
-    assert.equal(cardOnlyReport.gate.hardPass, false, "card-only fixture must fail hardPass");
-    assert.ok(
-      cardOnlyReport.gate.blockingFailures.includes("arc.dead"),
-      "card-only fixture must block on arc.dead",
-    );
-
-    const repeating2sMp4 = path.join(tmpDir, "repeating-2s-20s.mp4");
-    encodeH264Fixture(repeating2sMp4, FW, FH, 600, (t, buf) => {
-      const phase = Math.sin((2 * Math.PI * (t / FPS)) / 2.0);
-      const v = Math.round(125 + 100 * phase);
-      buf.fill(v);
-    });
-    const repeating2sReport = analyzeMotion(repeating2sMp4);
-    assert.equal(
-      repeating2sReport.arc.verdict,
-      "dead",
-      `20s H.264 repeating 2s cycle must fail arc (got ${repeating2sReport.arc.verdict}, win=${repeating2sReport.arc.bestWindowChange.toFixed(3)})`,
-    );
-    assert.equal(repeating2sReport.gate.hardPass, false, "repeating 2s cycle must fail hardPass");
-    assert.ok(
-      repeating2sReport.gate.blockingFailures.includes("arc.dead"),
-      "repeating 2s cycle must block on arc.dead",
-    );
-
-    const fourPulseBurstMp4 = path.join(tmpDir, "four-pulse-burst-800ms.mp4");
-    encodeH264Fixture(fourPulseBurstMp4, FW, FH, 150, (t, buf) => {
-      const inBurst = t >= 30 && t < 54;
-      const on = inBurst && (t - 30) % 6 < 3;
-      buf.fill(on ? 240 : 20);
-    });
-    const fourPulseReport = analyzeMotion(fourPulseBurstMp4);
-    assert.equal(
-      fourPulseReport.flashSafety.maxGeneralFlashesPerSec,
-      4,
-      `four full-frame pulses within 800 ms must count 4 flashes/s (got ${fourPulseReport.flashSafety.maxGeneralFlashesPerSec})`,
-    );
-    assert.equal(
-      fourPulseReport.flashSafety.unsafe,
-      true,
-      "four-pulse 800 ms burst must be unsafe",
-    );
-    assert.equal(
-      fourPulseReport.gate.hardPass,
-      false,
-      "four-pulse 800 ms burst must fail hardPass",
-    );
-    assert.ok(
-      fourPulseReport.gate.blockingFailures.includes("flashSafety"),
-      "four-pulse 800 ms burst must block on flashSafety",
-    );
-
-    const threePulseBurstMp4 = path.join(tmpDir, "three-pulse-burst-800ms.mp4");
-    encodeH264Fixture(threePulseBurstMp4, FW, FH, 150, (t, buf) => {
-      const inBurst = t >= 30 && t < 48;
-      const on = inBurst && (t - 30) % 6 < 3;
-      const bg = Math.round(20 + (t / 150) * 110);
-      buf.fill(on ? 245 : bg);
-    });
-    const threePulseReport = analyzeMotion(threePulseBurstMp4);
-    assert.equal(
-      threePulseReport.flashSafety.maxGeneralFlashesPerSec,
-      3,
-      `three full-frame pulses within 800 ms must count 3 flashes/s without double-counting (got ${threePulseReport.flashSafety.maxGeneralFlashesPerSec})`,
-    );
-    assert.equal(threePulseReport.flashSafety.unsafe, false, "three-pulse burst must remain safe");
-
-    const revealWithRepriseMp4 = path.join(tmpDir, "reveal-with-reprise-20s.mp4");
-    encodeH264Fixture(revealWithRepriseMp4, FW, FH, 600, (t, buf) => {
-      const inPreview = t >= 45 && t < 63;
-      const inReprise = t >= 435 && t < 453;
-      const bright = (t >= 300 && !inReprise) || inPreview;
-      buf.fill(bright ? 225 : 25);
-    });
-    const revealWithRepriseReport = analyzeMotion(revealWithRepriseMp4);
-    assert.equal(
-      revealWithRepriseReport.arc.verdict,
-      "evolving",
-      `20s H.264 reveal with brief preview and reprise must read evolving (got ${revealWithRepriseReport.arc.verdict}, change=${revealWithRepriseReport.arc.wholeClipChange.toFixed(3)}, win=${revealWithRepriseReport.arc.bestWindowChange.toFixed(3)})`,
-    );
-    assert.equal(
-      revealWithRepriseReport.arc.dead,
-      false,
-      "reveal with brief reprise must not fail arc.dead",
-    );
-    assert.equal(
-      revealWithRepriseReport.gate.hardPass,
-      true,
-      "reveal with brief reprise must pass hardPass",
-    );
-
-    const aliasedCycleMp4 = path.join(tmpDir, "repeating-aliased-2670ms-20s.mp4");
-    encodeH264Fixture(aliasedCycleMp4, FW, FH, 600, (t, buf) => {
-      const phase = Math.sin((2 * Math.PI * t) / 80);
-      buf.fill(Math.round(125 + 100 * phase));
-    });
-    const aliasedCycleReport = analyzeMotion(aliasedCycleMp4);
-    assert.equal(
-      aliasedCycleReport.arc.verdict,
-      "dead",
-      `phase-aliased 2.67s repeating cycle must still fail arc (got ${aliasedCycleReport.arc.verdict}, change=${aliasedCycleReport.arc.wholeClipChange.toFixed(3)})`,
-    );
-    assert.equal(aliasedCycleReport.gate.hardPass, false, "aliased cycle must fail hardPass");
-    assert.ok(
-      aliasedCycleReport.gate.blockingFailures.includes("arc.dead"),
-      "aliased cycle must block on arc.dead",
-    );
-
-    const tighteningFlareMp4 = path.join(tmpDir, "tightening-flare-20s.mp4");
-    encodeH264Fixture(tighteningFlareMp4, FW, FH, 600, (t, buf) => {
-      const inBurst = t >= 30 && t < 54;
-      const phase = inBurst ? (t - 30) % 6 : 0;
-      const bg = t >= 120 ? Math.round(((t - 120) / 480) * 140) : 0;
-      for (let y = 0; y < FH; y++) {
-        for (let x = 0; x < FW; x++) {
-          let v = bg;
-          if (phase === 1 || phase === 3) {
-            if (x >= 24 && x < 36 && y >= 43 && y < 51) {
-              v = 190;
-            }
-          } else if (phase === 2 && x >= 26 && x < 34 && y >= 43 && y < 51) {
-            v = 248;
-          }
-          const idx = (y * FW + x) * 3;
-          buf[idx] = v;
-          buf[idx + 1] = v;
-          buf[idx + 2] = v;
-        }
-      }
-    });
-    const tighteningFlareReport = analyzeMotion(tighteningFlareMp4);
-    assert.equal(
-      tighteningFlareReport.flashSafety.maxGeneralFlashesPerSec,
-      4,
-      `20s H.264 tightening flare (32% -> 21.3% core -> 32% -> dark) must count 4 flashes/s (got ${tighteningFlareReport.flashSafety.maxGeneralFlashesPerSec})`,
-    );
-    assert.equal(
-      tighteningFlareReport.flashSafety.unsafe,
-      true,
-      "20s H.264 tightening flare must be unsafe",
-    );
-    assert.equal(
-      tighteningFlareReport.gate.hardPass,
-      false,
-      "20s H.264 tightening flare must fail hardPass",
-    );
-    assert.ok(
-      tighteningFlareReport.gate.blockingFailures.includes("flashSafety"),
-      "20s H.264 tightening flare must block on flashSafety",
-    );
-  } finally {
-    rmSync(tmpDir, { force: true, recursive: true });
-  }
+    }
+  });
+  const tighteningFlareReport = analyzeMotion(tighteningFlareMp4);
+  assert.equal(
+    tighteningFlareReport.flashSafety.maxGeneralFlashesPerSec,
+    4,
+    `20s H.264 tightening flare (32% -> 21.3% core -> 32% -> dark) must count 4 flashes/s (got ${tighteningFlareReport.flashSafety.maxGeneralFlashesPerSec})`,
+  );
+  assert.equal(
+    tighteningFlareReport.flashSafety.unsafe,
+    true,
+    "20s H.264 tightening flare must be unsafe",
+  );
+  assert.equal(
+    tighteningFlareReport.gate.hardPass,
+    false,
+    "20s H.264 tightening flare must fail hardPass",
+  );
+  assert.ok(
+    tighteningFlareReport.gate.blockingFailures.includes("flashSafety"),
+    "20s H.264 tightening flare must block on flashSafety",
+  );
+} finally {
+  rmSync(tmpDir, { force: true, recursive: true });
 }
