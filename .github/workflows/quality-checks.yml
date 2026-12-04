@@ -162,6 +162,13 @@ jobs:
             exit 1
           fi
 
+      - name: Install ffmpeg for the video gate fixtures
+        if: matrix.leg == 'packages' && contains(fromJSON(steps.classify.outputs.packages), '@fluncle/video')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -hide_banner -encoders | grep -q libx264
+
       - name: Run affected TypeScript build, typecheck, and tests
         if: matrix.leg == 'packages' && (steps.classify.outputs.turbo == 'true')
         run: node scripts/quality/measure.mjs --lane packages --metrics "$RUNNER_TEMP/quality-metrics.jsonl" -- node scripts/quality/run-lane.mjs --plan "$RUNNER_TEMP/quality-plan.json" --lane packages

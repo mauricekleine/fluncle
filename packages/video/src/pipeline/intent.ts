@@ -39,9 +39,11 @@ export type IntentDisclosure = "felt-from-frame-one" | "resolved-at-drop" | "ful
 export type IntentSubjectClock = "constant" | "biological";
 
 export type IntentBand =
+  | "sub"
   | "bass"
   | "mid"
   | "treble"
+  | "air"
   | "bassFast"
   | "midFast"
   | "trebleFast"
@@ -49,7 +51,11 @@ export type IntentBand =
   | "swell"
   | "drop"
   | "hit"
+  | "kickHit"
+  | "snareHit"
   | "onset"
+  | "beat"
+  | "downbeat"
   | "flux";
 
 export type IntentAxis =
@@ -133,9 +139,11 @@ export const ALL_AXES: readonly IntentAxis[] = [
 ];
 
 export const ALL_BANDS: readonly IntentBand[] = [
+  "sub",
   "bass",
   "mid",
   "treble",
+  "air",
   "bassFast",
   "midFast",
   "trebleFast",
@@ -143,7 +151,11 @@ export const ALL_BANDS: readonly IntentBand[] = [
   "swell",
   "drop",
   "hit",
+  "kickHit",
+  "snareHit",
   "onset",
+  "beat",
+  "downbeat",
   "flux",
 ];
 

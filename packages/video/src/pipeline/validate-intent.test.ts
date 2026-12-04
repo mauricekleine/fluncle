@@ -116,7 +116,7 @@ assert.ok(
 
 const messy = validateIntentStrict({
   arcSource: "energyCurve",
-  bindings: [{ axis: "warpAmp", band: "kickHit", element: "e", intendedStrength: "loud" }],
+  bindings: [{ axis: "warpAmp", band: "bogusBand", element: "e", intendedStrength: "loud" }],
   climax: { atMs: 0, colour: "y", form: "x" },
   concept: "c",
   dropMs: -5,
@@ -138,6 +138,23 @@ assert.ok(messy.errors.length >= 4, "all four violations are collected, not fail
 
 assert.equal(validateIntentStrict(null).valid, false, "null is invalid");
 assert.equal(validateIntentStrict(42).valid, false, "a number is invalid");
+
+const extendedBands = validateIntentStrict({
+  ...stub,
+  bindings: [
+    { axis: "density", band: "sub", element: "floor", intendedStrength: "strong" },
+    { axis: "glow", band: "kickHit", element: "rim", intendedStrength: "strong" },
+    { axis: "chroma", band: "snareHit", element: "flash", intendedStrength: "subtle" },
+    { axis: "grain", band: "air", element: "haze", intendedStrength: "subtle" },
+    { axis: "scale", band: "beat", element: "pulse", intendedStrength: "subtle" },
+    { axis: "ignition", band: "downbeat", element: "crest", intendedStrength: "strong" },
+  ],
+});
+assert.equal(
+  extendedBands.valid,
+  true,
+  `all 6 extended bands (sub/kickHit/snareHit/air/beat/downbeat) must validate: ${JSON.stringify(extendedBands.errors)}`,
+);
 
 console.log(
   `validate-intent: stub=valid framed=valid badSchema=${badSchema.errors.length}err messy=${messy.errors.length}err(${paths.join(",")})`,

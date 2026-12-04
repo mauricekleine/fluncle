@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 
 const DEFAULT_FPS = 30;
+const FFMPEG = process.env.FLUNCLE_FFMPEG ?? "ffmpeg";
+const FFPROBE = process.env.FLUNCLE_FFPROBE ?? "ffprobe";
 
 export type GrayFrames = {
   fps: number;
@@ -21,7 +23,7 @@ const BEAT_PULL_W = 48;
 const BEAT_PULL_H = 86;
 
 export function probeFps(videoPath: string): number {
-  const result = spawnSync("ffprobe", [
+  const result = spawnSync(FFPROBE, [
     "-v",
     "error",
     "-select_streams",
@@ -57,7 +59,7 @@ export function extractGrayFrames(
   const height = opts.height ?? BEAT_PULL_H;
 
   const result = spawnSync(
-    "ffmpeg",
+    FFMPEG,
     [
       "-v",
       "error",
@@ -107,7 +109,7 @@ export function extractRgbFrames(
   const height = opts.height ?? BEAT_PULL_H;
 
   const result = spawnSync(
-    "ffmpeg",
+    FFMPEG,
     [
       "-v",
       "error",
@@ -162,7 +164,7 @@ export function decodeImageRgb(
 ): RgbImage {
   const { width, height } = opts;
   const result = spawnSync(
-    "ffmpeg",
+    FFMPEG,
     [
       "-v",
       "error",

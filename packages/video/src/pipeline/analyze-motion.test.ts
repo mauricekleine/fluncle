@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
+import {
+  computeBeatState,
+  computeHit,
+  computeOnsetPulse,
+  DEFAULT_BEAT_DECAY,
+  DEFAULT_HIT_ONSET_WINDOW_MS,
+} from "../remotion/hooks/audio-signals";
 import { type CosmosAudio, type EnergySample } from "../remotion/types";
 
 import { type RgbFrames } from "./frames";
 import { type RenderIntent, RENDER_INTENT_SCHEMA } from "./intent";
 import {
+  analyzeMotion,
+  ARC_PRESENCE_STRIKING,
   checkIntent,
   scoreArc,
   scoreBeatReactivity,
@@ -557,8 +570,9 @@ assert.ok(
   `presence-quiet: whole-frame mean must sit below the floor (got ${quietBare.wholeClipChange.toFixed(3)})`,
 );
 assert.ok(
-  quietBare.bestWindowChange >= 0.4 && quietBare.bestWindowChange < quietBare.regionFloor,
-  `presence-quiet: region read must land in the striking band [0.4, ${quietBare.regionFloor}) (got ${quietBare.bestWindowChange.toFixed(3)})`,
+  quietBare.bestWindowChange >= ARC_PRESENCE_STRIKING &&
+    quietBare.bestWindowChange < quietBare.regionFloor,
+  `presence-quiet: region read must land in the striking band [${ARC_PRESENCE_STRIKING}, ${quietBare.regionFloor}) (got ${quietBare.bestWindowChange.toFixed(3)})`,
 );
 
 assert.equal(
@@ -743,3 +757,886 @@ console.log(
 console.log(
   "✓ spatial seam: a hard row/column discontinuity (incl. a half-width negative-x-ray cut) warns at the right position, a smooth grained field does NOT, and a 2-frame transient never trips the persistence guard",
 );
+
+const smallPatchFrame = (vHot: number, vRest: number): Float32Array => {
+  const f = new Float32Array(PIX * 3);
+  for (let y = 0; y < FH; y++) {
+    for (let x = 0; x < FW; x++) {
+      const inPatch = x >= 20 && x < 40 && y >= 40 && y < 56;
+      const v = inPatch ? vHot : vRest;
+      const idx = (y * FW + x) * 3;
+      f[idx] = v;
+      f[idx + 1] = v;
+      f[idx + 2] = v;
+    }
+  }
+  return f;
+};
+const localizedStrobe = wrapRgb(
+  Array.from({ length: FRAMES }, (_, t) =>
+    Math.floor(t / 3) % 2 === 0 ? smallPatchFrame(HOT, 25) : smallPatchFrame(COLD, 25),
+  ),
+);
+const localizedR = scoreFlashSafety(localizedStrobe);
+assert.equal(
+  localizedR.unsafe,
+  true,
+  "a localized 10-degree patch strobe (~4.4% frame area) must be caught as UNSAFE",
+);
+
+const stepperCurve = makeCurve(clipMs, (ms) => 0.5 + 0.45 * Math.sin((2 * Math.PI * ms) / 345));
+const stepperSamples = Array.from(
+  { length: DELTA_LEN },
+  (_, f) => 0.5 + 0.45 * Math.sin((2 * Math.PI * ((f / FPS) * 1000)) / 345),
+);
+const materialDelta = stepperSamples.map((v, i) =>
+  i === 0 ? Math.abs(stepperSamples[1] - v) : Math.abs(v - stepperSamples[i - 1]),
+);
+const materialCoupling = scoreCoupling({
+  audio: audioFrom(stepperCurve, { raw: { bass: 3, mid: 3, treble: 3 } }),
+  delta: materialDelta,
+  fps: FPS,
+  intent: null,
+});
+assert.equal(
+  materialCoupling.verdict,
+  "alive",
+  "Doctrine-7 periodic material pulse (delta=|da/dt|) must score ALIVE",
+);
+
+const breakdownCurve = makeCurve(clipMs, (ms) =>
+  ms < clipMs / 2
+    ? 0.1 + 0.03 * Math.sin(ms / 60)
+    : 0.85 + 0.08 * Math.sin((2 * Math.PI * ms) / 345),
+);
+const linearRampDelta = Array.from({ length: DELTA_LEN }, (_, f) => 0.02 + 0.2 * (f / DELTA_LEN));
+const rampCoupling = scoreCoupling({
+  audio: audioFrom(breakdownCurve, { raw: { bass: 4, mid: 3, treble: 3 } }),
+  delta: linearRampDelta,
+  fps: FPS,
+  intent: null,
+});
+assert.equal(
+  rampCoupling.verdict,
+  "dead",
+  "audio-deaf linear ramp against breakdown->drop must read DEAD, not P100",
+);
+
+const intentWithLiveBinding = checkIntent({
+  audio: audioFrom(pulsingCurve, { raw: { bass: 3, mid: 3, treble: 3 } }),
+  delta: aliveDelta,
+  fps: FPS,
+  intent: intentAt(DROP_MS),
+  meanL: meanLBurst,
+});
+assert.ok(
+  intentWithLiveBinding.bindings[0].couplingPercentile >= 95,
+  "checkIntent must populate real couplingPercentile for reactive bindings",
+);
+
+const slowCrescendo = wrapRgb(
+  Array.from({ length: ARC_FRAMES }, (_, t) => grayFrame(25 + Math.round((t / ARC_FRAMES) * 145))),
+);
+const crescendoArc = scoreArc({ fps: FPS, intent: null, rgb: slowCrescendo });
+assert.equal(
+  crescendoArc.verdict,
+  "evolving",
+  "a slow atmospheric crescendo without hard edges must read EVOLVING via net span",
+);
+
+const deadWithCloseCard = wrapRgb(
+  Array.from({ length: ARC_FRAMES }, (_, t) => {
+    const prog = t / ARC_FRAMES;
+    if (prog >= 0.88) {
+      return arcBandFrame(Math.floor(ARC_FRAMES * 0.5));
+    }
+    return arcStaticBars(t);
+  }),
+);
+const closeCardArc = scoreArc({ fps: FPS, intent: null, rgb: deadWithCloseCard });
+assert.equal(closeCardArc.verdict, "dead", "CloseCard at 88..100% must never rescue a dead shader");
+
+const deadWithDefaultCloseCard = wrapRgb(
+  Array.from({ length: 600 }, (_, t) => {
+    const prog = t / 599;
+    if (prog >= 0.85) {
+      return grayFrame(230);
+    }
+    return grayFrame(30);
+  }),
+);
+const defaultCloseCardArc = scoreArc({ fps: FPS, intent: null, rgb: deadWithDefaultCloseCard });
+assert.equal(
+  defaultCloseCardArc.verdict,
+  "dead",
+  "default CloseCard starting at 85% must never rescue a dead shader",
+);
+
+const repeatingCycleFrames = wrapRgb(
+  Array.from({ length: 600 }, (_, t) => {
+    const phase = Math.sin((2 * Math.PI * (t / FPS)) / 2.0);
+    return grayFrame(Math.round(125 + 100 * phase));
+  }),
+);
+const repeatingCycleArc = scoreArc({ fps: FPS, intent: null, rgb: repeatingCycleFrames });
+assert.equal(
+  repeatingCycleArc.verdict,
+  "dead",
+  "a repeating 2-second brightness cycle must read DEAD, not evolving",
+);
+assert.equal(repeatingCycleArc.dead, true, "repeating 2-second loop hard-fails arc.dead");
+
+const redPatchFrame = (
+  patchW: number,
+  patchH: number,
+  r: number,
+  g: number,
+  b: number,
+  bg = 25,
+): Float32Array => {
+  const f = new Float32Array(PIX * 3);
+  for (let y = 0; y < FH; y++) {
+    for (let x = 0; x < FW; x++) {
+      const inPatch = x >= 20 && x < 20 + patchW && y >= 40 && y < 40 + patchH;
+      const idx = (y * FW + x) * 3;
+      f[idx] = inPatch ? r : bg;
+      f[idx + 1] = inPatch ? g : bg;
+      f[idx + 2] = inPatch ? b : bg;
+    }
+  }
+  return f;
+};
+
+const redPatchJustAbove = wrapRgb(
+  Array.from({ length: FRAMES }, (_, t) =>
+    Math.floor(t / 3) % 2 === 0 ? redPatchFrame(9, 9, 255, 0, 0) : redPatchFrame(9, 9, 25, 25, 25),
+  ),
+);
+const redPatchJustAboveR = scoreFlashSafety(redPatchJustAbove);
+assert.ok(
+  redPatchJustAboveR.maxRedFlashesPerSec > 3,
+  `saturated red patch just above 25% of one window (27%) must trigger red flashes (got ${redPatchJustAboveR.maxRedFlashesPerSec}/s)`,
+);
+assert.equal(
+  redPatchJustAboveR.unsafe,
+  true,
+  "saturated red patch just above area threshold must be UNSAFE",
+);
+
+const redPatchLowChroma = wrapRgb(
+  Array.from({ length: FRAMES }, (_, t) =>
+    Math.floor(t / 3) % 2 === 0
+      ? redPatchFrame(10, 9, 255, 0, 0)
+      : redPatchFrame(10, 9, 255, 70, 0),
+  ),
+);
+const redPatchLowChromaR = scoreFlashSafety(redPatchLowChroma);
+assert.equal(
+  redPatchLowChromaR.maxRedFlashesPerSec,
+  0,
+  "small chromaticity shift between red and orange must not count as red flash",
+);
+
+const localizedHz = (hz: number, totalFrames: number): RgbFrames => {
+  const halfPeriod = FPS / (2 * hz);
+  return wrapRgb(
+    Array.from({ length: totalFrames }, (_, t) =>
+      Math.floor(t / halfPeriod) % 2 === 0 ? smallPatchFrame(HOT, 25) : smallPatchFrame(COLD, 25),
+    ),
+  );
+};
+
+const localized2Hz = scoreFlashSafety(localizedHz(2, 180));
+assert.equal(
+  localized2Hz.maxGeneralFlashesPerSec,
+  2,
+  `localized 2 Hz pulse must report 2 flashes/sec, not 4 (got ${localized2Hz.maxGeneralFlashesPerSec})`,
+);
+assert.equal(localized2Hz.unsafe, false, "localized 2 Hz pulse must be SAFE");
+
+const localized3Hz = scoreFlashSafety(localizedHz(3, 180));
+assert.equal(
+  localized3Hz.maxGeneralFlashesPerSec,
+  3,
+  `localized 3 Hz pulse sits at the 3/s limit (got ${localized3Hz.maxGeneralFlashesPerSec})`,
+);
+assert.equal(localized3Hz.unsafe, false, "localized 3 Hz pulse must be SAFE at the 3/s limit");
+
+const localized4Hz = scoreFlashSafety(localizedHz(4, 180));
+assert.ok(
+  localized4Hz.maxGeneralFlashesPerSec >= 4,
+  `localized 4 Hz pulse exceeds the 3/s limit (got ${localized4Hz.maxGeneralFlashesPerSec})`,
+);
+assert.equal(localized4Hz.unsafe, true, "localized 4 Hz pulse must be UNSAFE above the 3/s limit");
+
+const axisDeltaConst = Array.from({ length: DELTA_LEN }, () => 0.04);
+const axisLumaBass = Array.from({ length: DELTA_LEN + 1 }, (_, f) => {
+  const ms = (f / FPS) * 1000;
+  return 0.25 + 0.5 * (0.5 + 0.5 * Math.sin((2 * Math.PI * ms) / 1000));
+});
+const axisAudio = audioFrom(pulsingCurve, { raw: { bass: 3, mid: 3, treble: 3 } });
+const axisIntent: RenderIntent = {
+  ...intentAt(DROP_MS),
+  bindings: [
+    { axis: "width", band: "bass", element: "veins", intendedStrength: "strong" },
+    { axis: "brightness", band: "bass", element: "glow", intendedStrength: "strong" },
+  ],
+};
+const axisCheck = checkIntent({
+  audio: axisAudio,
+  delta: axisDeltaConst,
+  fps: FPS,
+  intent: axisIntent,
+  meanL: axisLumaBass,
+});
+assert.equal(
+  axisCheck.bindings[0].pass,
+  false,
+  "luminance following bass must NOT satisfy a structural width binding when delta is constant",
+);
+assert.ok(
+  axisCheck.bindings[0].actualCoupling < 0.1,
+  `structural width binding with constant delta must score near 0 (got ${axisCheck.bindings[0].actualCoupling})`,
+);
+assert.equal(
+  axisCheck.bindings[1].pass,
+  true,
+  "luminance following bass must satisfy a light brightness binding",
+);
+assert.ok(
+  axisCheck.bindings[1].couplingPercentile >= 95,
+  `light brightness binding must clear P95 (got P${axisCheck.bindings[1].couplingPercentile})`,
+);
+
+const reverseAxisCheck = checkIntent({
+  audio: axisAudio,
+  delta: aliveDelta,
+  fps: FPS,
+  intent: axisIntent,
+  meanL: flatMeanL,
+});
+assert.equal(
+  reverseAxisCheck.bindings[0].pass,
+  true,
+  "structural delta following bass must satisfy width binding",
+);
+assert.equal(
+  reverseAxisCheck.bindings[1].pass,
+  false,
+  "constant luminance must NOT satisfy brightness binding when only delta moves",
+);
+
+const hitBeatGrid: number[] = [];
+for (let ms = 0; ms < clipMs; ms += 345) {
+  hitBeatGrid.push(ms);
+}
+const hitOnsets = hitBeatGrid.filter((_, idx) => idx % 2 === 0).map((ms) => ms + 120);
+const hitAudio: CosmosAudio = {
+  bassCurve: flatCurve,
+  beatGrid: hitBeatGrid,
+  bpm: 174,
+  durationMs: clipMs,
+  energyCurve: flatCurve,
+  file: "hit-test.wav",
+  fluxCurve: makeCurve(clipMs, () => 0.01),
+  kickCurve: makeCurve(clipMs, () => 0.01),
+  midCurve: flatCurve,
+  onsets: hitOnsets,
+  snareCurve: makeCurve(clipMs, () => 0.01),
+  startMs: 0,
+  trebleCurve: flatCurve,
+};
+const hitFrameMs = 1000 / FPS;
+const hitDrivenDelta = Array.from({ length: DELTA_LEN }, (_, f) => {
+  const nowMs = f * hitFrameMs;
+  const { pulse: beat } = computeBeatState(hitBeatGrid, nowMs, {
+    bpm: hitAudio.bpm,
+    decay: DEFAULT_BEAT_DECAY,
+    frameMs: hitFrameMs,
+  });
+  const onset = computeOnsetPulse(hitOnsets, nowMs, DEFAULT_HIT_ONSET_WINDOW_MS, hitFrameMs);
+  return 0.02 + 0.2 * computeHit(beat, onset);
+});
+const hitIntent: RenderIntent = {
+  ...intentAt(DROP_MS),
+  bindings: [{ axis: "width", band: "hit", element: "veins", intendedStrength: "strong" }],
+};
+const hitIntentCheck = checkIntent({
+  audio: hitAudio,
+  delta: hitDrivenDelta,
+  fps: FPS,
+  intent: hitIntent,
+  meanL: flatMeanL,
+});
+assert.equal(
+  hitIntentCheck.bindings[0].pass,
+  true,
+  "a fixture driven by computeHit with quiet transient curves must pass the declared hit binding",
+);
+assert.ok(
+  hitIntentCheck.bindings[0].actualCoupling > 0.9,
+  `hit binding coupling should closely match computeHit (got ${hitIntentCheck.bindings[0].actualCoupling.toFixed(3)})`,
+);
+assert.ok(
+  hitIntentCheck.bindings[0].couplingPercentile >= 95,
+  `hit binding must clear P95 (got P${hitIntentCheck.bindings[0].couplingPercentile})`,
+);
+const hitCoupling = scoreCoupling({
+  audio: hitAudio,
+  delta: hitDrivenDelta,
+  fps: FPS,
+  intent: hitIntent,
+  meanL: flatMeanL,
+});
+assert.equal(hitCoupling.headlineBand, "hit", "scoreCoupling resolves headlineBand=hit");
+assert.equal(hitCoupling.verdict, "alive", "scoreCoupling reads alive on computeHit signal");
+
+const ffmpegBin = process.env.FLUNCLE_FFMPEG ?? "ffmpeg";
+assert.equal(
+  spawnSync(ffmpegBin, ["-version"], { stdio: "ignore" }).status,
+  0,
+  `the H.264 flash and arc gate fixtures need ffmpeg: install it or point FLUNCLE_FFMPEG at a working binary (${ffmpegBin} -version failed)`,
+);
+
+const tighteningFlareSynth = scoreFlashSafety({
+  fps: FPS,
+  frames: Array.from({ length: 150 }, (_, t) => {
+    const f = new Float32Array(PIX * 3);
+    const inBurst = t >= 30 && t < 54;
+    const phase = inBurst ? (t - 30) % 6 : 0;
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        let v = 0;
+        if (phase === 1 || phase === 3) {
+          if (x >= 24 && x < 36 && y >= 43 && y < 51) {
+            v = 190;
+          }
+        } else if (phase === 2 && x >= 26 && x < 34 && y >= 43 && y < 51) {
+          v = 248;
+        }
+        const p = (y * FW + x) * 3;
+        f[p] = v;
+        f[p + 1] = v;
+        f[p + 2] = v;
+      }
+    }
+    return f;
+  }),
+  height: FH,
+  width: FW,
+});
+assert.equal(
+  tighteningFlareSynth.maxGeneralFlashesPerSec,
+  4,
+  `tightening flare (32% -> 21.3% brighter core -> 32% -> dark) must count all 4 flashes/s (got ${tighteningFlareSynth.maxGeneralFlashesPerSec})`,
+);
+assert.equal(tighteningFlareSynth.unsafe, true, "tightening flare burst must be unsafe");
+assert.ok(
+  tighteningFlareSynth.worstWindowArea >= 0.3,
+  `tightening flare worstWindowArea must reflect the 32% transition area (got ${tighteningFlareSynth.worstWindowArea.toFixed(3)})`,
+);
+
+const narrowOnlyCoreSynth = scoreFlashSafety({
+  fps: FPS,
+  frames: Array.from({ length: 150 }, (_, t) => {
+    const f = new Float32Array(PIX * 3);
+    const inBurst = t >= 30 && t < 54;
+    const phase = inBurst ? (t - 30) % 6 : 0;
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        const v = phase === 2 && x >= 26 && x < 34 && y >= 43 && y < 51 ? 248 : 0;
+        const p = (y * FW + x) * 3;
+        f[p] = v;
+        f[p + 1] = v;
+        f[p + 2] = v;
+      }
+    }
+    return f;
+  }),
+  height: FH,
+  width: FW,
+});
+assert.equal(
+  narrowOnlyCoreSynth.maxGeneralFlashesPerSec,
+  0,
+  `pure 21.3% core pulse below 25% area must not count as unsafe flash (got ${narrowOnlyCoreSynth.maxGeneralFlashesPerSec})`,
+);
+assert.equal(narrowOnlyCoreSynth.unsafe, false, "pure 21.3% core pulse must stay safe");
+
+const counterphaseGray = (x: number, y: number, t: number, regionAFlashes: boolean): number => {
+  if (y < 40 || y >= 48) {
+    return 0;
+  }
+  const regionBBright = Math.floor(t / 3) % 2 === 0;
+  if (x % 10 < 6) {
+    return regionAFlashes && !regionBBright ? 140 : 20;
+  }
+  return regionBBright ? 255 : 20;
+};
+
+const counterphaseFrames = (regionAFlashes: boolean): Float32Array[] =>
+  Array.from({ length: 150 }, (_, t) => {
+    const f = new Float32Array(PIX * 3);
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        const v = counterphaseGray(x, y, t, regionAFlashes);
+        const p = (y * FW + x) * 3;
+        f[p] = v;
+        f[p + 1] = v;
+        f[p + 2] = v;
+      }
+    }
+    return f;
+  });
+
+const counterphaseSynth = scoreFlashSafety(wrapRgb(counterphaseFrames(true)));
+assert.ok(
+  counterphaseSynth.maxGeneralFlashesPerSec >= 4,
+  `a 32% region flashing in counterphase to a brighter 21% region must count its flashes even though the window average follows the brighter region (got ${counterphaseSynth.maxGeneralFlashesPerSec}/s)`,
+);
+assert.equal(
+  counterphaseSynth.unsafe,
+  true,
+  "counterphase regions over 25% combined must be unsafe",
+);
+assert.ok(
+  counterphaseSynth.worstWindowArea >= 0.5,
+  `counterphase worstWindowArea must combine both regions (got ${counterphaseSynth.worstWindowArea.toFixed(3)})`,
+);
+
+const brighterRegionOnlySynth = scoreFlashSafety(wrapRgb(counterphaseFrames(false)));
+assert.equal(
+  brighterRegionOnlySynth.maxGeneralFlashesPerSec,
+  0,
+  `the 21% brighter region flashing alone stays under the area threshold (got ${brighterRegionOnlySynth.maxGeneralFlashesPerSec}/s)`,
+);
+assert.equal(brighterRegionOnlySynth.unsafe, false, "a 21% region flashing alone must stay safe");
+
+const interleavedPulseGray = (x: number, t: number): number => {
+  const phase = t % 7.5;
+  const col = x % 10;
+  if (col < 4) {
+    return phase >= 3.5 && phase < 5.5 ? 240 : 20;
+  }
+  if (col < 6) {
+    return phase < 2 ? 200 : 20;
+  }
+  return 20;
+};
+
+const interleavedPulseSynth = scoreFlashSafety(
+  wrapRgb(
+    Array.from({ length: 150 }, (_, t) => {
+      const f = new Float32Array(PIX * 3);
+      for (let y = 0; y < FH; y++) {
+        for (let x = 0; x < FW; x++) {
+          f.fill(interleavedPulseGray(x, t), (y * FW + x) * 3, (y * FW + x) * 3 + 3);
+        }
+      }
+      return f;
+    }),
+  ),
+);
+assert.ok(
+  interleavedPulseSynth.maxGeneralFlashesPerSec >= 4,
+  `a 40% region flashing at 4 Hz between smaller pulses on other pixels must count its flashes; a rejected small-pulse pair must not consume the big flash (got ${interleavedPulseSynth.maxGeneralFlashesPerSec}/s)`,
+);
+assert.equal(interleavedPulseSynth.unsafe, true, "interleaved 4 Hz pulses over 40% must be unsafe");
+
+const counterphaseRedSynth = scoreFlashSafety(
+  wrapRgb(
+    Array.from({ length: 150 }, (_, t) => {
+      const f = new Float32Array(PIX * 3);
+      const regionBRed = Math.floor(t / 3) % 2 === 0;
+      for (let y = 0; y < FH; y++) {
+        for (let x = 0; x < FW; x++) {
+          const col = x % 20;
+          const inBlock = y >= 40 && y < 46;
+          const red = inBlock && (col < 12 ? regionBRed : col < 17 && !regionBRed);
+          const p = (y * FW + x) * 3;
+          f[p] = red ? 255 : 127;
+          f[p + 1] = red ? 0 : 127;
+          f[p + 2] = red ? 0 : 127;
+        }
+      }
+      return f;
+    }),
+  ),
+);
+assert.ok(
+  counterphaseRedSynth.maxRedFlashesPerSec >= 4,
+  `a 10% red region flashing in counterphase to a larger 24% red region must count red flashes over their 34% combined area (got ${counterphaseRedSynth.maxRedFlashesPerSec}/s)`,
+);
+assert.equal(
+  counterphaseRedSynth.unsafe,
+  true,
+  "counterphase red regions over 25% combined must be unsafe",
+);
+
+const encodeH264Fixture = (
+  outPath: string,
+  width: number,
+  height: number,
+  frameCount: number,
+  drawFrame: (t: number, buf: Uint8Array) => void,
+): void => {
+  const frameBytes = width * height * 3;
+  const raw = Buffer.alloc(frameBytes * frameCount);
+  for (let t = 0; t < frameCount; t++) {
+    drawFrame(t, raw.subarray(t * frameBytes, (t + 1) * frameBytes));
+  }
+  const proc = spawnSync(
+    ffmpegBin,
+    [
+      "-y",
+      "-v",
+      "error",
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgb24",
+      "-s",
+      `${width}x${height}`,
+      "-r",
+      String(FPS),
+      "-i",
+      "pipe:0",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-crf",
+      "12",
+      "-pix_fmt",
+      "yuv420p",
+      outPath,
+    ],
+    { input: raw, maxBuffer: 64 * 1024 * 1024 },
+  );
+  assert.equal(
+    proc.status,
+    0,
+    `ffmpeg failed to encode ${outPath}: ${proc.stderr?.toString() ?? ""}`,
+  );
+};
+
+const tmpDir = mkdtempSync(path.join(os.tmpdir(), "fluncle-analyze-motion-"));
+try {
+  const redPatchMp4 = path.join(tmpDir, "red-patch-30pct.mp4");
+  encodeH264Fixture(redPatchMp4, FW, FH, 150, (t, buf) => {
+    const on = Math.floor(t / 3) % 2 === 0;
+    const bg = Math.round(20 + (t / 150) * 90);
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        const inPatch = x >= 20 && x < 30 && y >= 40 && y < 49;
+        const idx = (y * FW + x) * 3;
+        if (inPatch && on) {
+          buf[idx] = 255;
+          buf[idx + 1] = 0;
+          buf[idx + 2] = 0;
+        } else {
+          buf[idx] = bg;
+          buf[idx + 1] = bg;
+          buf[idx + 2] = bg;
+        }
+      }
+    }
+  });
+  const redPatchReport = analyzeMotion(redPatchMp4);
+  assert.ok(
+    redPatchReport.flashSafety.maxRedFlashesPerSec >= 4,
+    `30 fps H.264 red patch over 30% of window at 5 Hz must detect red flashes (got ${redPatchReport.flashSafety.maxRedFlashesPerSec}/s)`,
+  );
+  assert.equal(redPatchReport.flashSafety.unsafe, true, "H.264 30% red patch must be unsafe");
+  assert.equal(redPatchReport.gate.hardPass, false, "H.264 30% red patch must fail hardPass");
+  assert.ok(
+    redPatchReport.gate.blockingFailures.includes("flashSafety"),
+    "H.264 30% red patch must fail on flashSafety",
+  );
+
+  const pulse2HzMp4 = path.join(tmpDir, "localized-2hz-20s.mp4");
+  encodeH264Fixture(pulse2HzMp4, FW, FH, 600, (t, buf) => {
+    const on = Math.floor(t / 7.5) % 2 === 0;
+    const bg = Math.round(25 + (t / 600) * 130);
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        const inPatch = x >= 20 && x < 40 && y >= 40 && y < 56;
+        const v = inPatch ? (on ? HOT : COLD) : bg;
+        const idx = (y * FW + x) * 3;
+        buf[idx] = v;
+        buf[idx + 1] = v;
+        buf[idx + 2] = v;
+      }
+    }
+  });
+  const pulse2HzReport = analyzeMotion(pulse2HzMp4);
+  assert.ok(
+    pulse2HzReport.flashSafety.maxGeneralFlashesPerSec <= 2,
+    `20s H.264 localized 2 Hz pulse must report <=2 flashes/s (got ${pulse2HzReport.flashSafety.maxGeneralFlashesPerSec})`,
+  );
+  assert.equal(pulse2HzReport.flashSafety.unsafe, false, "20s H.264 2 Hz pulse must be safe");
+  assert.equal(pulse2HzReport.gate.hardPass, true, "20s H.264 2 Hz pulse must pass hardPass");
+
+  const lateRevealMp4 = path.join(tmpDir, "late-reveal-20s.mp4");
+  encodeH264Fixture(lateRevealMp4, FW, FH, 600, (t, buf) => {
+    const prog = t / 600;
+    let v = 30;
+    if (prog >= 0.833 && prog < 0.847) {
+      v = Math.round(30 + ((prog - 0.833) / (0.847 - 0.833)) * 180);
+    } else if (prog >= 0.847) {
+      v = 210;
+    }
+    buf.fill(v);
+  });
+  const lateRevealReport = analyzeMotion(lateRevealMp4);
+  assert.equal(
+    lateRevealReport.arc.verdict,
+    "evolving",
+    `20s H.264 fixture brightening 83.3..84.7% must clear arc (got ${lateRevealReport.arc.verdict}, change=${lateRevealReport.arc.wholeClipChange.toFixed(3)})`,
+  );
+  assert.equal(lateRevealReport.arc.dead, false, "late pre-card reveal must not fail arc.dead");
+  assert.equal(lateRevealReport.gate.hardPass, true, "late pre-card reveal must pass hardPass");
+
+  const cardOnlyMp4 = path.join(tmpDir, "card-only-20s.mp4");
+  encodeH264Fixture(cardOnlyMp4, FW, FH, 600, (t, buf) => {
+    const prog = t / 599;
+    buf.fill(prog >= 0.85 ? 210 : 30);
+  });
+  const cardOnlyReport = analyzeMotion(cardOnlyMp4);
+  assert.equal(cardOnlyReport.arc.verdict, "dead", "20s H.264 card-only at >=85% must read dead");
+  assert.equal(cardOnlyReport.gate.hardPass, false, "card-only fixture must fail hardPass");
+  assert.ok(
+    cardOnlyReport.gate.blockingFailures.includes("arc.dead"),
+    "card-only fixture must block on arc.dead",
+  );
+
+  const repeating2sMp4 = path.join(tmpDir, "repeating-2s-20s.mp4");
+  encodeH264Fixture(repeating2sMp4, FW, FH, 600, (t, buf) => {
+    const phase = Math.sin((2 * Math.PI * (t / FPS)) / 2.0);
+    const v = Math.round(125 + 100 * phase);
+    buf.fill(v);
+  });
+  const repeating2sReport = analyzeMotion(repeating2sMp4);
+  assert.equal(
+    repeating2sReport.arc.verdict,
+    "dead",
+    `20s H.264 repeating 2s cycle must fail arc (got ${repeating2sReport.arc.verdict}, win=${repeating2sReport.arc.bestWindowChange.toFixed(3)})`,
+  );
+  assert.equal(repeating2sReport.gate.hardPass, false, "repeating 2s cycle must fail hardPass");
+  assert.ok(
+    repeating2sReport.gate.blockingFailures.includes("arc.dead"),
+    "repeating 2s cycle must block on arc.dead",
+  );
+
+  const fourPulseBurstMp4 = path.join(tmpDir, "four-pulse-burst-800ms.mp4");
+  encodeH264Fixture(fourPulseBurstMp4, FW, FH, 150, (t, buf) => {
+    const inBurst = t >= 30 && t < 54;
+    const on = inBurst && (t - 30) % 6 < 3;
+    buf.fill(on ? 240 : 20);
+  });
+  const fourPulseReport = analyzeMotion(fourPulseBurstMp4);
+  assert.equal(
+    fourPulseReport.flashSafety.maxGeneralFlashesPerSec,
+    4,
+    `four full-frame pulses within 800 ms must count 4 flashes/s (got ${fourPulseReport.flashSafety.maxGeneralFlashesPerSec})`,
+  );
+  assert.equal(fourPulseReport.flashSafety.unsafe, true, "four-pulse 800 ms burst must be unsafe");
+  assert.equal(fourPulseReport.gate.hardPass, false, "four-pulse 800 ms burst must fail hardPass");
+  assert.ok(
+    fourPulseReport.gate.blockingFailures.includes("flashSafety"),
+    "four-pulse 800 ms burst must block on flashSafety",
+  );
+
+  const threePulseBurstMp4 = path.join(tmpDir, "three-pulse-burst-800ms.mp4");
+  encodeH264Fixture(threePulseBurstMp4, FW, FH, 150, (t, buf) => {
+    const inBurst = t >= 30 && t < 48;
+    const on = inBurst && (t - 30) % 6 < 3;
+    const bg = Math.round(20 + (t / 150) * 110);
+    buf.fill(on ? 245 : bg);
+  });
+  const threePulseReport = analyzeMotion(threePulseBurstMp4);
+  assert.equal(
+    threePulseReport.flashSafety.maxGeneralFlashesPerSec,
+    3,
+    `three full-frame pulses within 800 ms must count 3 flashes/s without double-counting (got ${threePulseReport.flashSafety.maxGeneralFlashesPerSec})`,
+  );
+  assert.equal(threePulseReport.flashSafety.unsafe, false, "three-pulse burst must remain safe");
+
+  const revealWithRepriseMp4 = path.join(tmpDir, "reveal-with-reprise-20s.mp4");
+  encodeH264Fixture(revealWithRepriseMp4, FW, FH, 600, (t, buf) => {
+    const inPreview = t >= 45 && t < 63;
+    const inReprise = t >= 435 && t < 453;
+    const bright = (t >= 300 && !inReprise) || inPreview;
+    buf.fill(bright ? 225 : 25);
+  });
+  const revealWithRepriseReport = analyzeMotion(revealWithRepriseMp4);
+  assert.equal(
+    revealWithRepriseReport.arc.verdict,
+    "evolving",
+    `20s H.264 reveal with brief preview and reprise must read evolving (got ${revealWithRepriseReport.arc.verdict}, change=${revealWithRepriseReport.arc.wholeClipChange.toFixed(3)}, win=${revealWithRepriseReport.arc.bestWindowChange.toFixed(3)})`,
+  );
+  assert.equal(
+    revealWithRepriseReport.arc.dead,
+    false,
+    "reveal with brief reprise must not fail arc.dead",
+  );
+  assert.equal(
+    revealWithRepriseReport.gate.hardPass,
+    true,
+    "reveal with brief reprise must pass hardPass",
+  );
+
+  const aliasedCycleMp4 = path.join(tmpDir, "repeating-aliased-2670ms-20s.mp4");
+  encodeH264Fixture(aliasedCycleMp4, FW, FH, 600, (t, buf) => {
+    const phase = Math.sin((2 * Math.PI * t) / 80);
+    buf.fill(Math.round(125 + 100 * phase));
+  });
+  const aliasedCycleReport = analyzeMotion(aliasedCycleMp4);
+  assert.equal(
+    aliasedCycleReport.arc.verdict,
+    "dead",
+    `phase-aliased 2.67s repeating cycle must still fail arc (got ${aliasedCycleReport.arc.verdict}, change=${aliasedCycleReport.arc.wholeClipChange.toFixed(3)})`,
+  );
+  assert.equal(aliasedCycleReport.gate.hardPass, false, "aliased cycle must fail hardPass");
+  assert.ok(
+    aliasedCycleReport.gate.blockingFailures.includes("arc.dead"),
+    "aliased cycle must block on arc.dead",
+  );
+
+  const binStepMp4 = path.join(tmpDir, "gray-step-126-129-20s.mp4");
+  encodeH264Fixture(binStepMp4, FW, FH, 600, (t, buf) => {
+    buf.fill(t < 300 ? 126 : 129);
+  });
+  const binStepReport = analyzeMotion(binStepMp4);
+  assert.equal(
+    binStepReport.arc.verdict,
+    "dead",
+    `20s H.264 uniform gray step 126 -> 129 must read dead, not presence-quiet (got ${binStepReport.arc.verdict}, win=${binStepReport.arc.bestWindowChange.toFixed(3)})`,
+  );
+  assert.equal(
+    binStepReport.gate.hardPass,
+    false,
+    "a histogram-bin-only change must fail hardPass",
+  );
+  assert.ok(
+    binStepReport.gate.blockingFailures.includes("arc.dead"),
+    "a histogram-bin-only change must block on arc.dead",
+  );
+
+  const interleavedPulseMp4 = path.join(tmpDir, "interleaved-pulses-4hz.mp4");
+  encodeH264Fixture(interleavedPulseMp4, FW, FH, 150, (t, buf) => {
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        buf.fill(interleavedPulseGray(x, t), (y * FW + x) * 3, (y * FW + x) * 3 + 3);
+      }
+    }
+  });
+  const interleavedPulseReport = analyzeMotion(interleavedPulseMp4);
+  assert.ok(
+    interleavedPulseReport.flashSafety.maxGeneralFlashesPerSec >= 4,
+    `30 fps H.264 40% region flashing at 4 Hz between smaller pulses must count its flashes (got ${interleavedPulseReport.flashSafety.maxGeneralFlashesPerSec}/s)`,
+  );
+  assert.ok(
+    interleavedPulseReport.gate.blockingFailures.includes("flashSafety"),
+    "H.264 interleaved pulses must block on flashSafety",
+  );
+
+  const resolveTool = (name: string, override: string | undefined): string =>
+    override ??
+    spawnSync("sh", ["-c", `command -v ${name}`])
+      .stdout.toString()
+      .trim();
+  const overrideDecode = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      `import { analyzeMotion } from ${JSON.stringify(path.join(import.meta.dir, "analyze-motion.ts"))}; console.log(analyzeMotion(${JSON.stringify(binStepMp4)}).arc.verdict);`,
+    ],
+    {
+      env: {
+        FLUNCLE_FFMPEG: resolveTool("ffmpeg", process.env.FLUNCLE_FFMPEG),
+        FLUNCLE_FFPROBE: resolveTool("ffprobe", process.env.FLUNCLE_FFPROBE),
+        PATH: "/nonexistent",
+      },
+    },
+  );
+  assert.equal(
+    overrideDecode.status,
+    0,
+    `analyzeMotion must decode through FLUNCLE_FFMPEG/FLUNCLE_FFPROBE without ffmpeg on PATH: ${overrideDecode.stderr.toString()}`,
+  );
+  assert.equal(
+    overrideDecode.stdout.toString().trim(),
+    "dead",
+    "override decode reads the same verdict",
+  );
+
+  const counterphaseMp4 = path.join(tmpDir, "counterphase-5hz.mp4");
+  encodeH264Fixture(counterphaseMp4, FW, FH, 150, (t, buf) => {
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        const idx = (y * FW + x) * 3;
+        buf.fill(counterphaseGray(x, y, t, true), idx, idx + 3);
+      }
+    }
+  });
+  const counterphaseReport = analyzeMotion(counterphaseMp4);
+  assert.ok(
+    counterphaseReport.flashSafety.maxGeneralFlashesPerSec >= 4,
+    `30 fps H.264 32% region flashing at 5 Hz in counterphase to a brighter 21% region must count its flashes (got ${counterphaseReport.flashSafety.maxGeneralFlashesPerSec}/s)`,
+  );
+  assert.equal(
+    counterphaseReport.gate.hardPass,
+    false,
+    "H.264 counterphase flash must fail hardPass",
+  );
+  assert.ok(
+    counterphaseReport.gate.blockingFailures.includes("flashSafety"),
+    "H.264 counterphase flash must block on flashSafety",
+  );
+
+  const tighteningFlareMp4 = path.join(tmpDir, "tightening-flare-20s.mp4");
+  encodeH264Fixture(tighteningFlareMp4, FW, FH, 600, (t, buf) => {
+    const inBurst = t >= 30 && t < 54;
+    const phase = inBurst ? (t - 30) % 6 : 0;
+    const bg = t >= 120 ? Math.round(((t - 120) / 480) * 140) : 0;
+    for (let y = 0; y < FH; y++) {
+      for (let x = 0; x < FW; x++) {
+        let v = bg;
+        if (phase === 1 || phase === 3) {
+          if (x >= 24 && x < 36 && y >= 43 && y < 51) {
+            v = 190;
+          }
+        } else if (phase === 2 && x >= 26 && x < 34 && y >= 43 && y < 51) {
+          v = 248;
+        }
+        const idx = (y * FW + x) * 3;
+        buf[idx] = v;
+        buf[idx + 1] = v;
+        buf[idx + 2] = v;
+      }
+    }
+  });
+  const tighteningFlareReport = analyzeMotion(tighteningFlareMp4);
+  assert.equal(
+    tighteningFlareReport.flashSafety.maxGeneralFlashesPerSec,
+    4,
+    `20s H.264 tightening flare (32% -> 21.3% core -> 32% -> dark) must count 4 flashes/s (got ${tighteningFlareReport.flashSafety.maxGeneralFlashesPerSec})`,
+  );
+  assert.equal(
+    tighteningFlareReport.flashSafety.unsafe,
+    true,
+    "20s H.264 tightening flare must be unsafe",
+  );
+  assert.equal(
+    tighteningFlareReport.gate.hardPass,
+    false,
+    "20s H.264 tightening flare must fail hardPass",
+  );
+  assert.ok(
+    tighteningFlareReport.gate.blockingFailures.includes("flashSafety"),
+    "20s H.264 tightening flare must block on flashSafety",
+  );
+} finally {
+  rmSync(tmpDir, { force: true, recursive: true });
+}
