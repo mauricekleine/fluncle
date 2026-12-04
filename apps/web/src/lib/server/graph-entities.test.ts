@@ -391,24 +391,29 @@ describe("the deploy-time bulk stamps credit the maintained hub counters", () =>
   it("stamps an all-hidden spelling without crediting renderable", async () => {
     await seedTrack({
       album: "Wormhole",
-      label: null,
+      label: "Hospital Records",
       logId: "001.1.1A",
       title: "Cert",
       trackId: "hc-hid-1",
     });
     await seedTrack({
-      album: "  Wormhole  ",
+      album: "WORMHOLE",
       durationMs: LONG_FORM_MS,
-      label: null,
+      label: "HOSPITAL RECORDS",
       title: "Continuous Mix",
       trackId: "hc-hid-2",
     });
 
+    await backfillLabels(db);
     await backfillAlbums(db);
 
-    const stamped = await db.execute(`select album_id from tracks where track_id = 'hc-hid-2'`);
+    const stamped = await db.execute(
+      `select label_id, album_id from tracks where track_id = 'hc-hid-2'`,
+    );
 
+    expect(stamped.rows[0]?.label_id).toBeTypeOf("string");
     expect(stamped.rows[0]?.album_id).toBeTypeOf("string");
+    expect(await counts("labels", "hospital-records")).toEqual({ certified: 1, renderable: 1 });
     expect(await counts("albums", "wormhole")).toEqual({ certified: 1, renderable: 1 });
   });
 
