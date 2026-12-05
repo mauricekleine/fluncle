@@ -35,7 +35,10 @@ describe("catalogue list lenses", () => {
   });
 
   test("rejects an unknown lens instead of quietly listing ear", async () => {
-    await expect(catalogueListCommand({ lens: "eer" })).rejects.toThrow(/Unknown lens "eer"/);
+    const failure = await catalogueListCommand({ lens: "eer" }).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toMatch(/Unknown lens "eer"/);
     expect(gets).toEqual([]);
   });
 });

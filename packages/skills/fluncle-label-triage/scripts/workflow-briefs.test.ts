@@ -146,7 +146,12 @@ describe("worker briefs", () => {
 
   for (const script of ["triage-workflow.js", "verify-workflow.js"]) {
     test(`${script} requires a durable roundDir`, async () => {
-      await expect(runWorkflow(script, [], { roundDir: undefined })).rejects.toThrow(
+      const failure = await runWorkflow(script, [], { roundDir: undefined }).catch(
+        (error: unknown) => error,
+      );
+
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toContain(
         "roundDir must name a durable round directory outside session scratch",
       );
     });
