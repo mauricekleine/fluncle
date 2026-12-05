@@ -18,6 +18,7 @@ import {
 import { FindingLead } from "@/components/admin/pipeline/finding-lead";
 import { STATE_CLASS, StepNode } from "@/components/admin/pipeline/step-node";
 import { type BoardRow } from "@/components/admin/use-publish";
+import { Button } from "@fluncle/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -154,7 +155,13 @@ function RowMenu({ row }: { row: BoardRow }) {
       <DropdownMenu>
         <DropdownMenuTrigger
           aria-label={`Actions for ${row.title}`}
-          className="flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          render={
+            <Button
+              className="size-7 rounded-full text-muted-foreground"
+              size="icon-sm"
+              variant="ghost"
+            />
+          }
         >
           <DotsThreeVerticalIcon aria-hidden="true" className="size-4" weight="bold" />
         </DropdownMenuTrigger>

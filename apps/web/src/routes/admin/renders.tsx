@@ -27,6 +27,7 @@ import {
   AlertDialogTitle,
 } from "@fluncle/ui/components/alert-dialog";
 import { Badge } from "@fluncle/ui/components/badge";
+import { Button } from "@fluncle/ui/components/button";
 import { Dialog, DialogContent } from "@fluncle/ui/components/dialog";
 import {
   DropdownMenu,
@@ -475,7 +476,9 @@ function RenderActionsMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={`Actions for ${title}`}
-        className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        render={
+          <Button className="rounded-full text-muted-foreground" size="icon-sm" variant="ghost" />
+        }
       >
         <DotsThreeVerticalIcon aria-hidden="true" className="size-4" weight="bold" />
       </DropdownMenuTrigger>
