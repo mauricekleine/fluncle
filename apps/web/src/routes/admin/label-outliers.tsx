@@ -323,7 +323,13 @@ function OutlierRow({
           <DropdownMenu>
             <DropdownMenuTrigger
               aria-label={`More for ${title}`}
-              className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              render={
+                <Button
+                  className="rounded-full text-muted-foreground"
+                  size="icon-sm"
+                  variant="ghost"
+                />
+              }
             >
               <DotsThreeVerticalIcon aria-hidden="true" className="size-4" weight="bold" />
             </DropdownMenuTrigger>
