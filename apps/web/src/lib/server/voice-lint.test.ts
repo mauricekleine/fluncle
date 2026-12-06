@@ -24,6 +24,14 @@ const SCAN_ROOTS = [
   "apps/web/src/pipeline",
 
   "apps/web/src/lib/tool-specs.ts",
+  "apps/web/src/lib/webmcp.ts",
+
+  "apps/web/src/lib/nav-model.ts",
+  "apps/web/src/lib/console-greeting.ts",
+  "apps/web/src/lib/galaxy-sound.ts",
+  "apps/web/src/lib/search-page.ts",
+  "apps/web/src/lib/search-styles.ts",
+  "apps/web/src/lib/tracks-search.ts",
 
   "apps/web/src/lib/server/agent-discovery.ts",
 
@@ -393,6 +401,8 @@ describe("voice lint", () => {
     expect(scanned.has("apps/web/src/game/game.ts")).toBe(true);
     expect(scanned.has("apps/web/src/pipeline/create-pipeline.ts")).toBe(true);
     expect(scanned.has("apps/web/src/lib/tool-specs.ts")).toBe(true);
+    expect(scanned.has("apps/web/src/lib/nav-model.ts")).toBe(true);
+    expect(scanned.has("apps/web/src/lib/search-styles.ts")).toBe(true);
     expect(scanned.has("apps/web/src/lib/server/agent-discovery.ts")).toBe(true);
     expect(scanned.has("apps/web/src/lib/identity.ts")).toBe(true);
     expect(scanned.has("apps/web/src/lib/log-prose.ts")).toBe(true);

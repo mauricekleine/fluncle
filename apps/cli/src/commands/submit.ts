@@ -77,7 +77,7 @@ function buildSelectorLines(
   columns: number,
 ): string[] {
   return [
-    "Select a track to submit",
+    "Select a match",
     ...candidates.map((candidate, index) => {
       const prefix = index === selectedIndex ? "> " : "  ";
       const label = `${candidate.artists.join(", ")} — ${candidate.title}`;

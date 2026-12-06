@@ -44,7 +44,7 @@ function editionHead(edition: EditionDTO | undefined) {
   const pageUrl = `${siteUrl}/newsletter/${edition.number}`;
   const title = `#${edition.number} · ${edition.subject ?? "The mothership"} · Fluncle`;
   const description =
-    edition.content.intro?.trim() ?? "A back issue of the mothership: fresh bangers from Fluncle.";
+    edition.content.intro?.trim() || "A back issue of the mothership: fresh bangers from Fluncle.";
 
   return {
     links: [{ href: pageUrl, rel: "canonical" }],
