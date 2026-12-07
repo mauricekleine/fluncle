@@ -148,6 +148,7 @@
         "@libsql/client": "catalog:",
         "@modelcontextprotocol/server": "~2.3.0",
         "@openrouter/ai-sdk-provider": "catalog:",
+        "@orpc/contract": "catalog:",
         "@orpc/openapi": "catalog:",
         "@orpc/server": "catalog:",
         "@orpc/zod": "catalog:",
@@ -278,6 +279,7 @@
       "name": "@fluncle/tokens",
       "version": "0.1.0",
       "devDependencies": {
+        "@fluncle/test-support": "workspace:*",
         "@types/bun": "catalog:",
         "typescript": "catalog:",
       },

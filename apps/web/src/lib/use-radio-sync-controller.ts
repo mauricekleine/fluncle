@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 
 export const HAVE_FUTURE_DATA = 3;
-export const HAVE_ENOUGH_DATA = 4;
 
 export type MediaReadiness = Pick<HTMLMediaElement, "readyState"> | null;
 
