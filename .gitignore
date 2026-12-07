@@ -20,6 +20,8 @@ build/
 apps/*/dist-npm/
 .DS_Store
 .claude/worktrees
+# Local deepsec scanner workspace and its findings — operator-local, never committed.
+.deepsec/
 # Personal per-machine Claude Code overrides (permissions, local paths) — never shared.
 .claude/settings.local.json
 # Local database files anywhere outside the committed fixtures.

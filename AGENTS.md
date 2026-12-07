@@ -131,7 +131,7 @@ Use the globally installed `mk-agent-orchestration` skill for provider, model, e
 ## Dependencies
 
 - Keep lockfile changes with their dependency change; follow the workspace catalog and range style. Prefer existing packages or platform APIs.
-- Use `mk-dependency-upgrades` for upgrades and read [docs/development.md#dependencies](./docs/development.md#dependencies) for coupled groups, holds, and smoke checks. Sweep-host pins and `.deepsec/pnpm-lock.yaml` follow `fluncle-maintenance`.
+- Use `mk-dependency-upgrades` for upgrades and read [docs/development.md#dependencies](./docs/development.md#dependencies) for coupled groups, holds, and smoke checks. Sweep-host pins follow `fluncle-maintenance`.
 
 ## Agent Skills
 

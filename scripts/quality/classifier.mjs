@@ -38,7 +38,7 @@ const DOCUMENT_FILES = new Set([
   "VOICE.md",
 ]);
 
-const FULL_DIRECTORIES = [".deepsec/", ".superset/", "patches/", "tools/"];
+const FULL_DIRECTORIES = [".superset/", "patches/", "tools/"];
 const WORKTREE_SETUP_FILES = new Set([".config/wt.toml", ".worktreeinclude"]);
 const WORKFLOW_DIRECTORIES = [".github/"];
 const SCRIPT_DIRECTORIES = ["scripts/", ".husky/", ".claude/hooks/", ".codex/hooks/"];

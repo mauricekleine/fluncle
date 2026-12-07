@@ -10,11 +10,6 @@ const EXCLUSIONS = [
     reason: "Pinned upstream plugin source, maintained byte-for-byte with its vendor revision.",
   },
   {
-    path: ".deepsec/deepsec.config.ts",
-    reason:
-      "Scanner configuration for the standalone pnpm project; its dependencies stay outside the root install.",
-  },
-  {
     path: "apps/raycast/raycast-env.d.ts",
     reason: "Raycast-generated declarations consumed by its source program when referenced.",
   },
