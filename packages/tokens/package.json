@@ -15,6 +15,7 @@
     "typecheck": "bun --check"
   },
   "devDependencies": {
+    "@fluncle/test-support": "workspace:*",
     "@types/bun": "catalog:",
     "typescript": "catalog:"
   }

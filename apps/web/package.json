@@ -66,6 +66,7 @@
     "@libsql/client": "catalog:",
     "@modelcontextprotocol/server": "~2.3.0",
     "@openrouter/ai-sdk-provider": "catalog:",
+    "@orpc/contract": "catalog:",
     "@orpc/openapi": "catalog:",
     "@orpc/server": "catalog:",
     "@orpc/zod": "catalog:",

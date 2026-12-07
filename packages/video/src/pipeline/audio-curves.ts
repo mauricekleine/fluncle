@@ -179,24 +179,6 @@ export function emphasizeTransients(band: Float32Array, amount = 1.5): Float32Ar
   return out;
 }
 
-export function movingAverage(arr: Float32Array, halfWin: number): Float32Array {
-  const n = arr.length;
-  const out = new Float32Array(n);
-  if (n === 0) {
-    return out;
-  }
-  const prefix = new Float64Array(n + 1);
-  for (let i = 0; i < n; i++) {
-    prefix[i + 1] = prefix[i] + arr[i];
-  }
-  for (let i = 0; i < n; i++) {
-    const lo = Math.max(0, i - halfWin);
-    const hi = Math.min(n - 1, i + halfWin);
-    out[i] = (prefix[hi + 1] - prefix[lo]) / (hi - lo + 1);
-  }
-  return out;
-}
-
 export function meanRange(arr: Float32Array, fromHop: number, toHop: number): number {
   const lo = Math.max(0, fromHop);
   const hi = Math.min(arr.length - 1, toHop);
