@@ -58,18 +58,25 @@ export const MAX_PARTS_PER_MESSAGE = 20;
 export const MAX_TEXT_PART_CHARS = 16_000;
 export const MAX_CHAT_TOTAL_CHARS = 200_000;
 
-const ChatPartSchema = z.looseObject({ type: z.string() }).refine(
-  (part) => {
-    if (part.type !== "text") {
-      return true;
-    }
+const CHAT_FILE_PART_TYPES: ReadonlySet<string> = new Set(["file", "reasoning-file"]);
 
-    const text = (part as { text?: unknown }).text;
+const ChatPartSchema = z
+  .looseObject({ type: z.string() })
+  .refine((part) => !CHAT_FILE_PART_TYPES.has(part.type), {
+    message: "Chat messages carry text only; file parts are not accepted",
+  })
+  .refine(
+    (part) => {
+      if (part.type !== "text") {
+        return true;
+      }
 
-    return typeof text !== "string" || text.length <= MAX_TEXT_PART_CHARS;
-  },
-  { message: `A text part may not exceed ${MAX_TEXT_PART_CHARS} characters` },
-);
+      const text = (part as { text?: unknown }).text;
+
+      return typeof text !== "string" || text.length <= MAX_TEXT_PART_CHARS;
+    },
+    { message: `A text part may not exceed ${MAX_TEXT_PART_CHARS} characters` },
+  );
 
 const ChatRequestSchema = z
   .object({

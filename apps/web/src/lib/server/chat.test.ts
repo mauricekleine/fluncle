@@ -204,6 +204,41 @@ describe("parseChatRequest", () => {
     expect(parseChatRequest("nope")).toBeNull();
   });
 
+  it("rejects file parts so a client URL never reaches the Worker's asset download", () => {
+    const filePart = {
+      mediaType: "text/plain",
+      type: "file",
+      url: "https://example.com/large.txt",
+    };
+    const reasoningFilePart = {
+      mediaType: "text/plain",
+      type: "reasoning-file",
+      url: "https://example.com/large.txt",
+    };
+
+    expect(
+      parseChatRequest({
+        messages: [{ id: "m", parts: [{ text: "hi", type: "text" }, filePart], role: "user" }],
+      }),
+    ).toBeNull();
+    expect(
+      parseChatRequest({
+        messages: [
+          { id: "u", parts: [{ text: "hi", type: "text" }], role: "user" },
+          { id: "a", parts: [filePart], role: "assistant" },
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      parseChatRequest({
+        messages: [
+          { id: "u", parts: [{ text: "hi", type: "text" }], role: "user" },
+          { id: "a", parts: [reasoningFilePart], role: "assistant" },
+        ],
+      }),
+    ).toBeNull();
+  });
+
   function textMessage(text: string, index = 0) {
     return { id: `msg-${index}`, parts: [{ text, type: "text" }], role: "user" as const };
   }
