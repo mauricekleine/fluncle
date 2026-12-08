@@ -21,6 +21,29 @@ try: print(json.load(sys.stdin).get("digest") or "")
 except Exception: print("")'
 }
 
+node_image_digest() {
+	python3 -c 'import re,sys,json
+try:
+	d = json.load(sys.stdin).get("digest") or ""
+	print(d if re.match(r"^sha256:[0-9a-f]{64}$", d) else "")
+except Exception: print("")'
+}
+
+node_latest_in_major() {
+	python3 -c 'import re,sys,json
+major = sys.argv[1]
+pat = re.compile(rf"^v({re.escape(major)}\.\d+\.\d+)$")
+try:
+	versions = [m.group(1) for e in json.load(sys.stdin) if (m := pat.match(str(e.get("version", ""))))]
+	print(max(versions, key=lambda v: tuple(int(p) for p in v.split("."))) if versions else "")
+except Exception: print("")' "$1"
+}
+
+node_tag_digest() {
+	curl -fsSL "https://hub.docker.com/v2/repositories/library/node/tags/${1}-trixie-slim" 2>/dev/null |
+		node_image_digest 2>/dev/null || true
+}
+
 brake_signature() {
 	if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -c1-16
 }
@@ -30,10 +53,12 @@ inplace() { SRCH="$2" REPL="$3" perl -i -pe 's/\Q$ENV{SRCH}\E/$ENV{REPL}/g' "$1"
 CUR_FLUNCLE="$(sed -n 's#.*releases/download/v\([0-9][0-9.]*\)/fluncle-.*#\1#p' "$DOCKERFILE" | head -1)"
 CUR_BUN="$(sed -n 's#^FROM oven/bun:\([0-9][0-9.]*\)-debian@sha256:.*#\1#p' "$DOCKERFILE" | head -1)"
 CUR_BUN_DIGEST="$(sed -n 's#^FROM oven/bun:[0-9][0-9.]*-debian@\(sha256:[0-9a-f]*\).*#\1#p' "$DOCKERFILE" | head -1)"
+CUR_NODE="$(sed -n 's#^COPY --from=node:\([0-9][0-9.]*\)-trixie-slim@sha256:.*#\1#p' "$DOCKERFILE" | head -1)"
+CUR_NODE_DIGEST="$(sed -n 's#^COPY --from=node:[0-9][0-9.]*-trixie-slim@\(sha256:[0-9a-f]*\).*#\1#p' "$DOCKERFILE" | head -1)"
 CUR_YTDLP="$(sed -n 's#.*yt-dlp/releases/download/\([0-9][0-9.]*\)/yt-dlp_linux.*#\1#p' "$DOCKERFILE" | head -1)"
-[ -n "$CUR_FLUNCLE" ] && [ -n "$CUR_BUN" ] && [ -n "$CUR_BUN_DIGEST" ] && [ -n "$CUR_YTDLP" ] ||
+[ -n "$CUR_FLUNCLE" ] && [ -n "$CUR_BUN" ] && [ -n "$CUR_BUN_DIGEST" ] && [ -n "$CUR_NODE" ] && [ -n "$CUR_NODE_DIGEST" ] && [ -n "$CUR_YTDLP" ] ||
 	{
-		log "FATAL: could not parse one of the Dockerfile pins (fluncle='$CUR_FLUNCLE' bun='$CUR_BUN' bun-digest='$CUR_BUN_DIGEST' yt-dlp='$CUR_YTDLP')"
+		log "FATAL: could not parse one of the Dockerfile pins (fluncle='$CUR_FLUNCLE' bun='$CUR_BUN' bun-digest='$CUR_BUN_DIGEST' node='$CUR_NODE' node-digest='$CUR_NODE_DIGEST' yt-dlp='$CUR_YTDLP')"
 		exit 1
 	}
 
@@ -50,6 +75,8 @@ else
 fi
 LATEST_BUN="$(curl -fsSL https://api.github.com/repos/oven-sh/bun/releases/latest 2>/dev/null |
 	python3 -c 'import sys,json; print(json.load(sys.stdin)["tag_name"].replace("bun-v","",1))' 2>/dev/null || true)"
+LATEST_NODE="$(curl -fsSL https://nodejs.org/dist/index.json 2>/dev/null |
+	node_latest_in_major "$(major "$CUR_NODE")" 2>/dev/null || true)"
 LATEST_YTDLP="$(curl -fsSL https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest 2>/dev/null |
 	python3 -c 'import sys,json; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null || true)"
 
@@ -99,10 +126,38 @@ if [ -n "$APPLY_BUN" ]; then
 		for entry in "${SHORT[@]}"; do [ "${entry%% *}" = "bun" ] || kept+=("$entry"); done
 		SHORT=(${kept[@]+"${kept[@]}"})
 		for i in "${!TABLE[@]}"; do
-			case "${TABLE[$i]}" in "| bun |"*) TABLE[$i]="| bun | $CUR_BUN | $LATEST_BUN | newer, image not published yet |" ;; esac
+			case "${TABLE[$i]}" in "| bun |"*) TABLE[i]="| bun | $CUR_BUN | $LATEST_BUN | newer, image not published yet |" ;; esac
 		done
 	fi
 fi
+
+NODE_VERDICT=""
+LATEST_NODE_DIGEST=""
+if [ -z "$LATEST_NODE" ]; then
+	NODE_VERDICT="unknown (fetch failed)"
+elif ver_gt "$LATEST_NODE" "$CUR_NODE"; then
+	LATEST_NODE_DIGEST="$(node_tag_digest "$LATEST_NODE")"
+	if [ -n "$LATEST_NODE_DIGEST" ]; then
+		NODE_VERDICT="REPORT → $LATEST_NODE"
+		BRAKE_LINES+=("- **node** \`$CUR_NODE\` → \`$LATEST_NODE\` (\`node:${LATEST_NODE}-trixie-slim@$LATEST_NODE_DIGEST\`) — manual-watch. An operator reviews the Hermes Node image; \`.node-version\` moves separately, once Workers Builds installs the release.")
+	else
+		NODE_VERDICT="newer, image not published yet"
+	fi
+elif [ "$CUR_NODE" = "$LATEST_NODE" ]; then
+	NODE_VERDICT="current"
+else
+	NODE_VERDICT="ahead of latest ($LATEST_NODE)"
+fi
+if [ -z "$LATEST_NODE_DIGEST" ]; then
+	PINNED_NODE_DIGEST="$(node_tag_digest "$CUR_NODE")"
+	if [ -z "$PINNED_NODE_DIGEST" ]; then
+		NODE_VERDICT="$NODE_VERDICT; pinned digest unknown (fetch failed)"
+	elif [ "$PINNED_NODE_DIGEST" != "$CUR_NODE_DIGEST" ]; then
+		NODE_VERDICT="$NODE_VERDICT; REPORT → digest rebuild"
+		BRAKE_LINES+=("- **node** \`$CUR_NODE-trixie-slim\` digest \`$CUR_NODE_DIGEST\` → \`$PINNED_NODE_DIGEST\` — the same tag was rebuilt (manual-watch). An operator reviews the Hermes Node image.")
+	fi
+fi
+TABLE+=("| node | $CUR_NODE | ${LATEST_NODE:-?} | $NODE_VERDICT |")
 
 log "Hermes supply-chain pin drift:"
 printf '%s\n' "${TABLE[@]}" >&2

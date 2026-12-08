@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -28,8 +28,10 @@ describe("hermes-pin-drift parses every pin it claims to watch", () => {
   const PINS: readonly { pattern: RegExp; variable: string }[] = [
     { pattern: /^\d+\.\d+\.\d+$/, variable: "CUR_FLUNCLE" },
     { pattern: /^\d+\.\d+\.\d+$/, variable: "CUR_BUN" },
+    { pattern: /^\d+\.\d+\.\d+$/, variable: "CUR_NODE" },
     { pattern: /^\d{4}\.\d{2}\.\d{2}$/, variable: "CUR_YTDLP" },
     { pattern: /^sha256:[0-9a-f]{64}$/, variable: "CUR_BUN_DIGEST" },
+    { pattern: /^sha256:[0-9a-f]{64}$/, variable: "CUR_NODE_DIGEST" },
   ];
 
   for (const { pattern, variable } of PINS) {
@@ -219,6 +221,219 @@ describe("bun is the base image", () => {
       withFunction("bun_image_digest", "bun_image_digest", '{"message":"tag not found"}'),
     ).toBe("");
     expect(withFunction("bun_image_digest", "bun_image_digest", "not json")).toBe("");
+  });
+});
+
+describe("node is digest-pinned from node:<ver>-trixie-slim and only reported", () => {
+  function withFunction(name: string, expression: string, input: string): string {
+    const body = new RegExp(`^${name}\\(\\) \\{[\\s\\S]+?^\\}$`, "m").exec(script)?.[0] ?? "";
+
+    expect(body).not.toBe("");
+
+    return execFileSync("bash", ["-c", `${body}\n${expression}`], {
+      encoding: "utf8",
+      input,
+    }).trim();
+  }
+
+  const curNode = resolvePin("CUR_NODE");
+  const curNodeDigest = resolvePin("CUR_NODE_DIGEST");
+  const [nodeMajor = "", nodeMinor = "", nodePatch = ""] = curNode.split(".");
+  const nextNode = `${nodeMajor}.${nodeMinor}.${Number(nodePatch) + 1}`;
+  const nextDigest = `sha256:${"b".repeat(64)}`;
+  const rebuiltDigest = `sha256:${"c".repeat(64)}`;
+
+  function runNodeApply(options: {
+    index: string | null;
+    nextTagDigest?: string;
+    pinnedTagDigest: string | null;
+  }) {
+    const tmp = mkdtempSync(join(tmpdir(), "fluncle-node-drift-"));
+    const bin = join(tmp, "bin");
+    const repo = join(tmp, "repo");
+    const outFile = join(tmp, "github_output");
+    const issueFile = join(tmp, "pin-drift-issue-body.md");
+    const nodeVersion = `${curNode}\n`;
+    const record = (digest: string | null | undefined) =>
+      digest ? `echo '{"digest":"${digest}"}'` : "exit 22";
+
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(join(repo, "docs", "agents", "hermes"), { recursive: true });
+    writeFileSync(join(repo, "docs", "agents", "hermes", "Dockerfile"), dockerfile);
+    writeFileSync(
+      join(repo, "package.json"),
+      JSON.stringify({ packageManager: `bun@${resolvePin("CUR_BUN")}` }),
+    );
+    writeFileSync(join(repo, ".node-version"), nodeVersion);
+    writeFileSync(outFile, "");
+
+    const stubs = {
+      curl: `
+case "$2" in
+  *oven-sh/bun/releases/latest*) echo '{"tag_name":"bun-v${resolvePin("CUR_BUN")}"}' ;;
+  *yt-dlp/yt-dlp/releases/latest*) echo '{"tag_name":"${resolvePin("CUR_YTDLP")}"}' ;;
+  *nodejs.org/dist/index.json*) ${options.index === null ? "exit 22" : `echo '${options.index}'`} ;;
+  *library/node/tags/${nextNode}-trixie-slim) ${record(options.nextTagDigest)} ;;
+  *library/node/tags/${curNode}-trixie-slim) ${record(options.pinnedTagDigest)} ;;
+  *) exit 22 ;;
+esac`,
+      npm: `echo ${resolvePin("CUR_FLUNCLE")}`,
+    };
+
+    for (const [name, body] of Object.entries(stubs)) {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    }
+
+    try {
+      const result = spawnSync("bash", [SCRIPT, "--apply"], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_EVENT_NAME: "schedule",
+          GITHUB_OUTPUT: outFile,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          REPO_ROOT: repo,
+          RUNNER_TEMP: tmp,
+        },
+      });
+
+      expect(result.status).toBe(0);
+      expect(readFileSync(join(repo, "docs", "agents", "hermes", "Dockerfile"), "utf8")).toBe(
+        dockerfile,
+      );
+      expect(readFileSync(join(repo, ".node-version"), "utf8")).toBe(nodeVersion);
+
+      const output = readFileSync(outFile, "utf8");
+
+      expect(output).toContain("bumped=false");
+
+      return {
+        issue: output.includes("braked=true") ? readFileSync(issueFile, "utf8") : "",
+        output,
+        stderr: result.stderr,
+      };
+    } finally {
+      rmSync(tmp, { force: true, recursive: true });
+    }
+  }
+
+  const indexWith = (...versions: string[]) =>
+    JSON.stringify(versions.map((version) => ({ version: `v${version}` })));
+
+  it("both COPY --from=node lines carry the parsed tag and digest", () => {
+    const copyLines = dockerfile.split("\n").filter((line) => line.startsWith("COPY --from=node:"));
+
+    expect(copyLines.length).toBe(2);
+    for (const line of copyLines) {
+      expect(line).toContain(`--from=node:${curNode}-trixie-slim@${curNodeDigest} `);
+    }
+  });
+
+  it("picks the highest stable release in the pinned major line and ignores prereleases or other majors", () => {
+    const index = JSON.stringify([
+      { lts: false, version: "v27.0.0-alpha.0.2.0" },
+      { lts: "Lithium", version: "v26.14.1" },
+      { lts: "Lithium", version: "v26.14.0" },
+      { lts: "Krypton", version: "v24.23.0" },
+    ]);
+
+    expect(withFunction("node_latest_in_major", "node_latest_in_major 26", index)).toBe("26.14.1");
+    expect(withFunction("node_latest_in_major", "node_latest_in_major 24", index)).toBe("24.23.0");
+    expect(withFunction("node_latest_in_major", "node_latest_in_major 28", index)).toBe("");
+  });
+
+  it("reads a published node tag's sha256 digest and rejects missing or malformed records", () => {
+    const digest = `sha256:${"a".repeat(64)}`;
+    const record = JSON.stringify({ digest, name: "26.14.0-trixie-slim" });
+
+    expect(withFunction("node_image_digest", "node_image_digest", record)).toBe(digest);
+    expect(
+      withFunction("node_image_digest", "node_image_digest", '{"message":"tag not found"}'),
+    ).toBe("");
+    expect(withFunction("node_image_digest", "node_image_digest", '{"digest":"bad"}')).toBe("");
+    expect(withFunction("node_image_digest", "node_image_digest", "not json")).toBe("");
+  });
+
+  it("reports a same-major release with a published image for the operator and edits nothing", () => {
+    const { issue, output, stderr } = runNodeApply({
+      index: indexWith(nextNode, curNode),
+      nextTagDigest: nextDigest,
+      pinnedTagDigest: curNodeDigest,
+    });
+
+    expect(output).toContain("braked=true");
+    expect(stderr).toContain(`| node | ${curNode} | ${nextNode} | REPORT → ${nextNode} |`);
+    expect(issue).toContain(`node:${nextNode}-trixie-slim@${nextDigest}`);
+    expect(issue).toContain("`.node-version` moves separately");
+  });
+
+  it("reports a rebuilt digest on the pinned tag and edits nothing", () => {
+    const { issue, output, stderr } = runNodeApply({
+      index: indexWith(curNode),
+      pinnedTagDigest: rebuiltDigest,
+    });
+
+    expect(output).toContain("braked=true");
+    expect(stderr).toContain("current; REPORT → digest rebuild");
+    expect(issue).toContain(`\`${curNodeDigest}\` → \`${rebuiltDigest}\``);
+  });
+
+  it("still checks the pinned tag's digest while a newer release has no image yet", () => {
+    const { issue, output, stderr } = runNodeApply({
+      index: indexWith(nextNode, curNode),
+      pinnedTagDigest: rebuiltDigest,
+    });
+
+    expect(output).toContain("braked=true");
+    expect(stderr).toContain("newer, image not published yet; REPORT → digest rebuild");
+    expect(issue).toContain(`\`${curNodeDigest}\` → \`${rebuiltDigest}\``);
+    expect(issue).not.toContain(`→ \`${nextNode}\``);
+  });
+
+  it("still checks the pinned tag's digest when the Node release index cannot be read", () => {
+    const { issue, output, stderr } = runNodeApply({
+      index: null,
+      pinnedTagDigest: rebuiltDigest,
+    });
+
+    expect(output).toContain("braked=true");
+    expect(stderr).toContain(
+      `| node | ${curNode} | ? | unknown (fetch failed); REPORT → digest rebuild |`,
+    );
+    expect(issue).toContain(`\`${curNodeDigest}\` → \`${rebuiltDigest}\``);
+  });
+
+  it("reports nothing while a newer release has no image and the pinned digest is unchanged", () => {
+    const { output, stderr } = runNodeApply({
+      index: indexWith(nextNode, curNode),
+      pinnedTagDigest: curNodeDigest,
+    });
+
+    expect(output).toContain("braked=false");
+    expect(stderr).toContain(
+      `| node | ${curNode} | ${nextNode} | newer, image not published yet |`,
+    );
+  });
+
+  it("says so when neither the release index nor the pinned tag can be read", () => {
+    const { output, stderr } = runNodeApply({ index: null, pinnedTagDigest: null });
+
+    expect(output).toContain("braked=false");
+    expect(stderr).toContain(
+      `| node | ${curNode} | ? | unknown (fetch failed); pinned digest unknown (fetch failed) |`,
+    );
+  });
+
+  it("the auto-merge workflow never stages .node-version, which follows Workers Builds", () => {
+    const workflow = readFileSync(
+      join(REPO_ROOT, ".github", "workflows", "hermes-pin-drift.yml"),
+      "utf8",
+    );
+
+    expect(workflow).toContain("git add docs/agents/hermes/Dockerfile package.json\n");
+    expect(workflow).not.toContain(".node-version");
+    expect(script).not.toContain("NODE_VERSION_FILE");
   });
 });
 

@@ -1,162 +1,162 @@
 {
-  "version": 2,
   "skills": {
     "copywriting-fluncle": {
+      "computedHash": "06358bfc850f5615ce076f28690ad8b3cb6024597e1d6d5e5d844beb6cdf3d89",
       "source": "./packages/skills/copywriting-fluncle",
-      "sourceType": "local",
-      "computedHash": "06358bfc850f5615ce076f28690ad8b3cb6024597e1d6d5e5d844beb6cdf3d89"
+      "sourceType": "local"
     },
     "email-best-practices": {
-      "source": "resend/resend-skills",
+      "computedHash": "ea80a86ebacab5893b71aa4b2f477f05546b5e5379c42d0d13f83d27c161a2f7",
       "ref": "376d1c3fb37cc7d22ab21cce836f4d6f323922de",
-      "sourceType": "github",
       "skillPath": "skills/email-best-practices/SKILL.md",
-      "computedHash": "ea80a86ebacab5893b71aa4b2f477f05546b5e5379c42d0d13f83d27c161a2f7"
+      "source": "resend/resend-skills",
+      "sourceType": "github"
     },
     "fluncle-audit-operator": {
+      "computedHash": "185be06fb59b6571677af48cc6f9aebbd9ecd77c46dfa04f2f75e9f3f0771fef",
       "source": "./packages/skills/fluncle-audit-operator",
-      "sourceType": "local",
-      "computedHash": "185be06fb59b6571677af48cc6f9aebbd9ecd77c46dfa04f2f75e9f3f0771fef"
+      "sourceType": "local"
     },
     "fluncle-box-restore": {
+      "computedHash": "c3cefb84256289ecea3de9db284adcca0606d7e9f9c83cdffa19a945978d2d86",
       "source": "./packages/skills/fluncle-box-restore",
-      "sourceType": "local",
-      "computedHash": "c3cefb84256289ecea3de9db284adcca0606d7e9f9c83cdffa19a945978d2d86"
+      "sourceType": "local"
     },
     "fluncle-catalogue-prune": {
+      "computedHash": "3fdd19374996a390d2decc1da130a95e320b6962c929c255fa06c39d026c6de0",
       "source": "./packages/skills/fluncle-catalogue-prune",
-      "sourceType": "local",
-      "computedHash": "3fdd19374996a390d2decc1da130a95e320b6962c929c255fa06c39d026c6de0"
+      "sourceType": "local"
     },
     "fluncle-embed-batch": {
+      "computedHash": "fb4771a451020463b6fa1c0b48ee76d8e55de5e21caf7c347f52361eb2b1529f",
       "source": "./packages/skills/fluncle-embed-batch",
-      "sourceType": "local",
-      "computedHash": "fb4771a451020463b6fa1c0b48ee76d8e55de5e21caf7c347f52361eb2b1529f"
+      "sourceType": "local"
     },
     "fluncle-goal-writer": {
+      "computedHash": "e88fec66162cb5af092a4a299c2f2d3aae5d60d038ebd63bad750cfb5ab33c32",
       "source": "./packages/skills/fluncle-goal-writer",
-      "sourceType": "local",
-      "computedHash": "e88fec66162cb5af092a4a299c2f2d3aae5d60d038ebd63bad750cfb5ab33c32"
+      "sourceType": "local"
     },
     "fluncle-hermes-operator": {
+      "computedHash": "9aea79e2840bbf33d955dcf8e4341fc9fa78a029055245d9f0d4fdb6d03119bf",
       "source": "./packages/skills/fluncle-hermes-operator",
-      "sourceType": "local",
-      "computedHash": "9aea79e2840bbf33d955dcf8e4341fc9fa78a029055245d9f0d4fdb6d03119bf"
+      "sourceType": "local"
     },
     "fluncle-hetzner-ops": {
+      "computedHash": "21f3d8f29f4206147091e168b8c8c5398889902510b4b0f68141555d8a5289b1",
       "source": "./packages/skills/fluncle-hetzner-ops",
-      "sourceType": "local",
-      "computedHash": "21f3d8f29f4206147091e168b8c8c5398889902510b4b0f68141555d8a5289b1"
+      "sourceType": "local"
     },
     "fluncle-label-triage": {
+      "computedHash": "2b36b3953c889a63d0e09c9eeff091862f9a669db3f96ac8096da82d2d0a94c4",
       "source": "./packages/skills/fluncle-label-triage",
-      "sourceType": "local",
-      "computedHash": "2b36b3953c889a63d0e09c9eeff091862f9a669db3f96ac8096da82d2d0a94c4"
+      "sourceType": "local"
     },
     "fluncle-ledger": {
+      "computedHash": "23aa817d2c8cd6ed72a7ca457fcaa2614a0a58e78482b2cb1b2fd14ff2fb8cbe",
       "source": "./packages/skills/fluncle-ledger",
-      "sourceType": "local",
-      "computedHash": "23aa817d2c8cd6ed72a7ca457fcaa2614a0a58e78482b2cb1b2fd14ff2fb8cbe"
+      "sourceType": "local"
     },
     "fluncle-maintenance": {
+      "computedHash": "77790e305a0dc35721f1fad2ae96c64e04f2b0c46e655c8f8a033a662001bf92",
       "source": "./packages/skills/fluncle-maintenance",
-      "sourceType": "local",
-      "computedHash": "525483558db373ed508429696e2cdae076e553da4d18a9a79102f2cdb8c2b609"
+      "sourceType": "local"
     },
     "fluncle-mixtapes": {
+      "computedHash": "a58b9c196257cc7df4e76d0fc2dfa135c67c2fbc405e65e797c71456143b34df",
       "source": "./packages/skills/fluncle-mixtapes",
-      "sourceType": "local",
-      "computedHash": "a58b9c196257cc7df4e76d0fc2dfa135c67c2fbc405e65e797c71456143b34df"
+      "sourceType": "local"
     },
     "fluncle-operator": {
+      "computedHash": "c6bdd3520f1272799bcf896ce27a158944759a8c488f1ef91345ddf8ecc9e8a3",
       "source": "./packages/skills/fluncle-operator",
-      "sourceType": "local",
-      "computedHash": "c6bdd3520f1272799bcf896ce27a158944759a8c488f1ef91345ddf8ecc9e8a3"
+      "sourceType": "local"
     },
     "fluncle-publish": {
+      "computedHash": "b3f9e9905bcefd4e0e0ef1f5d3c782943aeae602df4c5e4f09097849fa9ea007",
       "source": "./packages/skills/fluncle-publish",
-      "sourceType": "local",
-      "computedHash": "b3f9e9905bcefd4e0e0ef1f5d3c782943aeae602df4c5e4f09097849fa9ea007"
+      "sourceType": "local"
     },
     "fluncle-rekordbox-sync": {
+      "computedHash": "6b70fc744513104f391a10a11a57220b4e5ff9b0de54e65321377cc3ed62282b",
       "source": "./packages/skills/fluncle-rekordbox-sync",
-      "sourceType": "local",
-      "computedHash": "6b70fc744513104f391a10a11a57220b4e5ff9b0de54e65321377cc3ed62282b"
+      "sourceType": "local"
     },
     "fluncle-smoke": {
+      "computedHash": "9cfe74a554e76a4fd1f61248fa01d28eb9c35f6a791bd8339e242ceacee90e84",
       "source": "./packages/skills/fluncle-smoke",
-      "sourceType": "local",
-      "computedHash": "9cfe74a554e76a4fd1f61248fa01d28eb9c35f6a791bd8339e242ceacee90e84"
+      "sourceType": "local"
     },
     "fluncle-sprites": {
+      "computedHash": "64ab20564f21043ecb5e20955a70bc148cf28716e2e172d4ea835efd273895a1",
       "source": "./packages/skills/fluncle-sprites",
-      "sourceType": "local",
-      "computedHash": "64ab20564f21043ecb5e20955a70bc148cf28716e2e172d4ea835efd273895a1"
+      "sourceType": "local"
     },
     "fluncle-surfaces": {
+      "computedHash": "fa91b3847cc4b25bb60bd65807b6db78674e836ea9b70f5b15138ccba0904355",
       "source": "./packages/skills/fluncle-surfaces",
-      "sourceType": "local",
-      "computedHash": "fa91b3847cc4b25bb60bd65807b6db78674e836ea9b70f5b15138ccba0904355"
+      "sourceType": "local"
     },
     "fluncle-track-enrichment": {
+      "computedHash": "1c912d176561ac86a206736b551b34ae9c7cd2ba61c9d34d30129253c18e5e6f",
       "source": "./packages/skills/fluncle-track-enrichment",
-      "sourceType": "local",
-      "computedHash": "1c912d176561ac86a206736b551b34ae9c7cd2ba61c9d34d30129253c18e5e6f"
+      "sourceType": "local"
     },
     "fluncle-video": {
+      "computedHash": "68f7931593033704316b622ccac69fafcd7c6ffbfdbf239bac9dbd4ff3ab6e6e",
       "source": "./packages/skills/fluncle-video",
-      "sourceType": "local",
-      "computedHash": "68f7931593033704316b622ccac69fafcd7c6ffbfdbf239bac9dbd4ff3ab6e6e"
+      "sourceType": "local"
     },
     "improve": {
-      "source": "shadcn/improve",
-      "sourceType": "github",
+      "computedHash": "9e8fe9ea4f9a0e4155801d1624e38ca23798467bb88b447efaa5120f7b1fe802",
       "skillPath": "skills/improve/SKILL.md",
-      "computedHash": "9e8fe9ea4f9a0e4155801d1624e38ca23798467bb88b447efaa5120f7b1fe802"
+      "source": "shadcn/improve",
+      "sourceType": "github"
     },
     "react-doctor": {
-      "source": "millionco/react-doctor",
+      "computedHash": "8b0808b3429bb51f4d7616ef43fab5d5ee878ed971430187cdbc9b7561a79a67",
       "ref": "80e89c5ff563c88a2cc720afabf924062c103382",
-      "sourceType": "github",
       "skillPath": "skills/react-doctor/SKILL.md",
-      "computedHash": "8b0808b3429bb51f4d7616ef43fab5d5ee878ed971430187cdbc9b7561a79a67"
+      "source": "millionco/react-doctor",
+      "sourceType": "github"
     },
     "resend": {
-      "source": "resend/resend-skills",
+      "computedHash": "a89dc7129233e11e6c640ac95d2cebcf623eb08de07a1387ad58f7fc7958853f",
       "ref": "288efc7103c8177c9019dea79cf0099bacabb81d",
-      "sourceType": "github",
       "skillPath": "skills/resend/SKILL.md",
-      "computedHash": "a89dc7129233e11e6c640ac95d2cebcf623eb08de07a1387ad58f7fc7958853f"
+      "source": "resend/resend-skills",
+      "sourceType": "github"
     },
     "seo-audit": {
-      "source": "coreyhaines31/marketingskills",
+      "computedHash": "b81c7e311eca5c1cfde0f765a4864da5ebf14fcecc5a86ebb4f28a9cd24a9931",
       "ref": "7f4af1ea8e7809e0142c55bf19243a706f539c25",
-      "sourceType": "github",
       "skillPath": "skills/seo-audit/SKILL.md",
-      "computedHash": "b81c7e311eca5c1cfde0f765a4864da5ebf14fcecc5a86ebb4f28a9cd24a9931"
+      "source": "coreyhaines31/marketingskills",
+      "sourceType": "github"
     },
     "session-reflection": {
+      "computedHash": "88f3e6fcf9c1d71e6340003c945dd9c8fbf0821c5ae3b49ef2e2a4cc0d118384",
       "source": "./packages/skills/session-reflection",
-      "sourceType": "local",
-      "computedHash": "88f3e6fcf9c1d71e6340003c945dd9c8fbf0821c5ae3b49ef2e2a4cc0d118384"
+      "sourceType": "local"
     },
     "turso-cloud": {
-      "source": "tursodatabase/agent-skills",
-      "sourceType": "github",
+      "computedHash": "f8f4c26dd49551b1459694580b2a16d157b5d7edb8b0a8779282ee71ed93080d",
       "skillPath": "skills/turso-cloud/SKILL.md",
-      "computedHash": "f8f4c26dd49551b1459694580b2a16d157b5d7edb8b0a8779282ee71ed93080d"
+      "source": "tursodatabase/agent-skills",
+      "sourceType": "github"
     },
     "vercel-react-best-practices": {
-      "source": "vercel-labs/agent-skills",
-      "sourceType": "github",
+      "computedHash": "7991ed4fbecdac23f47c1a40c243e00a212a9e7f3604db93959b3ae11dffe299",
       "skillPath": "skills/react-best-practices/SKILL.md",
-      "computedHash": "7991ed4fbecdac23f47c1a40c243e00a212a9e7f3604db93959b3ae11dffe299"
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
     },
     "web-design-guidelines": {
-      "source": "vercel-labs/agent-skills",
-      "sourceType": "github",
+      "computedHash": "4f68ae07187fb0d1fb78c88b503d089da4cf5a9d9625d1f2e425b1590bf96d92",
       "skillPath": "skills/web-design-guidelines/SKILL.md",
-      "computedHash": "4f68ae07187fb0d1fb78c88b503d089da4cf5a9d9625d1f2e425b1590bf96d92"
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

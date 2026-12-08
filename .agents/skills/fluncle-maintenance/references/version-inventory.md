@@ -4,7 +4,7 @@ Every pinned/baked version in Fluncle's runtime supply chain, with where it live
 
 All commands assume the repo root as the working directory. The "check latest" one-liners are read-only (npm/curl) — safe to run on any tick.
 
-**Automation covers most of this.** `.github/workflows/hermes-pin-drift.yml` (the script `.github/scripts/hermes-pin-drift.sh`) sweeps item **1** (the `oven/bun` base = bun), item **3** (the `fluncle` CLI), and item **7** (yt-dlp) on every `fluncle` release + hourly, and opens a PR for a safe bump (a major is reported); the nightly `mk-dependency-upgrades` routine owns item **6** (the Actions digests); the operator's agent layer owns item **4** (Claude Code) through a sync PR; items **2**, **5**, **8**, and **9** (node, boat.dev, uv, gh) are pinned but manual-watch. This inventory stays the source of truth the workflow encodes and the operator's runbook for the brakes it reports.
+**Automation covers most of this.** `.github/workflows/hermes-pin-drift.yml` (the script `.github/scripts/hermes-pin-drift.sh`) sweeps item **1** (the `oven/bun` base = bun), item **3** (the `fluncle` CLI), and item **7** (yt-dlp) on every `fluncle` release + hourly, and opens a PR for a safe bump (a major is reported); it also watches item **2** (node) for a newer same-major release with a published image and for a rebuilt digest on the pinned tag, and reports both in its operator-decision issue without editing a pin; the nightly `mk-dependency-upgrades` routine owns item **6** (the Actions digests); the operator's agent layer owns item **4** (Claude Code) through a sync PR; items **2**, **5**, **8**, and **9** (node, boat.dev, uv, gh) are pinned but manual-watch. This inventory stays the source of truth the workflow encodes and the operator's runbook for the brakes it reports.
 
 **A pin absent from this inventory is a pin nobody watches.** Every baked binary needs a row here. Item-level failures (e.g. `ytDlpFailures`) do not flip a run's verdict, so an unlisted pin that falls behind fails silently while each tick reports healthy.
 
@@ -46,7 +46,8 @@ The image is built `FROM oven/bun:<ver>-debian@sha256:<digest>` (Debian trixie),
 - **Why it is there:** Claude Code installs through npm and runs on node, and the nightly audit drives the repo's node tooling. The trixie variant links against the same glibc as the base; the digest pins it like the base.
 - **Current pin:** `grep -n 'COPY --from=node:' docs/agents/hermes/Dockerfile`.
 - **Check latest:** the Node.js release schedule / `https://nodejs.org/dist/index.json` for the line in use, and the Docker Hub `node` tags for the matching `-trixie-slim` digest.
-- **Action on a sweep:** **never bump automatically** — report drift. A bump edits both `COPY` lines (tag + digest together), and pin-watch's pre-smoke (`claude --version`) proves the copied runtime still starts before the swap.
+- **Action on a sweep:** **never bump automatically** — report drift. `hermes-pin-drift.yml` files it in its operator-decision issue. A bump edits both `COPY` lines (tag + digest together), and pin-watch's pre-smoke (`claude --version`) proves the copied runtime still starts before the swap.
+- **`.node-version` is separate:** it sets the Workers Builds and CI runtime and moves only once a Workers Build has installed that release, so it can trail the Hermes image.
 - **Safety:** a same-major bump with its digest is a reviewed manual PR; a node major = **brake** (Claude Code and the audit tooling run on it).
 
 ---
@@ -163,7 +164,7 @@ Every action stays pinned to an immutable commit. The nightly `mk-dependency-upg
 | #   | Item                | File (marker)                                                                       | Current pin (read)             | Check latest                                 | Ship end-to-end?                |
 | --- | ------------------- | ----------------------------------------------------------------------------------- | ------------------------------ | -------------------------------------------- | ------------------------------- |
 | 1   | bun base image      | `Dockerfile` `FROM oven/bun:<ver>-debian@sha256:` + `package.json` `packageManager` | `grep '^FROM oven/bun'`        | bun GH `releases/latest` + Docker Hub tag    | patch/minor yes, major brake    |
-| 2   | node + npm          | `Dockerfile` `COPY --from=node:<ver>-trixie-slim@sha256:`                           | `grep 'COPY --from=node:'`     | nodejs.org dist index + Docker Hub tag       | **Never** (manual watch)        |
+| 2   | node + npm          | `Dockerfile` `COPY --from=node:<ver>-trixie-slim@sha256:`                           | `grep 'COPY --from=node:'`     | nodejs.org dist index + Docker Hub tag       | **Never** (workflow reports)    |
 | 3   | `fluncle` CLI       | `Dockerfile` `releases/download/v<ver>/fluncle-linux-` (standalone binary)          | `grep 'download/v.*/fluncle-'` | `npm view fluncle version`                   | patch/minor yes, major brake    |
 | 4   | Claude Code CLI     | `Dockerfile` `@anthropic-ai/claude-code@`                                           | `grep 'claude-code@'`          | `npm view @anthropic-ai/claude-code version` | **Never** (agent-layer sync PR) |
 | 5   | boat.dev CLI        | `Dockerfile` `releases/download/boat-cli-v<ver>/boat-linux-`                        | `grep 'boat-cli-v'`            | vendor release list (`boat-cli-v*` tags)     | **Never** (manual watch)        |
