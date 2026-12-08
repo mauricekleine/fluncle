@@ -224,7 +224,7 @@ describe("bun is the base image", () => {
   });
 });
 
-describe("node is digest-pinned from node:<ver>-trixie-slim", () => {
+describe("node is digest-pinned from node:<ver>-trixie-slim and only reported", () => {
   function withFunction(name: string, expression: string, input: string): string {
     const body = new RegExp(`^${name}\\(\\) \\{[\\s\\S]+?^\\}$`, "m").exec(script)?.[0] ?? "";
 
@@ -236,25 +236,48 @@ describe("node is digest-pinned from node:<ver>-trixie-slim", () => {
     }).trim();
   }
 
-  function runNodeApply(options: { curlScript: string }) {
+  const curNode = resolvePin("CUR_NODE");
+  const curNodeDigest = resolvePin("CUR_NODE_DIGEST");
+  const [nodeMajor = "", nodeMinor = "", nodePatch = ""] = curNode.split(".");
+  const nextNode = `${nodeMajor}.${nodeMinor}.${Number(nodePatch) + 1}`;
+  const nextDigest = `sha256:${"b".repeat(64)}`;
+  const rebuiltDigest = `sha256:${"c".repeat(64)}`;
+
+  function runNodeApply(options: {
+    index: string | null;
+    nextTagDigest?: string;
+    pinnedTagDigest: string | null;
+  }) {
     const tmp = mkdtempSync(join(tmpdir(), "fluncle-node-drift-"));
     const bin = join(tmp, "bin");
     const repo = join(tmp, "repo");
     const outFile = join(tmp, "github_output");
-    const curNode = resolvePin("CUR_NODE");
-    const curBun = resolvePin("CUR_BUN");
-    const curFluncle = resolvePin("CUR_FLUNCLE");
+    const issueFile = join(tmp, "pin-drift-issue-body.md");
+    const nodeVersion = `${curNode}\n`;
+    const record = (digest: string | null | undefined) =>
+      digest ? `echo '{"digest":"${digest}"}'` : "exit 22";
 
     mkdirSync(bin, { recursive: true });
     mkdirSync(join(repo, "docs", "agents", "hermes"), { recursive: true });
     writeFileSync(join(repo, "docs", "agents", "hermes", "Dockerfile"), dockerfile);
-    writeFileSync(join(repo, "package.json"), JSON.stringify({ packageManager: `bun@${curBun}` }));
-    writeFileSync(join(repo, ".node-version"), `${curNode}\n`);
+    writeFileSync(
+      join(repo, "package.json"),
+      JSON.stringify({ packageManager: `bun@${resolvePin("CUR_BUN")}` }),
+    );
+    writeFileSync(join(repo, ".node-version"), nodeVersion);
     writeFileSync(outFile, "");
 
     const stubs = {
-      curl: options.curlScript,
-      npm: `echo ${curFluncle}`,
+      curl: `
+case "$2" in
+  *oven-sh/bun/releases/latest*) echo '{"tag_name":"bun-v${resolvePin("CUR_BUN")}"}' ;;
+  *yt-dlp/yt-dlp/releases/latest*) echo '{"tag_name":"${resolvePin("CUR_YTDLP")}"}' ;;
+  *nodejs.org/dist/index.json*) ${options.index === null ? "exit 22" : `echo '${options.index}'`} ;;
+  *library/node/tags/${nextNode}-trixie-slim) ${record(options.nextTagDigest)} ;;
+  *library/node/tags/${curNode}-trixie-slim) ${record(options.pinnedTagDigest)} ;;
+  *) exit 22 ;;
+esac`,
+      npm: `echo ${resolvePin("CUR_FLUNCLE")}`,
     };
 
     for (const [name, body] of Object.entries(stubs)) {
@@ -275,28 +298,36 @@ describe("node is digest-pinned from node:<ver>-trixie-slim", () => {
         },
       });
 
+      expect(result.status).toBe(0);
+      expect(readFileSync(join(repo, "docs", "agents", "hermes", "Dockerfile"), "utf8")).toBe(
+        dockerfile,
+      );
+      expect(readFileSync(join(repo, ".node-version"), "utf8")).toBe(nodeVersion);
+
+      const output = readFileSync(outFile, "utf8");
+
+      expect(output).toContain("bumped=false");
+
       return {
-        dockerfileAfter: readFileSync(join(repo, "docs", "agents", "hermes", "Dockerfile"), "utf8"),
-        nodeVersionAfter: readFileSync(join(repo, ".node-version"), "utf8"),
-        output: readFileSync(outFile, "utf8"),
-        result,
+        issue: output.includes("braked=true") ? readFileSync(issueFile, "utf8") : "",
+        output,
+        stderr: result.stderr,
       };
     } finally {
       rmSync(tmp, { force: true, recursive: true });
     }
   }
 
-  it("both COPY --from=node lines carry the tag and digest the apply branch rewrites together", () => {
+  const indexWith = (...versions: string[]) =>
+    JSON.stringify(versions.map((version) => ({ version: `v${version}` })));
+
+  it("both COPY --from=node lines carry the parsed tag and digest", () => {
     const copyLines = dockerfile.split("\n").filter((line) => line.startsWith("COPY --from=node:"));
-    const expectedRef = `node:${resolvePin("CUR_NODE")}-trixie-slim@${resolvePin("CUR_NODE_DIGEST")}`;
 
     expect(copyLines.length).toBe(2);
     for (const line of copyLines) {
-      expect(line).toContain(`--from=${expectedRef} `);
+      expect(line).toContain(`--from=node:${curNode}-trixie-slim@${curNodeDigest} `);
     }
-    expect(script).toContain(
-      'inplace "$DOCKERFILE" "node:$CUR_NODE-trixie-slim@$CUR_NODE_DIGEST" "node:$APPLY_NODE-trixie-slim@$APPLY_NODE_DIGEST"',
-    );
   });
 
   it("picks the highest stable release in the pinned major line and ignores prereleases or other majors", () => {
@@ -324,103 +355,85 @@ describe("node is digest-pinned from node:<ver>-trixie-slim", () => {
     expect(withFunction("node_image_digest", "node_image_digest", "not json")).toBe("");
   });
 
-  it("rewrites both Dockerfile node COPY lines and .node-version on a same-major release", () => {
-    const curNode = resolvePin("CUR_NODE");
-    const [major = "26", minor = "14", patch = "0"] = curNode.split(".");
-    const nextNode = `${major}.${minor}.${Number(patch) + 1}`;
-    const nextDigest = `sha256:${"b".repeat(64)}`;
-    const curBun = resolvePin("CUR_BUN");
-    const curYtdlp = resolvePin("CUR_YTDLP");
-
-    const { dockerfileAfter, nodeVersionAfter, output, result } = runNodeApply({
-      curlScript: `
-url="$2"
-case "$url" in
-  *oven-sh/bun/releases/latest*) echo '{"tag_name":"bun-v${curBun}"}' ;;
-  *yt-dlp/yt-dlp/releases/latest*) echo '{"tag_name":"${curYtdlp}"}' ;;
-  *nodejs.org/dist/index.json*) echo '[{"version":"v27.0.0-alpha.0.2.0"},{"version":"v${nextNode}"},{"version":"v${curNode}"}]' ;;
-  *library/node/tags/${nextNode}-trixie-slim*) echo '{"digest":"${nextDigest}"}' ;;
-  *) exit 22 ;;
-esac`,
+  it("reports a same-major release with a published image for the operator and edits nothing", () => {
+    const { issue, output, stderr } = runNodeApply({
+      index: indexWith(nextNode, curNode),
+      nextTagDigest: nextDigest,
+      pinnedTagDigest: curNodeDigest,
     });
 
-    expect(result.status).toBe(0);
-    expect(output).toContain("bumped=true");
-    expect(output).toContain(`node ${nextNode}`);
-    expect(nodeVersionAfter.trim()).toBe(nextNode);
-    const matches = dockerfileAfter.match(
-      new RegExp(
-        `COPY --from=node:${nextNode.replaceAll(".", "\\.")}-trixie-slim@${nextDigest}`,
-        "g",
-      ),
+    expect(output).toContain("braked=true");
+    expect(stderr).toContain(`| node | ${curNode} | ${nextNode} | REPORT → ${nextNode} |`);
+    expect(issue).toContain(`node:${nextNode}-trixie-slim@${nextDigest}`);
+    expect(issue).toContain("`.node-version` moves separately");
+  });
+
+  it("reports a rebuilt digest on the pinned tag and edits nothing", () => {
+    const { issue, output, stderr } = runNodeApply({
+      index: indexWith(curNode),
+      pinnedTagDigest: rebuiltDigest,
+    });
+
+    expect(output).toContain("braked=true");
+    expect(stderr).toContain("current; REPORT → digest rebuild");
+    expect(issue).toContain(`\`${curNodeDigest}\` → \`${rebuiltDigest}\``);
+  });
+
+  it("still checks the pinned tag's digest while a newer release has no image yet", () => {
+    const { issue, output, stderr } = runNodeApply({
+      index: indexWith(nextNode, curNode),
+      pinnedTagDigest: rebuiltDigest,
+    });
+
+    expect(output).toContain("braked=true");
+    expect(stderr).toContain("newer, image not published yet; REPORT → digest rebuild");
+    expect(issue).toContain(`\`${curNodeDigest}\` → \`${rebuiltDigest}\``);
+    expect(issue).not.toContain(`→ \`${nextNode}\``);
+  });
+
+  it("still checks the pinned tag's digest when the Node release index cannot be read", () => {
+    const { issue, output, stderr } = runNodeApply({
+      index: null,
+      pinnedTagDigest: rebuiltDigest,
+    });
+
+    expect(output).toContain("braked=true");
+    expect(stderr).toContain(
+      `| node | ${curNode} | ? | unknown (fetch failed); REPORT → digest rebuild |`,
     );
-    expect(matches?.length).toBe(2);
+    expect(issue).toContain(`\`${curNodeDigest}\` → \`${rebuiltDigest}\``);
   });
 
-  it("refreshes the pinned multi-arch digest when the same node:<ver>-trixie-slim tag is rebuilt", () => {
-    const curNode = resolvePin("CUR_NODE");
-    const refreshedDigest = `sha256:${"c".repeat(64)}`;
-    const curBun = resolvePin("CUR_BUN");
-    const curYtdlp = resolvePin("CUR_YTDLP");
-
-    const { dockerfileAfter, nodeVersionAfter, output, result } = runNodeApply({
-      curlScript: `
-url="$2"
-case "$url" in
-  *oven-sh/bun/releases/latest*) echo '{"tag_name":"bun-v${curBun}"}' ;;
-  *yt-dlp/yt-dlp/releases/latest*) echo '{"tag_name":"${curYtdlp}"}' ;;
-  *nodejs.org/dist/index.json*) echo '[{"version":"v${curNode}"}]' ;;
-  *library/node/tags/${curNode}-trixie-slim*) echo '{"digest":"${refreshedDigest}"}' ;;
-  *) exit 22 ;;
-esac`,
+  it("reports nothing while a newer release has no image and the pinned digest is unchanged", () => {
+    const { output, stderr } = runNodeApply({
+      index: indexWith(nextNode, curNode),
+      pinnedTagDigest: curNodeDigest,
     });
 
-    expect(result.status).toBe(0);
-    expect(output).toContain("bumped=true");
-    expect(result.stderr).toContain("SAFE → digest refresh");
-    expect(nodeVersionAfter.trim()).toBe(curNode);
-    const matches = dockerfileAfter.match(
-      new RegExp(
-        `COPY --from=node:${curNode.replaceAll(".", "\\.")}-trixie-slim@${refreshedDigest}`,
-        "g",
-      ),
+    expect(output).toContain("braked=false");
+    expect(stderr).toContain(
+      `| node | ${curNode} | ${nextNode} | newer, image not published yet |`,
     );
-    expect(matches?.length).toBe(2);
   });
 
-  it("waits for the next run when nodejs.org ships before Docker Hub publishes -trixie-slim", () => {
-    const curNode = resolvePin("CUR_NODE");
-    const [major = "26", minor = "14", patch = "0"] = curNode.split(".");
-    const nextNode = `${major}.${minor}.${Number(patch) + 1}`;
-    const curBun = resolvePin("CUR_BUN");
-    const curYtdlp = resolvePin("CUR_YTDLP");
+  it("says so when neither the release index nor the pinned tag can be read", () => {
+    const { output, stderr } = runNodeApply({ index: null, pinnedTagDigest: null });
 
-    const { dockerfileAfter, nodeVersionAfter, output, result } = runNodeApply({
-      curlScript: `
-url="$2"
-case "$url" in
-  *oven-sh/bun/releases/latest*) echo '{"tag_name":"bun-v${curBun}"}' ;;
-  *yt-dlp/yt-dlp/releases/latest*) echo '{"tag_name":"${curYtdlp}"}' ;;
-  *nodejs.org/dist/index.json*) echo '[{"version":"v${nextNode}"},{"version":"v${curNode}"}]' ;;
-  *library/node/tags/${nextNode}-trixie-slim*) exit 22 ;;
-  *) exit 22 ;;
-esac`,
-    });
-
-    expect(result.status).toBe(0);
-    expect(output).toContain("bumped=false");
-    expect(result.stderr).toContain("newer, image not published yet");
-    expect(nodeVersionAfter.trim()).toBe(curNode);
-    expect(dockerfileAfter).toBe(dockerfile);
+    expect(output).toContain("braked=false");
+    expect(stderr).toContain(
+      `| node | ${curNode} | ? | unknown (fetch failed); pinned digest unknown (fetch failed) |`,
+    );
   });
 
-  it("the workflow stages .node-version alongside the Dockerfile", () => {
+  it("the auto-merge workflow never stages .node-version, which follows Workers Builds", () => {
     const workflow = readFileSync(
       join(REPO_ROOT, ".github", "workflows", "hermes-pin-drift.yml"),
       "utf8",
     );
 
-    expect(workflow).toContain("git add docs/agents/hermes/Dockerfile package.json .node-version");
+    expect(workflow).toContain("git add docs/agents/hermes/Dockerfile package.json\n");
+    expect(workflow).not.toContain(".node-version");
+    expect(script).not.toContain("NODE_VERSION_FILE");
   });
 });
 

@@ -6,7 +6,6 @@ MODE="${1:---check}"
 REPO_ROOT="${REPO_ROOT:-$(git rev-parse --show-toplevel)}"
 DOCKERFILE="$REPO_ROOT/docs/agents/hermes/Dockerfile"
 PKG_JSON="$REPO_ROOT/package.json"
-NODE_VERSION_FILE="$REPO_ROOT/.node-version"
 TMP="${RUNNER_TEMP:-/tmp}"
 PR_BODY="$TMP/pin-drift-pr-body.md"
 ISSUE_BODY="$TMP/pin-drift-issue-body.md"
@@ -38,6 +37,11 @@ try:
 	versions = [m.group(1) for e in json.load(sys.stdin) if (m := pat.match(str(e.get("version", ""))))]
 	print(max(versions, key=lambda v: tuple(int(p) for p in v.split("."))) if versions else "")
 except Exception: print("")' "$1"
+}
+
+node_tag_digest() {
+	curl -fsSL "https://hub.docker.com/v2/repositories/library/node/tags/${1}-trixie-slim" 2>/dev/null |
+		node_image_digest 2>/dev/null || true
 }
 
 brake_signature() {
@@ -81,8 +85,6 @@ declare -a BRAKE_LINES=()
 declare -a SHORT=()
 APPLY_FLUNCLE=""
 APPLY_BUN=""
-APPLY_NODE=""
-APPLY_NODE_DIGEST=""
 APPLY_YTDLP=""
 
 assess() {
@@ -98,7 +100,6 @@ assess() {
 			case "$name" in
 			fluncle) APPLY_FLUNCLE="$latest" ;;
 			bun) APPLY_BUN="$latest" ;;
-			node) APPLY_NODE="$latest" ;;
 			yt-dlp) APPLY_YTDLP="$latest" ;;
 			esac
 		else
@@ -113,7 +114,6 @@ assess() {
 
 assess fluncle "$CUR_FLUNCLE" "$LATEST_FLUNCLE"
 assess bun "$CUR_BUN" "$LATEST_BUN"
-assess node "$CUR_NODE" "$LATEST_NODE"
 assess yt-dlp "$CUR_YTDLP" "$LATEST_YTDLP" calendar
 
 if [ -n "$APPLY_BUN" ]; then
@@ -126,36 +126,38 @@ if [ -n "$APPLY_BUN" ]; then
 		for entry in "${SHORT[@]}"; do [ "${entry%% *}" = "bun" ] || kept+=("$entry"); done
 		SHORT=(${kept[@]+"${kept[@]}"})
 		for i in "${!TABLE[@]}"; do
-			case "${TABLE[$i]}" in "| bun |"*) TABLE[$i]="| bun | $CUR_BUN | $LATEST_BUN | newer, image not published yet |" ;; esac
+			case "${TABLE[$i]}" in "| bun |"*) TABLE[i]="| bun | $CUR_BUN | $LATEST_BUN | newer, image not published yet |" ;; esac
 		done
 	fi
 fi
 
-if [ -n "$APPLY_NODE" ]; then
-	APPLY_NODE_DIGEST="$(curl -fsSL "https://hub.docker.com/v2/repositories/library/node/tags/${APPLY_NODE}-trixie-slim" 2>/dev/null |
-		node_image_digest 2>/dev/null || true)"
-	if [ -z "$APPLY_NODE_DIGEST" ]; then
-		log "node $APPLY_NODE is released but node:${APPLY_NODE}-trixie-slim is not on Docker Hub yet — next run"
-		APPLY_NODE=""
-		kept=()
-		for entry in "${SHORT[@]}"; do [ "${entry%% *}" = "node" ] || kept+=("$entry"); done
-		SHORT=(${kept[@]+"${kept[@]}"})
-		for i in "${!TABLE[@]}"; do
-			case "${TABLE[$i]}" in "| node |"*) TABLE[$i]="| node | $CUR_NODE | $LATEST_NODE | newer, image not published yet |" ;; esac
-		done
+NODE_VERDICT=""
+LATEST_NODE_DIGEST=""
+if [ -z "$LATEST_NODE" ]; then
+	NODE_VERDICT="unknown (fetch failed)"
+elif ver_gt "$LATEST_NODE" "$CUR_NODE"; then
+	LATEST_NODE_DIGEST="$(node_tag_digest "$LATEST_NODE")"
+	if [ -n "$LATEST_NODE_DIGEST" ]; then
+		NODE_VERDICT="REPORT → $LATEST_NODE"
+		BRAKE_LINES+=("- **node** \`$CUR_NODE\` → \`$LATEST_NODE\` (\`node:${LATEST_NODE}-trixie-slim@$LATEST_NODE_DIGEST\`) — manual-watch. An operator reviews the Hermes Node image; \`.node-version\` moves separately, once Workers Builds installs the release.")
+	else
+		NODE_VERDICT="newer, image not published yet"
 	fi
 elif [ "$CUR_NODE" = "$LATEST_NODE" ]; then
-	LATEST_NODE_DIGEST="$(curl -fsSL "https://hub.docker.com/v2/repositories/library/node/tags/${CUR_NODE}-trixie-slim" 2>/dev/null |
-		node_image_digest 2>/dev/null || true)"
-	if [ -n "$LATEST_NODE_DIGEST" ] && [ "$LATEST_NODE_DIGEST" != "$CUR_NODE_DIGEST" ]; then
-		APPLY_NODE="$CUR_NODE"
-		APPLY_NODE_DIGEST="$LATEST_NODE_DIGEST"
-		SHORT+=("node ${CUR_NODE} digest")
-		for i in "${!TABLE[@]}"; do
-			case "${TABLE[$i]}" in "| node |"*) TABLE[$i]="| node | $CUR_NODE | $LATEST_NODE | SAFE → digest refresh |" ;; esac
-		done
+	NODE_VERDICT="current"
+else
+	NODE_VERDICT="ahead of latest ($LATEST_NODE)"
+fi
+if [ -z "$LATEST_NODE_DIGEST" ]; then
+	PINNED_NODE_DIGEST="$(node_tag_digest "$CUR_NODE")"
+	if [ -z "$PINNED_NODE_DIGEST" ]; then
+		NODE_VERDICT="$NODE_VERDICT; pinned digest unknown (fetch failed)"
+	elif [ "$PINNED_NODE_DIGEST" != "$CUR_NODE_DIGEST" ]; then
+		NODE_VERDICT="$NODE_VERDICT; REPORT → digest rebuild"
+		BRAKE_LINES+=("- **node** \`$CUR_NODE-trixie-slim\` digest \`$CUR_NODE_DIGEST\` → \`$PINNED_NODE_DIGEST\` — the same tag was rebuilt (manual-watch). An operator reviews the Hermes Node image.")
 	fi
 fi
+TABLE+=("| node | $CUR_NODE | ${LATEST_NODE:-?} | $NODE_VERDICT |")
 
 log "Hermes supply-chain pin drift:"
 printf '%s\n' "${TABLE[@]}" >&2
@@ -175,17 +177,6 @@ if [ -n "$APPLY_BUN" ]; then
 	inplace "$DOCKERFILE" "oven/bun:$CUR_BUN-debian@$CUR_BUN_DIGEST" "oven/bun:$APPLY_BUN-debian@$APPLY_BUN_DIGEST"
 	inplace "$PKG_JSON" "bun@$CUR_BUN" "bun@$APPLY_BUN"
 	CHANGES+=("\`bun\` \`$CUR_BUN\` → \`$APPLY_BUN\` (the Dockerfile base image + package.json packageManager; workflows follow via bun-version-file)")
-fi
-if [ -n "$APPLY_NODE" ]; then
-	inplace "$DOCKERFILE" "node:$CUR_NODE-trixie-slim@$CUR_NODE_DIGEST" "node:$APPLY_NODE-trixie-slim@$APPLY_NODE_DIGEST"
-	if [ "$APPLY_NODE" != "$CUR_NODE" ]; then
-		if [ -f "$NODE_VERSION_FILE" ]; then
-			inplace "$NODE_VERSION_FILE" "$CUR_NODE" "$APPLY_NODE"
-		fi
-		CHANGES+=("\`node\` \`$CUR_NODE\` → \`$APPLY_NODE\` (Dockerfile \`node:${APPLY_NODE}-trixie-slim\` digest + \`.node-version\`)")
-	else
-		CHANGES+=("\`node\` \`$CUR_NODE-trixie-slim\` digest refresh \`${CUR_NODE_DIGEST:0:19}…\` → \`${APPLY_NODE_DIGEST:0:19}…\` (Dockerfile)")
-	fi
 fi
 
 emit() { [ -n "${GITHUB_OUTPUT:-}" ] && printf '%s\n' "$1" >>"$GITHUB_OUTPUT" || true; }
