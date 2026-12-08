@@ -425,22 +425,26 @@ function acquireDelay(timeline: string): number {
   return (times[1] ?? 0) - (times[0] ?? 0);
 }
 
-it("keeps admission credentials in curl stdin while preserving successful acquire and release", async () => {
-  fakeCurl(`cat >> "${curlLog}.stdin"
+it(
+  "keeps admission credentials in curl stdin while preserving successful acquire and release",
+  PROCESS_TEST_OPTIONS,
+  async () => {
+    fakeCurl(`cat >> "${curlLog}.stdin"
 ${STALL_TOLERANT_GRANT(90_000, 30_000)}
 printf '\\n200'`);
-  const token = 'fixture-"quoted"\\token';
-  const result = await run(["true"], { env: { FLUNCLE_API_TOKEN: token } });
-  expect(result.status).toBe(0);
-  const argv = readFileSync(curlLog, "utf8");
-  expect(argv).not.toContain(token);
-  expect(argv).not.toContain("Authorization");
-  expect(argv).toContain("--config -");
-  expect(argv).toContain('"action":"release"');
-  expect(readFileSync(`${curlLog}.stdin`, "utf8")).toContain(
-    'header = "Authorization: Bearer fixture-\\"quoted\\"\\\\token"',
-  );
-});
+    const token = 'fixture-"quoted"\\token';
+    const result = await run(["true"], { env: { FLUNCLE_API_TOKEN: token } });
+    expect(result.status).toBe(0);
+    const argv = readFileSync(curlLog, "utf8");
+    expect(argv).not.toContain(token);
+    expect(argv).not.toContain("Authorization");
+    expect(argv).toContain("--config -");
+    expect(argv).toContain('"action":"release"');
+    expect(readFileSync(`${curlLog}.stdin`, "utf8")).toContain(
+      'header = "Authorization: Bearer fixture-\\"quoted\\"\\\\token"',
+    );
+  },
+);
 
 describe("database admission unit runner", () => {
   it(
@@ -1022,21 +1026,28 @@ fi
     PROCESS_TEST_OPTIONS,
     async () => {
       const clock = fakeVirtualClock(1_000);
+      const acquiresAtDeadline = join(directory, "acquires-at-deadline");
       fakeExecutable(
         "sleep",
-        `if [ "$(wc -l < "${curlLog}")" -ge 2 ]; then ${setVirtualClock(clock, 2_000)}; fi`,
+        `acquire_count="$(grep -c '"action":"acquire"' "${curlLog}")"
+if [ "$acquire_count" -ge 2 ] && [ ! -e "${acquiresAtDeadline}" ]; then
+  printf '%s' "$acquire_count" > "${acquiresAtDeadline}"
+  ${setVirtualClock(clock, 2_000)}
+fi`,
       );
       fakeCurl(`
-if [ "$(wc -l < "${curlLog}")" -eq 1 ]; then
+if [ "$(grep -c '"action":"acquire"' "${curlLog}")" -eq 1 ]; then
   ${PUBLIC_LATENCY_RESPONSE}
 else
   printf '{}\\n503\\n'
 fi
 `);
       const result = await run(["bash", "-c", "exit 0"], { maxWaitSecs: 1 });
+      const acquires = readFileSync(curlLog, "utf8").match(/"action":"acquire"/g)?.length ?? 0;
 
       expect(result.status).toBe(0);
-      expect(readFileSync(curlLog, "utf8").match(/"action":"acquire"/g)?.length ?? 0).toBe(2);
+      expect(acquires).toBeGreaterThanOrEqual(2);
+      expect(readFileSync(acquiresAtDeadline, "utf8")).toBe(String(acquires));
       expect(result.stderr).toContain('"outcome":"acquire-retry"');
       expect(result.stderr).toContain('"yield_reason":"gateway-transport"');
       expect(result.stderr).toContain('"outcome":"wait-expired"');
