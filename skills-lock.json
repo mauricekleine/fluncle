@@ -21,7 +21,7 @@
     "fluncle-box-restore": {
       "source": "./packages/skills/fluncle-box-restore",
       "sourceType": "local",
-      "computedHash": "1909dee0396dbdaeaceb11a9313fecf7447d578ac3bac78570e67fef56847478"
+      "computedHash": "c3cefb84256289ecea3de9db284adcca0606d7e9f9c83cdffa19a945978d2d86"
     },
     "fluncle-catalogue-prune": {
       "source": "./packages/skills/fluncle-catalogue-prune",

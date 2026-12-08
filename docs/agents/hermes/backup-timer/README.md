@@ -50,14 +50,15 @@ A real restore is the drill with `--keep`: the kept file is a complete SQLite da
 
 - `cron/output/` — the run markers `/status` judges every cron by
 - the cron user's `.render-conductor/` (`box-id` + the poison ledger), `.healthcheck/` (the transition memory, so a restore doesn't re-baseline every service), and `.entity-bio-sweep/` (the per-entity authoring budgets)
-- the hand-placed `0600` `*.env` files in the data dir and the cron user's home — the shared sweep secrets file among them — discovered rather than named, so a new one is covered the night it appears
+- `*.env` files at the data root and directly in the cron user's home, including dotfiles such as `.healthcheck.env` and `.fluncle-secrets.env` when present
 
 **What it deliberately leaves** — this is the difference between a few-MB nightly and a 5 GB one:
 
 - `audit-workspace/` + `sentry-triage-workspace/` — the audit/triage git checkouts, ~5.3 GB of the 5.4 GB total. `git clone` restores them exactly.
 - `skills/`, `scripts/` — baked into the image; the repo is canonical.
 - `bin/`, `.bun/`, `.ascii/`, the model + package caches — re-downloadable.
-- `logs/` — diagnostics, not state.
+- `logs/` — diagnostics.
+- The host bootstrap env and secret templates, the render SSH private key, the rendered Search Console JSON, gateway state databases, and agent memories are outside the include list.
 
 The exclusion is enforced in code, not just documented: `selectBoxStatePaths` drops any candidate that walks through an excluded segment, and the whole selection is measured against `FLUNCLE_BOXSTATE_MAX_BYTES` (default 64 MiB) **before** `tar` runs — so a fat include list fails loudly instead of re-creating the OOM this change exists to end.
 
@@ -84,8 +85,7 @@ The manifest beside the artifact is deliberately NOT encrypted — it lists rela
 2. Add it to the box's `op inject` template (materialised to the shared secrets env file by `fluncle-secrets-sync` — see [`../secrets/`](../secrets/)), using a PLACEHOLDER `op://` path:
 
    ```bash
-   # Box-state snapshot (fluncle-backup leg 2). Without this the leg SKIPS — it will
-   # never write a plaintext tarball.
+   # Box-state snapshot (fluncle-backup leg 2). Without this, leg 2 fails.
    FLUNCLE_BOXSTATE_KEY=op://<vault>/<item>/box_state_key
    ```
 
@@ -136,25 +136,23 @@ The drill is **read-only against storage**: LIST and GET only, no PUT and no DEL
 
 ### Restoring from leg 2 (for real)
 
-The drill proves the artifact restores; this puts it back. Decrypt with the key, verify the manifest's `sha256`, then untar into the data root:
+Run the drill with `--keep` from the operator's Fluncle checkout, with the key and bucket credentials already in the environment. Set `guest_ssh` to the guest's normal admin SSH target from the private companion. Extract before the first container launch on a fresh guest. If a container exists, stop it before extracting so sweeps cannot write into the tree.
 
 ```bash
-# <key> = the same hex string as FLUNCLE_BOXSTATE_KEY
-bun -e '
-  const [enc, key, out] = process.argv.slice(1);
-  const b = new Uint8Array(await Bun.file(enc).arrayBuffer());
-  const magic = new TextEncoder().encode("FLNCBOX1");
-  const k = await crypto.subtle.importKey("raw", Buffer.from(key, "hex"), "AES-GCM", false, ["decrypt"]);
-  const plain = await crypto.subtle.decrypt(
-    { additionalData: magic, iv: b.subarray(8, 20), name: "AES-GCM" }, k, b.subarray(20));
-  await Bun.write(out, plain);
-' box-state.tar.gz.enc <key> box-state.tar.gz
-
-shasum -a 256 box-state.tar.gz          # must equal the manifest's sha256
-tar -xzf box-state.tar.gz -C <data-root>
+(
+  set -euo pipefail
+  : "${guest_ssh:?Set guest_ssh to the guest admin SSH target}"
+  scratch_dir="$(mktemp -d)"
+  trap 'rm -rf -- "$scratch_dir"' EXIT
+  bun docs/agents/hermes/scripts/box-state-restore-drill.ts --keep "$scratch_dir/tree"
+  tar -czf - -C "$scratch_dir/tree" . |
+    ssh "$guest_ssh" 'sudo -n install -d -o 10000 -g 10000 -m 0700 "$HOME/.hermes" &&
+      sudo -n tar --no-overwrite-dir -xpzf - -C "$HOME/.hermes" &&
+      sudo -n chown -R 10000:10000 "$HOME/.hermes"'
+)
 ```
 
-`tar` preserves the `0600` modes, which is load-bearing for the restored env files. Restore into a STOPPED container, so no sweep writes into the tree mid-restore.
+Add `--date` or `--key` to the drill to select a specific snapshot. The drill verifies the artifact before transfer. The tar stream preserves the restored env files' modes and the SSH command sets ownership for the container user. Follow the [restore skill](../../../../packages/skills/fluncle-box-restore/SKILL.md#the-rebuild-in-order) to render current credentials before launch.
 
 ## Why a host timer + the /status marker
 

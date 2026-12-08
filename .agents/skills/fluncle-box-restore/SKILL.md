@@ -12,17 +12,13 @@ The rebuild is assembled from the linked assets across the public repository and
 
 **Neighbours, so the right skill wins:** [`fluncle-hermes-operator`](../fluncle-hermes-operator) changes a box that is still alive (pins, secrets, crons). The private platform repo creates the guest itself. This skill is the box being **gone**: it starts from that platform's guest script and carries the rebuild through to a verified box.
 
-## Read this first — the two halves
+## Required companion
 
-The repo is canonical and the box is a deploy target, so most of rave-02 is **derived**, not accumulated: the sweep code bakes into the image from `main`, the schedule is checked-in systemd units, and the secrets re-inject from 1Password. That is why a rebuild is possible at all.
-
-The other half is **not** in this repo and cannot be: the box facts, the topology, and the two `op://` secret templates that map every environment variable to its vault item. Those live in the private companion repo `fluncle-labs`, at **`docs/rave-02/README.md`** — the required companion read for this whole procedure.
-
-> **Without labs access, stop after step 2 and ask the operator.** You can create the guest and join it to the tailnet, but you cannot place the bootstrap token or the secret templates, and a box that boots without them goes green on `/status` while every sweep runs credential-less. Do not guess a vault path, do not reconstruct a template from the sweep sources, and do not copy anything out of labs into this repo — the boundary is deliberate.
+Before creating the guest, open `docs/rave-02/README.md` in the private `fluncle-labs` repo. It supplies the platform guest script, admin SSH route, secret templates, bootstrap command and fresh launch command. Ask the operator for access before starting if you cannot open it.
 
 ## Before the fire: could we restore right now?
 
-Run this on any quiet day. It is **read-only** — LIST, HEAD, one GET of a plaintext manifest, and `op inject` rendered to a discarded stream. It writes nothing, uploads nothing, prunes nothing.
+Run this on any quiet day. It lists and reads remote backup metadata and renders the templates to a discarded stream.
 
 ```bash
 bun packages/skills/fluncle-box-restore/scripts/preflight.ts
@@ -36,7 +32,7 @@ It answers seven questions: are the runbook's assets still in the repo; does the
 
 Child diagnostics may contain concrete vault paths or URLs. The preflight redacts those before reporting errors; preserve that boundary when adding checks or surfacing stderr.
 
-`--drill` runs [`box-state-restore-drill.ts`](../../../docs/agents/hermes/scripts/box-state-restore-drill.ts) for real: fetch, verify against the manifest, decrypt, prove the tamper-detection bites, unpack, confirm the load-bearing set came back. Slower, still read-only, and the only thing that turns a believed backup into a proven one.
+`--drill` runs [`box-state-restore-drill.ts`](../../../docs/agents/hermes/scripts/box-state-restore-drill.ts) for real: fetch, verify against the manifest, decrypt, prove the tamper-detection bites, unpack, confirm the load-bearing set came back. The drill reads from remote storage and extracts into a private local scratch directory that it removes.
 
 ## Is the box actually gone?
 
@@ -49,48 +45,21 @@ Do not rebuild a box that is merely unreachable — a re-provision throws away a
 
 ## The rebuild, in order
 
-The order is load-bearing. Each step names the asset that does the work.
+**1. Create the guest.** Run the platform guest script named in the companion on the hypervisor. It provisions the admin and read-only observer logins, bootstrap OpenSSH, UFW, Tailscale, `op` and the Docker toolchain. Confirm the guest script completed before joining the tailnet.
 
-**1. Create the guest.** Run the private platform repo's guest script on the hypervisor; the labs doc names it. It creates the VM with the box posture (admin user, the read-only `observer` login, a bootstrap-only key-only OpenSSH listener on 2222 before Tailscale joins, UFW, Tailscale, **and `op`**), then runs this repo's [`install-toolchain.sh`](../fluncle-hetzner-ops/scripts/install-toolchain.sh) with `TOOLCHAIN_PROFILE=agent-box`: Docker and a small host floor, no workstation toolchain. Size, network, and tags are box facts — read them from the labs doc, do not re-derive them.
+**2. Join the tailnet and confirm admin access.** Follow the platform's guest README linked from the companion for tags, host metrics and access. From the operator's device, open a second terminal and confirm the normal admin login over Tailscale SSH. Remove the hypervisor's provisioning key from admin as the platform README directs.
 
-**2. Join the tailnet tagged.** Use the tags from the labs doc; a tagged node's key does not expire. Then open a **second** terminal and confirm normal access with `ssh fluncle-rave-02` on Tailscale SSH port 22 before relying on it. Once you can, remove the hypervisor's provisioning key from admin as the platform's guest README says, so fleet agents keep only the read-only login.
+**3. Install the bootstrap env.** Use the bootstrap command under **Install the bootstrap env** in the companion over the admin route from step 2. `OP_SERVICE_ACCOUNT_TOKEN` authenticates both env template renders and the Search Console credential read. Set `FLUNCLE_GSC_OP_REF` to the Search Console service-account JSON reference when running the Search Console integration. The sync skips that JSON when the reference is unset. Confirm `op --version` and that the bootstrap file is root-owned with mode `0600`.
 
-**3. Place the bootstrap env.** `op inject` cannot fetch its own credential, so this one file is the irreducible manual link. The recipe (reading the token with the operator's own biometric session and piping it over SSH, never typing it) and the file's contents are in the labs doc. **`op` must already be installed** — step 1 does that.
+**4. Install both secret templates.** Use the companion's template command to place them in the host's template directory. Keep both files root-owned with mode `0600`.
 
-**4. Place both secret templates** from the labs doc into the box's template dir. They are the box's entire secret map: which vault item feeds which variable.
+**5. Restore box state before starting Hermes.** Use [Restoring from leg 2](../../../docs/agents/hermes/backup-timer/README.md#restoring-from-leg-2-for-real) to verify and extract the archive to the host data directory. On a fresh guest, leave the container uncreated during extraction. Stop an existing container before extracting. Confirm the restored tree has the cron markers and render-conductor state, then use the companion for the render SSH identity and any missing healthcheck configuration. The [backup documentation](../../../docs/agents/hermes/backup-timer/README.md#leg-2--the-box-state-snapshot) owns snapshot coverage and missing-key behavior.
 
-**5. Install the host units.** From a repo checkout on the box: `sudo bash docs/agents/hermes/install-host-timers.sh`. It [derives](../../../docs/agents/hermes/install-host-timers.sh) its own work — every directory holding a unit, every host script an `ExecStart` names — and refuses to install rather than exit 0 having silently skipped something. It orders the secrets sync first and gives it one immediate run. Preview anywhere with `--dry-run`.
+**6. Install the host units and render current secrets.** From a Fluncle checkout on the guest, run `sudo bash docs/agents/hermes/install-host-timers.sh`. The [installer](../../../docs/agents/hermes/install-host-timers.sh) runs secrets sync first and enables the timers. The [sync](../../../docs/agents/hermes/secrets/fluncle-secrets-sync.sh) writes both env files on the host without a running container, replacing any archived sweep credentials with current values. Check the first sync's journal and confirm both rendered env files exist with mode `0600`. If Search Console is configured, also confirm the sync produced `.fluncle-gsc.json`.
 
-**6. Build and run the container.** First build is manual, from the **repo root**, `-f docs/agents/hermes/Dockerfile` — see [`hermes-agent.md` § The image / § Run](../../../docs/agents/hermes-agent.md) for the build and the canonical `docker run` flags; the concrete env-file path is in the labs doc.
+**7. Build and launch Hermes.** Use `docs/ops-runbook.md` → **Fresh Hermes container** in the companion for the copyable build and launch from the Fluncle repo root. The host mount must be owned by uid/gid 10000. [Pin-watch](../../../docs/agents/hermes/pin-watch/README.md) resumes self-deploy after the first launch, when it can read the running container's configuration.
 
-**7. Re-run the secrets sync after the container has started once so its bind mount receives the sweep environment.**
-
-**8. Restore the box state** into the **stopped** container, then start it. Procedure: [`backup-timer/README.md` § Restoring from leg 2](../../../docs/agents/hermes/backup-timer/README.md). Drill it first with `preflight.ts --drill` so you are unpacking something you have already proven opens.
-
-**9. Re-place what no backup covers** (below), then verify (below).
-
-Self-deploy resumes on its own once the box is up: [`pin-watch`](../../../docs/agents/hermes/pin-watch) rebuilds the image from `main` hourly. It **cannot bootstrap** — see the gotchas.
-
-## The gotchas
-
-- **Container before sweep env, then sync again.** The secrets sync writes the sweep env file _into the container's bind mount_, which does not exist until the container has started once. On a fresh box the first sync half-succeeds: the container env lands, the sweep env does not, and every sweep runs credential-less. Sequence is **bootstrap → sync → container → sync again**.
-- **The image never chowns the data mount.** Nothing runs at container start except an idle `sleep`, so the host `~/.hermes` (`/opt/data` in the container) must already be owned by uid/gid 10000 before the first `docker run`, or the `hermes` user every sweep runs as cannot write its markers or state. The secrets sync creates `home/` with that owner when it is missing; the directory above it is yours to create with that owner (`chown -R 10000:10000` it if it is ever found root-owned).
-- **Restore box state into a STOPPED container.** A sweep `docker exec`d into a running container can write into the tree mid-unpack. Untar with `tar` (not a copy tool that drops modes) — it preserves the `0600` on the restored env files, and that is load-bearing.
-- **Join the tailnet tagged.** A tagged node's key does not expire. An untagged join expires in time and closes the tailnet path, leaving only the hypervisor.
-- **`op` before any secret is read.** Confirm `op --version` before placing the bootstrap environment; secret rendering depends on it.
-- **pin-watch cannot bootstrap itself.** It is steady-state only: it harvests the runtime env off the _running_ container via `docker inspect` and reads nothing from `op`. With no container there is nothing to harvest. The first image build and `docker run` are manual, every time.
-- **A green `/status` row is not proof.** Treat `/status` as valid only when the probe is configured and corroborated by a fresh real artifact.
-
-## What is NOT in any backup
-
-The nightly [`fluncle-backup`](../../../docs/agents/hermes/backup-timer/README.md) has two legs: the production database, and the box's own state. Neither covers **hand-placed files that no sync writes**. The guest has no attached volumes and the host's backups skip guest disks, so those die with the guest disk and must be re-placed by hand:
-
-- the `/status` prober's target env (the `HEALTHCHECK_*` values) — hand-placed, in no sync
-- the render box's SSH key — its only other copy is on the operator's Mac
-
-Everything else the box accumulates — the cron markers, the render conductor's `box-id` and poison ledger, the prober's transition memory, the hand-placed env files — **is** in leg 2, provided the encryption key was provisioned. With no key, leg 2 skips silently and uploads nothing; `preflight.ts` fails loudly on exactly that.
-
-The big git checkouts (audit and triage workspaces) are deliberately excluded — `git clone` restores them exactly, and including them would turn a few-MB nightly into a 5 GB one.
+**8. Verify the rebuild.** Run the checks below.
 
 ## Verification — how you know it worked
 
