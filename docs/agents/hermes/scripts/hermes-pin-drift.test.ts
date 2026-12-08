@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -28,8 +28,10 @@ describe("hermes-pin-drift parses every pin it claims to watch", () => {
   const PINS: readonly { pattern: RegExp; variable: string }[] = [
     { pattern: /^\d+\.\d+\.\d+$/, variable: "CUR_FLUNCLE" },
     { pattern: /^\d+\.\d+\.\d+$/, variable: "CUR_BUN" },
+    { pattern: /^\d+\.\d+\.\d+$/, variable: "CUR_NODE" },
     { pattern: /^\d{4}\.\d{2}\.\d{2}$/, variable: "CUR_YTDLP" },
     { pattern: /^sha256:[0-9a-f]{64}$/, variable: "CUR_BUN_DIGEST" },
+    { pattern: /^sha256:[0-9a-f]{64}$/, variable: "CUR_NODE_DIGEST" },
   ];
 
   for (const { pattern, variable } of PINS) {
@@ -219,6 +221,206 @@ describe("bun is the base image", () => {
       withFunction("bun_image_digest", "bun_image_digest", '{"message":"tag not found"}'),
     ).toBe("");
     expect(withFunction("bun_image_digest", "bun_image_digest", "not json")).toBe("");
+  });
+});
+
+describe("node is digest-pinned from node:<ver>-trixie-slim", () => {
+  function withFunction(name: string, expression: string, input: string): string {
+    const body = new RegExp(`^${name}\\(\\) \\{[\\s\\S]+?^\\}$`, "m").exec(script)?.[0] ?? "";
+
+    expect(body).not.toBe("");
+
+    return execFileSync("bash", ["-c", `${body}\n${expression}`], {
+      encoding: "utf8",
+      input,
+    }).trim();
+  }
+
+  function runNodeApply(options: { curlScript: string }) {
+    const tmp = mkdtempSync(join(tmpdir(), "fluncle-node-drift-"));
+    const bin = join(tmp, "bin");
+    const repo = join(tmp, "repo");
+    const outFile = join(tmp, "github_output");
+    const curNode = resolvePin("CUR_NODE");
+    const curBun = resolvePin("CUR_BUN");
+    const curFluncle = resolvePin("CUR_FLUNCLE");
+
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(join(repo, "docs", "agents", "hermes"), { recursive: true });
+    writeFileSync(join(repo, "docs", "agents", "hermes", "Dockerfile"), dockerfile);
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ packageManager: `bun@${curBun}` }));
+    writeFileSync(join(repo, ".node-version"), `${curNode}\n`);
+    writeFileSync(outFile, "");
+
+    const stubs = {
+      curl: options.curlScript,
+      npm: `echo ${curFluncle}`,
+    };
+
+    for (const [name, body] of Object.entries(stubs)) {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    }
+
+    try {
+      const result = spawnSync("bash", [SCRIPT, "--apply"], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_EVENT_NAME: "schedule",
+          GITHUB_OUTPUT: outFile,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          REPO_ROOT: repo,
+          RUNNER_TEMP: tmp,
+        },
+      });
+
+      return {
+        dockerfileAfter: readFileSync(join(repo, "docs", "agents", "hermes", "Dockerfile"), "utf8"),
+        nodeVersionAfter: readFileSync(join(repo, ".node-version"), "utf8"),
+        output: readFileSync(outFile, "utf8"),
+        result,
+      };
+    } finally {
+      rmSync(tmp, { force: true, recursive: true });
+    }
+  }
+
+  it("both COPY --from=node lines carry the tag and digest the apply branch rewrites together", () => {
+    const copyLines = dockerfile.split("\n").filter((line) => line.startsWith("COPY --from=node:"));
+    const expectedRef = `node:${resolvePin("CUR_NODE")}-trixie-slim@${resolvePin("CUR_NODE_DIGEST")}`;
+
+    expect(copyLines.length).toBe(2);
+    for (const line of copyLines) {
+      expect(line).toContain(`--from=${expectedRef} `);
+    }
+    expect(script).toContain(
+      'inplace "$DOCKERFILE" "node:$CUR_NODE-trixie-slim@$CUR_NODE_DIGEST" "node:$APPLY_NODE-trixie-slim@$APPLY_NODE_DIGEST"',
+    );
+  });
+
+  it("picks the highest stable release in the pinned major line and ignores prereleases or other majors", () => {
+    const index = JSON.stringify([
+      { lts: false, version: "v27.0.0-alpha.0.2.0" },
+      { lts: "Lithium", version: "v26.14.1" },
+      { lts: "Lithium", version: "v26.14.0" },
+      { lts: "Krypton", version: "v24.23.0" },
+    ]);
+
+    expect(withFunction("node_latest_in_major", "node_latest_in_major 26", index)).toBe("26.14.1");
+    expect(withFunction("node_latest_in_major", "node_latest_in_major 24", index)).toBe("24.23.0");
+    expect(withFunction("node_latest_in_major", "node_latest_in_major 28", index)).toBe("");
+  });
+
+  it("reads a published node tag's sha256 digest and rejects missing or malformed records", () => {
+    const digest = `sha256:${"a".repeat(64)}`;
+    const record = JSON.stringify({ digest, name: "26.14.0-trixie-slim" });
+
+    expect(withFunction("node_image_digest", "node_image_digest", record)).toBe(digest);
+    expect(
+      withFunction("node_image_digest", "node_image_digest", '{"message":"tag not found"}'),
+    ).toBe("");
+    expect(withFunction("node_image_digest", "node_image_digest", '{"digest":"bad"}')).toBe("");
+    expect(withFunction("node_image_digest", "node_image_digest", "not json")).toBe("");
+  });
+
+  it("rewrites both Dockerfile node COPY lines and .node-version on a same-major release", () => {
+    const curNode = resolvePin("CUR_NODE");
+    const [major = "26", minor = "14", patch = "0"] = curNode.split(".");
+    const nextNode = `${major}.${minor}.${Number(patch) + 1}`;
+    const nextDigest = `sha256:${"b".repeat(64)}`;
+    const curBun = resolvePin("CUR_BUN");
+    const curYtdlp = resolvePin("CUR_YTDLP");
+
+    const { dockerfileAfter, nodeVersionAfter, output, result } = runNodeApply({
+      curlScript: `
+url="$2"
+case "$url" in
+  *oven-sh/bun/releases/latest*) echo '{"tag_name":"bun-v${curBun}"}' ;;
+  *yt-dlp/yt-dlp/releases/latest*) echo '{"tag_name":"${curYtdlp}"}' ;;
+  *nodejs.org/dist/index.json*) echo '[{"version":"v27.0.0-alpha.0.2.0"},{"version":"v${nextNode}"},{"version":"v${curNode}"}]' ;;
+  *library/node/tags/${nextNode}-trixie-slim*) echo '{"digest":"${nextDigest}"}' ;;
+  *) exit 22 ;;
+esac`,
+    });
+
+    expect(result.status).toBe(0);
+    expect(output).toContain("bumped=true");
+    expect(output).toContain(`node ${nextNode}`);
+    expect(nodeVersionAfter.trim()).toBe(nextNode);
+    const matches = dockerfileAfter.match(
+      new RegExp(
+        `COPY --from=node:${nextNode.replaceAll(".", "\\.")}-trixie-slim@${nextDigest}`,
+        "g",
+      ),
+    );
+    expect(matches?.length).toBe(2);
+  });
+
+  it("refreshes the pinned multi-arch digest when the same node:<ver>-trixie-slim tag is rebuilt", () => {
+    const curNode = resolvePin("CUR_NODE");
+    const refreshedDigest = `sha256:${"c".repeat(64)}`;
+    const curBun = resolvePin("CUR_BUN");
+    const curYtdlp = resolvePin("CUR_YTDLP");
+
+    const { dockerfileAfter, nodeVersionAfter, output, result } = runNodeApply({
+      curlScript: `
+url="$2"
+case "$url" in
+  *oven-sh/bun/releases/latest*) echo '{"tag_name":"bun-v${curBun}"}' ;;
+  *yt-dlp/yt-dlp/releases/latest*) echo '{"tag_name":"${curYtdlp}"}' ;;
+  *nodejs.org/dist/index.json*) echo '[{"version":"v${curNode}"}]' ;;
+  *library/node/tags/${curNode}-trixie-slim*) echo '{"digest":"${refreshedDigest}"}' ;;
+  *) exit 22 ;;
+esac`,
+    });
+
+    expect(result.status).toBe(0);
+    expect(output).toContain("bumped=true");
+    expect(result.stderr).toContain("SAFE → digest refresh");
+    expect(nodeVersionAfter.trim()).toBe(curNode);
+    const matches = dockerfileAfter.match(
+      new RegExp(
+        `COPY --from=node:${curNode.replaceAll(".", "\\.")}-trixie-slim@${refreshedDigest}`,
+        "g",
+      ),
+    );
+    expect(matches?.length).toBe(2);
+  });
+
+  it("waits for the next run when nodejs.org ships before Docker Hub publishes -trixie-slim", () => {
+    const curNode = resolvePin("CUR_NODE");
+    const [major = "26", minor = "14", patch = "0"] = curNode.split(".");
+    const nextNode = `${major}.${minor}.${Number(patch) + 1}`;
+    const curBun = resolvePin("CUR_BUN");
+    const curYtdlp = resolvePin("CUR_YTDLP");
+
+    const { dockerfileAfter, nodeVersionAfter, output, result } = runNodeApply({
+      curlScript: `
+url="$2"
+case "$url" in
+  *oven-sh/bun/releases/latest*) echo '{"tag_name":"bun-v${curBun}"}' ;;
+  *yt-dlp/yt-dlp/releases/latest*) echo '{"tag_name":"${curYtdlp}"}' ;;
+  *nodejs.org/dist/index.json*) echo '[{"version":"v${nextNode}"},{"version":"v${curNode}"}]' ;;
+  *library/node/tags/${nextNode}-trixie-slim*) exit 22 ;;
+  *) exit 22 ;;
+esac`,
+    });
+
+    expect(result.status).toBe(0);
+    expect(output).toContain("bumped=false");
+    expect(result.stderr).toContain("newer, image not published yet");
+    expect(nodeVersionAfter.trim()).toBe(curNode);
+    expect(dockerfileAfter).toBe(dockerfile);
+  });
+
+  it("the workflow stages .node-version alongside the Dockerfile", () => {
+    const workflow = readFileSync(
+      join(REPO_ROOT, ".github", "workflows", "hermes-pin-drift.yml"),
+      "utf8",
+    );
+
+    expect(workflow).toContain("git add docs/agents/hermes/Dockerfile package.json .node-version");
   });
 });
 
