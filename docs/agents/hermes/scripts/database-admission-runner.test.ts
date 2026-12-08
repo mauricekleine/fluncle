@@ -425,22 +425,26 @@ function acquireDelay(timeline: string): number {
   return (times[1] ?? 0) - (times[0] ?? 0);
 }
 
-it("keeps admission credentials in curl stdin while preserving successful acquire and release", async () => {
-  fakeCurl(`cat >> "${curlLog}.stdin"
+it(
+  "keeps admission credentials in curl stdin while preserving successful acquire and release",
+  PROCESS_TEST_OPTIONS,
+  async () => {
+    fakeCurl(`cat >> "${curlLog}.stdin"
 ${STALL_TOLERANT_GRANT(90_000, 30_000)}
 printf '\\n200'`);
-  const token = 'fixture-"quoted"\\token';
-  const result = await run(["true"], { env: { FLUNCLE_API_TOKEN: token } });
-  expect(result.status).toBe(0);
-  const argv = readFileSync(curlLog, "utf8");
-  expect(argv).not.toContain(token);
-  expect(argv).not.toContain("Authorization");
-  expect(argv).toContain("--config -");
-  expect(argv).toContain('"action":"release"');
-  expect(readFileSync(`${curlLog}.stdin`, "utf8")).toContain(
-    'header = "Authorization: Bearer fixture-\\"quoted\\"\\\\token"',
-  );
-});
+    const token = 'fixture-"quoted"\\token';
+    const result = await run(["true"], { env: { FLUNCLE_API_TOKEN: token } });
+    expect(result.status).toBe(0);
+    const argv = readFileSync(curlLog, "utf8");
+    expect(argv).not.toContain(token);
+    expect(argv).not.toContain("Authorization");
+    expect(argv).toContain("--config -");
+    expect(argv).toContain('"action":"release"');
+    expect(readFileSync(`${curlLog}.stdin`, "utf8")).toContain(
+      'header = "Authorization: Bearer fixture-\\"quoted\\"\\\\token"',
+    );
+  },
+);
 
 describe("database admission unit runner", () => {
   it(
