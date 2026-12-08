@@ -27,9 +27,19 @@ function normalize(value: string): string {
 }
 
 const VERSION_MARKER =
-  /\b(mix|edit|version|remix|dub|vip|bootleg|rework|re-?edit|flip|refix|remaster(?:ed)?|instrumental)\b/i;
-const REMIX_MARKER = /\b(remix|bootleg|vip|rework|re-?edit|flip|refix)\b/i;
-const VERSION_STOPWORDS = new Set(["mix", "the", "and", "feat", "ft", "edit", "version", "remix"]);
+  /\b(mix|edit|version|remix|rmx|dub|vip|bootleg|rework|re-?edit|flip|refix|remaster(?:ed)?|instrumental)\b/i;
+const REMIX_MARKER = /\b(remix|rmx|bootleg|vip|rework|re-?edit|flip|refix)\b/i;
+const VERSION_STOPWORDS = new Set([
+  "mix",
+  "the",
+  "and",
+  "feat",
+  "ft",
+  "edit",
+  "version",
+  "remix",
+  "rmx",
+]);
 
 function titleTokens(value: string): string[] {
   return value
@@ -42,17 +52,63 @@ function titleTokens(value: string): string[] {
     .filter(Boolean);
 }
 
-function versionTokens(value: string): Set<string> {
+function stripVersionSuffix(value: string): string {
+  const withoutBrackets = value.replace(/[([][^)\]]*[)\]]/g, " ");
+  const parts = withoutBrackets.split(/\s+-\s+/);
+  if (parts.length > 1 && VERSION_MARKER.test(parts[parts.length - 1] ?? "")) {
+    return parts.slice(0, -1).join(" ");
+  }
+  return withoutBrackets;
+}
+
+export function titleMatches(findingTitle: string, candidateTitle: string): boolean {
+  const a = new Set(titleTokens(stripVersionSuffix(findingTitle)));
+  const b = new Set(titleTokens(stripVersionSuffix(candidateTitle)));
+  if (a.size === 0 || b.size === 0) {
+    return true;
+  }
+  let shared = 0;
+  for (const tok of a) {
+    if (b.has(tok)) {
+      shared += 1;
+    }
+  }
+  const union = a.size + b.size - shared;
+  const jaccard = union > 0 ? shared / union : 0;
+  const containment = shared / Math.min(a.size, b.size);
+  return jaccard >= 0.6 || (containment >= 0.8 && shared >= 2);
+}
+
+const FEAT_MARKER = /^\s*(?:feat\.?|ft\.?)\b/i;
+
+function remixTokenGroups(value: string): Set<string>[] {
+  const groups: Set<string>[] = [];
   const parts = value.split(/\s+-\s+/);
   const tail = parts.length > 1 ? (parts[parts.length - 1] ?? "") : "";
-  if (parts.length > 1 && VERSION_MARKER.test(tail)) {
-    return new Set(titleTokens(tail));
+  const bareTail = tail.replace(/[([][^)\]]*[)\]]/g, " ").trim();
+  if (parts.length > 1 && REMIX_MARKER.test(bareTail)) {
+    const bareTokens = titleTokens(bareTail);
+    const group = new Set(bareTokens);
+    const isBareMarker = bareTokens.every((t) => VERSION_STOPWORDS.has(t) || REMIX_MARKER.test(t));
+    if (isBareMarker) {
+      const credit = [...tail.matchAll(/[([]([^)\]]*?)[)\]]/g)]
+        .map((match) => match[1] ?? "")
+        .find((inner) => !FEAT_MARKER.test(inner));
+      if (credit !== undefined && !VERSION_MARKER.test(credit)) {
+        for (const token of titleTokens(credit)) {
+          group.add(token);
+        }
+      }
+    }
+    groups.push(group);
   }
-  const bracketed = /[([]([^)\]]*?)[)\]]/.exec(value);
-  if (bracketed?.[1] && VERSION_MARKER.test(bracketed[1])) {
-    return new Set(titleTokens(bracketed[1]));
+  for (const match of value.matchAll(/[([]([^)\]]*?)[)\]]/g)) {
+    const inner = match[1] ?? "";
+    if (REMIX_MARKER.test(inner)) {
+      groups.push(new Set(titleTokens(inner)));
+    }
   }
-  return new Set();
+  return groups;
 }
 
 export function versionMatches(findingTitle: string, candidateTitle: string): boolean {
@@ -63,12 +119,18 @@ export function versionMatches(findingTitle: string, candidateTitle: string): bo
     if (!candidateIsRemix) {
       return false;
     }
-    const want = [...versionTokens(findingTitle)].filter((t) => !VERSION_STOPWORDS.has(t));
-    if (want.length === 0) {
+    const wantGroups = remixTokenGroups(findingTitle)
+      .map((group) => [...group].filter((t) => !VERSION_STOPWORDS.has(t)))
+      .filter((tokens) => tokens.length > 0);
+    if (wantGroups.length === 0) {
       return true;
     }
-    const have = versionTokens(candidateTitle);
-    return want.every((token) => have.has(token));
+    const candidateGroups = remixTokenGroups(candidateTitle);
+    const haveGroups =
+      candidateGroups.length > 0 ? candidateGroups : [new Set(titleTokens(candidateTitle))];
+    return wantGroups.every((want) =>
+      haveGroups.some((group) => want.every((token) => group.has(token))),
+    );
   }
 
   return !candidateIsRemix;
@@ -110,6 +172,7 @@ export async function resolvePreviews(
       (item) =>
         item.preview &&
         normalize(item.artist?.name ?? "").includes(normalize(pArtist ?? "")) &&
+        titleMatches(findingTitle, item.title ?? "") &&
         versionMatches(findingTitle, item.title ?? ""),
     );
     push("deezer:search", hit?.preview);
@@ -127,6 +190,7 @@ export async function resolvePreviews(
       (item) =>
         item.previewUrl &&
         normalize(item.artistName ?? "").includes(normalize(pArtist ?? "")) &&
+        titleMatches(findingTitle, item.trackName ?? "") &&
         versionMatches(findingTitle, item.trackName ?? ""),
     );
     push("itunes", hit?.previewUrl);
@@ -137,26 +201,46 @@ export async function resolvePreviews(
 
 const SAMPLE_RATE = 22050;
 
-function decodeWav(buf: Buffer): Float32Array {
+export function decodeWav(buf: Buffer): Float32Array {
+  if (
+    buf.length < 44 ||
+    buf.toString("ascii", 0, 4) !== "RIFF" ||
+    buf.toString("ascii", 8, 12) !== "WAVE"
+  ) {
+    throw new Error("invalid wav header");
+  }
+
   let offset = 12;
   let dataOffset = -1;
   let dataLength = 0;
+  let bitsPerSample = 16;
 
   while (offset + 8 <= buf.length) {
     const id = buf.toString("ascii", offset, offset + 4);
     const size = buf.readUInt32LE(offset + 4);
 
+    if (id === "fmt " && offset + 24 <= buf.length && size >= 16) {
+      bitsPerSample = buf.readUInt16LE(offset + 22);
+    }
+
     if (id === "data") {
       dataOffset = offset + 8;
-      dataLength = size;
+      dataLength = Math.min(size, Math.max(0, buf.length - dataOffset));
       break;
     }
 
-    offset += 8 + size + (size % 2);
+    const next = offset + 8 + size + (size % 2);
+    if (next <= offset) {
+      break;
+    }
+    offset = next;
   }
 
   if (dataOffset < 0) {
     throw new Error("no data chunk in wav");
+  }
+  if (bitsPerSample !== 16) {
+    throw new Error(`unsupported wav bit depth: ${bitsPerSample}`);
   }
 
   const count = Math.floor(dataLength / 2);
@@ -416,20 +500,34 @@ type Spectral = {
   subBassRatio: number;
 };
 
-function spectral(samples: Float32Array): Spectral {
+export function spectral(samples: Float32Array): Spectral {
   const N = 4096;
   const hop = 2048;
+  if (samples.length < N) {
+    return { centroidHz: 0, highRatio: 0, midFlatness: 0, subBassRatio: 0 };
+  }
   const hann = new Float64Array(N);
 
   for (let i = 0; i < N; i++) {
     hann[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1));
   }
 
-  const avgMag = new Float64Array(N / 2);
-  let frames = 0;
-  const limit = Math.min(samples.length - N, SAMPLE_RATE * 25);
+  const windowSamples = Math.min(samples.length, SAMPLE_RATE * BPM_WINDOW_S);
+  let sliceStart = 0;
+  if (samples.length > windowSamples + N) {
+    const { bass, env, hopSamples, hops } = onsetEnvelope(samples, BPM_HOP_MS);
+    const winHops = Math.min(hops, Math.round((BPM_WINDOW_S * 1000) / BPM_HOP_MS));
+    const winStartHop = strongestOnsetWindowStart(env, bass, winHops);
+    sliceStart = Math.min(samples.length - windowSamples, winStartHop * hopSamples);
+  }
+  const sliceEnd = Math.min(samples.length, sliceStart + windowSamples);
 
-  for (let start = 0; start < limit; start += hop) {
+  const avgPow = new Float64Array(N / 2);
+  let frames = 0;
+  let flatnessSum = 0;
+  let flatnessFrames = 0;
+
+  for (let start = sliceStart; start + N <= sliceEnd; start += hop) {
     const re = new Float64Array(N);
     const im = new Float64Array(N);
 
@@ -439,49 +537,61 @@ function spectral(samples: Float32Array): Spectral {
 
     fft(re, im);
 
+    let midLogSum = 0;
+    let midPowSum = 0;
+    let midBins = 0;
+
     for (let b = 1; b < N / 2; b++) {
-      avgMag[b] = (avgMag[b] ?? 0) + Math.hypot(re[b] ?? 0, im[b] ?? 0);
+      const r = re[b] ?? 0;
+      const j = im[b] ?? 0;
+      const pow = r * r + j * j;
+      avgPow[b] = (avgPow[b] ?? 0) + pow;
+      const freq = (b * SAMPLE_RATE) / N;
+      if (freq >= 300 && freq <= 3000) {
+        midLogSum += Math.log(pow + 1e-12);
+        midPowSum += pow;
+        midBins++;
+      }
+    }
+
+    if (midBins > 0 && midPowSum > 1e-9) {
+      const geo = Math.exp(midLogSum / midBins);
+      const arith = midPowSum / midBins;
+      flatnessSum += Math.min(1, geo / arith);
+      flatnessFrames++;
     }
 
     frames++;
   }
 
-  for (let b = 0; b < avgMag.length; b++) {
-    avgMag[b] = (avgMag[b] ?? 0) / (frames || 1);
+  for (let b = 0; b < avgPow.length; b++) {
+    avgPow[b] = (avgPow[b] ?? 0) / (frames || 1);
   }
 
   let total = 0;
   let centroidNum = 0;
   let subBass = 0;
   let high = 0;
-  const mids: number[] = [];
 
-  for (let b = 1; b < avgMag.length; b++) {
+  for (let b = 1; b < avgPow.length; b++) {
     const freq = (b * SAMPLE_RATE) / N;
-    const m = avgMag[b] ?? 0;
-    total += m;
-    centroidNum += freq * m;
+    const p = avgPow[b] ?? 0;
+    total += p;
+    centroidNum += freq * p;
 
     if (freq < 120) {
-      subBass += m;
-    }
-
-    if (freq >= 300 && freq <= 3000) {
-      mids.push(m);
+      subBass += p;
     }
 
     if (freq > 5000) {
-      high += m;
+      high += p;
     }
   }
-
-  const geo = Math.exp(mids.reduce((s, m) => s + Math.log(m + 1e-9), 0) / (mids.length || 1));
-  const arith = mids.reduce((s, m) => s + m, 0) / (mids.length || 1);
 
   return {
     centroidHz: Math.round(centroidNum / (total || 1)),
     highRatio: Number((high / (total || 1)).toFixed(3)),
-    midFlatness: Number((geo / (arith || 1)).toFixed(3)),
+    midFlatness: Number((flatnessFrames > 0 ? flatnessSum / flatnessFrames : 0).toFixed(3)),
     subBassRatio: Number((subBass / (total || 1)).toFixed(3)),
   };
 }
@@ -514,7 +624,7 @@ const KEY_DEFAULTS: KeyOptions = {
   peakThreshold: 0.1,
   profiles: KEY_PROFILE_DEFAULT,
   segmentS: 12,
-  tuning: false,
+  tuning: true,
 };
 
 const KEY_FFT = 8192;
@@ -558,13 +668,16 @@ function framePeaks(
 
   const half = N / 2;
   const mag = new Float64Array(half);
+  const binHz = SAMPLE_RATE / N;
+  const loBin = Math.max(2, Math.floor(opts.minHz / binHz));
+  const hiBin = Math.min(half - 2, Math.ceil(opts.maxHz / binHz));
   let maxMag = 0;
 
-  for (let b = 1; b < half; b++) {
+  for (let b = Math.max(1, loBin - 1); b <= Math.min(half - 1, hiBin + 1); b++) {
     const m = Math.hypot(re[b] ?? 0, im[b] ?? 0);
     mag[b] = m;
 
-    if (m > maxMag) {
+    if (b >= loBin && b <= hiBin && m > maxMag) {
       maxMag = m;
     }
   }
@@ -575,10 +688,7 @@ function framePeaks(
     return peaks;
   }
 
-  const binHz = SAMPLE_RATE / N;
   const threshold = opts.peakThreshold * maxMag;
-  const loBin = Math.max(2, Math.floor(opts.minHz / binHz));
-  const hiBin = Math.min(half - 2, Math.ceil(opts.maxHz / binHz));
 
   for (let b = loBin; b <= hiBin; b++) {
     const m = mag[b] ?? 0;
@@ -748,10 +858,13 @@ export function estimateKey(
   }
 
   const global = Array.from({ length: 12 }, () => 0);
+  const segScores = segments.map((chroma) => scoreChroma(chroma, o.profiles, o.majorBias));
 
-  for (const chroma of segments) {
+  for (let s = 0; s < segments.length; s++) {
+    const chroma = segments[s];
+    const weight = Math.max(0.05, segScores[s]?.corr ?? 0);
     for (let i = 0; i < 12; i++) {
-      global[i] = (global[i] ?? 0) + (chroma[i] ?? 0);
+      global[i] = (global[i] ?? 0) + (chroma?.[i] ?? 0) * weight;
     }
   }
 
@@ -762,26 +875,36 @@ export function estimateKey(
     return { confidence: 0, key: label };
   }
 
-  let agree = 0;
+  let agreeWeight = 0;
+  let totalWeight = 0;
 
-  for (const chroma of segments) {
-    const s = scoreChroma(chroma, o.profiles, o.majorBias);
-
-    if (s.root === winner.root && s.mode === winner.mode) {
-      agree++;
+  for (let s = 0; s < segments.length; s++) {
+    const sc = segScores[s];
+    if (!sc) {
+      continue;
+    }
+    const w = Math.max(0.05, sc.corr);
+    totalWeight += w;
+    if (sc.root === winner.root && sc.mode === winner.mode) {
+      agreeWeight += w;
     }
   }
 
-  return { confidence: Number((agree / segments.length).toFixed(2)), key: label };
+  return {
+    confidence: Number((totalWeight > 0 ? agreeWeight / totalWeight : 0).toFixed(2)),
+    key: label,
+  };
 }
 
 const BPM_HOP_MS = 10;
 
-const ONSET_HOP_MS = 50;
+const ONSET_REFRACTORY_MS = 60;
 const BPM_WINDOW_S = 20;
 const BPM_CONFIDENCE_FLOOR = 0.15;
-const BPM_BAND_MIN = 160;
-const BPM_BAND_MAX = 185;
+const BPM_BAND_MIN = 150;
+const BPM_BAND_MAX = 190;
+const BPM_GLOBAL_MIN = 60;
+const BPM_GLOBAL_MAX = 200;
 const BASS_CUTOFF_HZ = 150;
 const MID_CUTOFF_HZ = 2000;
 
@@ -796,7 +919,7 @@ function foldToBand(bpm: number): number | null {
   for (const m of [1, 2, 0.5, 4, 0.25]) {
     const c = bpm * m;
 
-    if (c >= 160 && c <= 185) {
+    if (c >= BPM_BAND_MIN && c <= BPM_BAND_MAX) {
       return c;
     }
   }
@@ -907,7 +1030,10 @@ function onsetEnvelope(
 }
 
 function onsetRateOf(samples: Float32Array): number {
-  const { env, hops } = onsetEnvelope(samples, ONSET_HOP_MS);
+  const { env, hops } = onsetEnvelope(samples, BPM_HOP_MS);
+  if (hops < 3) {
+    return 0;
+  }
   let envMean = 0;
 
   for (let h = 0; h < hops; h++) {
@@ -917,19 +1043,23 @@ function onsetRateOf(samples: Float32Array): number {
   envMean /= Math.max(1, hops);
   const envStd = Math.sqrt(env.reduce((s, v) => s + (v - envMean) ** 2, 0) / Math.max(1, hops));
   const onsetThreshold = envMean + 0.6 * envStd;
+  const refractoryHops = Math.max(1, Math.round(ONSET_REFRACTORY_MS / BPM_HOP_MS));
   let onsets = 0;
+  let lastOnsetHop = -refractoryHops;
 
   for (let h = 1; h < env.length - 1; h++) {
     if (
+      h - lastOnsetHop >= refractoryHops &&
       (env[h] ?? 0) > onsetThreshold &&
       (env[h] ?? 0) >= (env[h - 1] ?? 0) &&
       (env[h] ?? 0) >= (env[h + 1] ?? 0)
     ) {
       onsets++;
+      lastOnsetHop = h;
     }
   }
 
-  return Number((onsets / Math.max(1e-6, (hops * ONSET_HOP_MS) / 1000)).toFixed(2));
+  return Number((onsets / Math.max(1e-6, (hops * BPM_HOP_MS) / 1000)).toFixed(2));
 }
 
 function strongestOnsetWindowStart(env: Float32Array, bass: Float32Array, winHops: number): number {
@@ -1006,7 +1136,7 @@ export function estimateBpm(samples: Float32Array): {
 
   const envRate = SAMPLE_RATE / hopSamples;
 
-  const maxLag = Math.min(centered.length - 1, Math.ceil((60 / BPM_BAND_MIN) * envRate * 8) + 2);
+  const maxLag = Math.min(centered.length - 1, Math.ceil((60 / BPM_GLOBAL_MIN) * envRate * 4) + 2);
   const ac = new Float64Array(maxLag + 1);
 
   for (let lag = 0; lag <= maxLag; lag++) {
@@ -1040,10 +1170,7 @@ export function estimateBpm(samples: Float32Array): {
     return b + 0.5 * f * (c - a) + 0.5 * f * f * (a - 2 * b + c);
   };
 
-  let bestBpm = 0;
-  let bestScore = -Infinity;
-
-  for (let bpm = BPM_BAND_MIN - 2; bpm <= BPM_BAND_MAX + 2; bpm += 0.02) {
+  const combScore = (bpm: number): number => {
     const period = (60 / bpm) * envRate;
     let score = 0;
     let weights = 0;
@@ -1059,11 +1186,28 @@ export function estimateBpm(samples: Float32Array): {
       weights += 1;
     }
 
-    if (weights === 0) {
-      continue;
-    }
+    return weights > 0 ? score / weights : -Infinity;
+  };
 
-    score /= weights;
+  let bestGlobalBpm = 0;
+  let bestGlobalScore = -Infinity;
+  for (let bpm = BPM_GLOBAL_MIN; bpm <= BPM_GLOBAL_MAX; bpm += 0.25) {
+    const score = combScore(bpm);
+    if (score > bestGlobalScore) {
+      bestGlobalScore = score;
+      bestGlobalBpm = bpm;
+    }
+  }
+
+  let bestBpm = 0;
+  let bestScore = -Infinity;
+  const fineStepsPerBpm = 50;
+  const minFineStep = (BPM_BAND_MIN - 2) * fineStepsPerBpm;
+  const maxFineStep = (BPM_BAND_MAX + 2) * fineStepsPerBpm;
+
+  for (let step = minFineStep; step <= maxFineStep; step++) {
+    const bpm = step / fineStepsPerBpm;
+    const score = combScore(bpm);
 
     if (score > bestScore) {
       bestScore = score;
@@ -1071,12 +1215,38 @@ export function estimateBpm(samples: Float32Array): {
     }
   }
 
-  const confidence = Math.max(0, bestScore / energy0);
-  const inBand = bestBpm >= BPM_BAND_MIN && bestBpm <= BPM_BAND_MAX;
-  const reliable = inBand && confidence >= BPM_CONFIDENCE_FLOOR;
+  const isOctaveRelated = (a: number, b: number): boolean => {
+    if (a <= 0 || b <= 0) {
+      return false;
+    }
+    const r = a / b;
+    return (
+      Math.abs(r - 1) < 0.03 ||
+      Math.abs(r - 2) < 0.06 ||
+      Math.abs(r - 0.5) < 0.015 ||
+      Math.abs(r - 4) < 0.12
+    );
+  };
+
+  const sub34 = combScore(bestBpm * 0.75);
+  const sub23 = combScore(bestBpm * (2 / 3));
+  const aliasedBySubMultiple = sub34 > bestScore * 1.05 || sub23 > bestScore * 1.05;
+  const beatenByOutOfBand =
+    bestGlobalScore > bestScore * 1.15 && !isOctaveRelated(bestBpm, bestGlobalBpm);
+
+  const rawConfidence = Math.max(0, bestScore / energy0);
+  const endpointTolerance = 0.05;
+  const inBand =
+    bestBpm >= BPM_BAND_MIN - endpointTolerance && bestBpm <= BPM_BAND_MAX + endpointTolerance;
+  const rejectedAlias = aliasedBySubMultiple || beatenByOutOfBand;
+  const confidence = rejectedAlias
+    ? Math.min(rawConfidence, BPM_CONFIDENCE_FLOOR * 0.5)
+    : rawConfidence;
+  const reliable = inBand && !rejectedAlias && confidence >= BPM_CONFIDENCE_FLOOR;
+  const clampedBpm = Math.min(BPM_BAND_MAX, Math.max(BPM_BAND_MIN, bestBpm));
 
   return {
-    bpm: reliable ? Number(bestBpm.toFixed(2)) : null,
+    bpm: reliable ? Number(clampedBpm.toFixed(2)) : null,
     bpmConfidence: Number(confidence.toFixed(3)),
     onsetRate,
   };

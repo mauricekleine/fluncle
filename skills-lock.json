@@ -51,7 +51,7 @@
     "fluncle-label-triage": {
       "source": "./packages/skills/fluncle-label-triage",
       "sourceType": "local",
-      "computedHash": "58bd272272948725f13a72da73a781f79b193311fc6fbf08761b1f6940afa157"
+      "computedHash": "2b36b3953c889a63d0e09c9eeff091862f9a669db3f96ac8096da82d2d0a94c4"
     },
     "fluncle-ledger": {
       "source": "./packages/skills/fluncle-ledger",
@@ -101,12 +101,12 @@
     "fluncle-track-enrichment": {
       "source": "./packages/skills/fluncle-track-enrichment",
       "sourceType": "local",
-      "computedHash": "07f924292de4e63e726af439df395da35adc20276c0c8fbe511c21a85748098d"
+      "computedHash": "1c912d176561ac86a206736b551b34ae9c7cd2ba61c9d34d30129253c18e5e6f"
     },
     "fluncle-video": {
       "source": "./packages/skills/fluncle-video",
       "sourceType": "local",
-      "computedHash": "e642c3200763798d4d01ec0d59ddf1ca6a22acfb04296106f293c4921301bd61"
+      "computedHash": "68f7931593033704316b622ccac69fafcd7c6ffbfdbf239bac9dbd4ff3ab6e6e"
     },
     "improve": {
       "source": "shadcn/improve",
