@@ -59,6 +59,7 @@ export function commandsForLane(plan, lane, shard) {
           command("bun", ["run", "lint"]),
           command("bun", ["run", "format:check"]),
           command("bun", ["run", "architecture"]),
+          command("bun", ["run", "skills:check"]),
         ]
       : [];
   }

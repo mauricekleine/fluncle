@@ -12,7 +12,7 @@ Read once with the file-read tool, then calibration/rules. Exact MBID; propose, 
 
 ## Oracle ladder
 
-Apple → Beatport → Deezer album genre/label → Discogs aggregate release styles → Bandcamp JSON-LD keywords. Cite the exact genre; higher answers win. Apple distinguishes Jungle/Drum’n’bass; its absence matters when Apple assigns it elsewhere to that artist. MB first credits signal genre; tags/genres are usually empty.
+Apple → Beatport → Deezer album genre/label → Discogs aggregate release styles → Bandcamp JSON-LD keywords. Cite exact genres from the highest source. Match releases by artist/title plus catno or barcode if available. Retry sparse Discogs scrapes with `--full-page`. Missing Jungle/Drum’n’bass matters if Apple assigns it elsewhere to the artist. MB first credits signal genre. Tags/genres are usually empty.
 
 ## Mixed/identity
 
@@ -24,9 +24,9 @@ Never carve conflation: not_dnb if no DnB strand; otherwise unclear with conflat
 
 ## Evidence layout
 
-Read text summaries first. Supplemental lookup: one artist per foreground Bash call, timeout 600000. Use task completion; if unavailable, return missing lookup to coordinator, never wait on files.
+Read text summaries first. Use foreground Bash per artist lookup (600000 ms). Use task completion or report missing lookups to the coordinator.
 
-JSON shape: top-level `label`, `fetchedAt`, `ok`, `partial`, `requests`, `errors`, `sources`. `sources.<name>` has status `ok|partial|error|no_link|not_configured|skipped`; `data`, `errors`, `note`, `cached` may be absent. `?` optional; Count: `{name:string,count:number}`.
+JSON has `label`, `fetchedAt`, `ok`, `partial`, `requests`, `errors`, `sources`. Source status is `ok|partial|error|no_link|not_configured|skipped`. Sources may have `data`, `errors`, `note` and `cached`. `?` means optional. Count = `{name:string,count:number}`.
 
 - MB data: optional `label`, `releases`, `census` objects. `sources.musicbrainz.data.releases.releases[]` items: `{artist:string,title:string,mbid:string,barcode:string|null,catno:string|null,date:string|null,format:string|null,status:string|null}`. `releases` OBJECT: numeric `releaseCount`, `releasesRead`, `variousArtistsReleases`, plus `firstCreditArtists[]:{mbid:string,name:string,releases:number}`. `census.firstCredits[]:{artistMbid:string,artistName:string,recordings:number}`; numeric `recordingsCounted`, `uncreditedRecordings`, `pagesFetched`, `releaseCount`, `releasesRead`; `sampled:boolean`, `caveat:string|null`. Imprints: `label.labelRelations[]:{direction:string,mbid:string,name:string,type:string}`. Nullable: label area/country/disambiguation/type and lifeSpan begin/end are string|null; labelCode is number|null.
 - Discogs data: optional `label`, `releases`, `styles`, `candidates`. `sources.discogs.data.releases.sample[]` items: `{artist:string,title:string,catno:string|null,format:string|null,year:number|null}`. `releases` OBJECT: `releaseCount:number` and `sources.discogs.data.releases.topArtists[]:{name:string,releases:number}`. No item styles: `sources.discogs.data.styles.styles[]` and `.styles.genres[]` are Count arrays over releases; numeric releasesRead/labelReleasesListed/viaRelease/viaSearch. `label` has profile/name/url strings, numeric id/sublabelCount, string[] sublabels/urls, parentLabel null or `{id:number,name:string}`. `candidates[]:{id:number,title:string,url:string}` are unverified namesakes.
