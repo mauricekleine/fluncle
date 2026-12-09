@@ -730,6 +730,27 @@ describe("musicAlbumJsonLd (the album page schema)", () => {
     expect(jsonLd).not.toHaveProperty("sameAs");
   });
 
+  it.each([
+    ["885288647266", "gtin12"],
+    ["5063879071446", "gtin13"],
+    ["00602445123456", "gtin14"],
+    ["12345670", "gtin8"],
+  ])("names the GTIN property after the barcode's length for %s", (upc, property) => {
+    const jsonLd = musicAlbumJsonLd({ ...base, upc });
+
+    expect(jsonLd[property]).toBe(upc);
+    expect(Object.keys(jsonLd).filter((key) => key.startsWith("gtin"))).toEqual([property]);
+  });
+
+  it.each(["originalupc", "12345", "123456789012345"])(
+    "emits no GTIN property for a barcode no GTIN length fits: %s",
+    (upc) => {
+      const jsonLd = musicAlbumJsonLd({ ...base, upc });
+
+      expect(Object.keys(jsonLd).filter((key) => key.startsWith("gtin"))).toEqual([]);
+    },
+  );
+
   it("stamps the catalogue number onto the MusicRelease beside the label", () => {
     const jsonLd = musicAlbumJsonLd({
       ...base,
