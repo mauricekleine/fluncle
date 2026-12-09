@@ -25,11 +25,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"charm.land/ssh"
 	"charm.land/wish/v2"
 	"charm.land/wish/v2/activeterm"
 	"charm.land/wish/v2/bubbletea"
 	"charm.land/wish/v2/logging"
-	"github.com/charmbracelet/ssh"
 	"github.com/mdp/qrterminal/v3"
 	"github.com/oschwald/maxminddb-golang/v2"
 	"rsc.io/qr"
