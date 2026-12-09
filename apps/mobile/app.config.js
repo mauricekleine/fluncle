@@ -82,6 +82,4 @@ if (FREE_TEAM) {
   config.plugins.push(withFreeTeamSigning);
 }
 
-config.plugins.push(["expo-sqlite", { useLibSQL: true }]);
-
 module.exports = config;

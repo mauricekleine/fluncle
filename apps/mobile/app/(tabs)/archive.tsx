@@ -20,7 +20,6 @@ import { EntityRow } from "@/components/entity-row";
 import { CosmosBackdrop } from "@/components/cosmos-backdrop";
 import { archiveCopy, archiveView } from "@/lib/archive-state";
 import { openExternalUrl } from "@/lib/open-external-url";
-import { type ReplicaFinding, useReplicaFindings } from "@/lib/replica";
 import { type SavedFinding } from "@/lib/saved-store";
 import { useSavedFindings } from "@/lib/saved";
 import { partitionEntities, partitionTracks, searchView } from "@/lib/search-state";
@@ -89,8 +88,6 @@ export default function ArchiveScreen() {
 
   const view = archiveView({ count: shown.length, isError, isPaused, isPending });
 
-  const replica = useReplicaFindings(view === "offline");
-
   return (
     <View style={{ flex: 1 }}>
       <CosmosBackdrop />
@@ -132,13 +129,7 @@ export default function ArchiveScreen() {
         ) : browse.kind === "saved" ? (
           <SavedList list={saved.list} ready={saved.ready} renderItem={renderSaved} />
         ) : view === "offline" ? (
-          !replica.ready ? (
-            <LoadingRows count={7} />
-          ) : replica.findings.length > 0 ? (
-            <ReplicaList findings={replica.findings} onOpen={(id) => router.push(`/log/${id}`)} />
-          ) : (
-            <ArchiveOffline />
-          )
+          <ArchiveOffline />
         ) : view === "loading" ? (
           <LoadingRows count={7} />
         ) : view === "error" ? (
@@ -165,7 +156,7 @@ export default function ArchiveScreen() {
               }
             }}
             onEndReachedThreshold={0.5}
-            ListFooterComponent={isFetchingNextPage ? <FindingRowSkeleton isLast /> : null}
+            ListFooterComponent={isFetchingNextPage ? <FindingRowSkeleton isLast /> : undefined}
             ListEmptyComponent={
               <Text style={[font.body, styles.emptyText]}>
                 No findings logged yet. Quiet sector tonight.
@@ -309,37 +300,6 @@ function SavedList({
           Nothing saved yet. Tap the bookmark on a finding to keep it here.
         </Text>
       }
-    />
-  );
-}
-
-function ReplicaList({
-  findings,
-  onOpen,
-}: {
-  findings: ReplicaFinding[];
-  onOpen: (logId: string) => void;
-}) {
-  return (
-    <FlatList
-      data={findings}
-      keyExtractor={(finding) => finding.logId}
-      renderItem={({ index, item }) => (
-        <ArchiveRow
-          accessibilityLabel={`Open the log page for ${item.artists.join(", ")} — ${item.title}`}
-          albumImageUrl={item.albumImageUrl}
-          artists={item.artists}
-          bpm={item.bpm}
-          certified
-          isLast={index === findings.length - 1}
-          logId={item.logId}
-          musicalKey={item.key}
-          onPress={() => onOpen(item.logId)}
-          title={item.title}
-        />
-      )}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={styles.listContent}
     />
   );
 }

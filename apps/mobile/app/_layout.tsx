@@ -21,7 +21,6 @@ import { meFetch } from "@/lib/auth-client";
 import { configureKeyNotationSync } from "@/lib/key-notation";
 import { isOnline } from "@/lib/network-status";
 import { QUERY_GC_TIME_MS, createPersistConfig } from "@/lib/persist-config";
-import { useReplicaSync } from "@/lib/replica";
 import { useNotificationObserver } from "@/push/use-notification-observer";
 import { color } from "@/theme/tokens";
 
@@ -73,8 +72,6 @@ export default function RootLayout() {
   }, []);
 
   useNotificationObserver();
-
-  useReplicaSync();
 
   if (!fontsLoaded) {
     return null;

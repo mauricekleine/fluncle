@@ -293,15 +293,14 @@ function ArtistsBrowseGrid({ artists }: { artists: ArtistHubEntry[] }) {
   const [selected, setSelected] = useState<string[]>([]);
   const compareButtonRef = useRef<HTMLButtonElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
-  const didMount = useRef(false);
+  const focusAfterToggle = useRef(false);
 
   useEffect(() => {
-    if (!didMount.current) {
-      didMount.current = true;
-
+    if (!focusAfterToggle.current) {
       return;
     }
 
+    focusAfterToggle.current = false;
     (selecting ? cancelButtonRef.current : compareButtonRef.current)?.focus();
   }, [selecting]);
 
@@ -316,7 +315,13 @@ function ArtistsBrowseGrid({ artists }: { artists: ArtistHubEntry[] }) {
       return prev.length >= MAX_COMPARE_SLUGS ? prev : [...prev, slug];
     });
 
+  const enter = () => {
+    focusAfterToggle.current = true;
+    setSelecting(true);
+  };
+
   const exit = () => {
+    focusAfterToggle.current = true;
     setSelecting(false);
     setSelected([]);
   };
@@ -346,13 +351,7 @@ function ArtistsBrowseGrid({ artists }: { artists: ArtistHubEntry[] }) {
             </Button>
           </>
         ) : (
-          <Button
-            onClick={() => setSelecting(true)}
-            ref={compareButtonRef}
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
+          <Button onClick={enter} ref={compareButtonRef} size="sm" type="button" variant="ghost">
             Compare sounds
           </Button>
         )}
