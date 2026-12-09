@@ -2,9 +2,8 @@ import * as Sentry from "@sentry/cloudflare";
 import {
   type ErrorEvent,
   type Integration,
-  type SpanJSON,
   type SamplingContext,
-  type TransactionEvent,
+  type StreamedSpanJSON,
 } from "@sentry/core";
 import {
   ADMIN_TRACE_RATE,
@@ -33,8 +32,14 @@ const NOISE_TRACE_MATCHERS = [
   "/cdn-cgi",
 ];
 
+function sampledRequestTarget(context: SamplingContext): string {
+  const path = context.attributes?.["url.path"];
+
+  return (typeof path === "string" ? path : context.name).toLowerCase();
+}
+
 export function serverTracesSampler(context: SamplingContext): number {
-  const name = context.name.toLowerCase();
+  const name = sampledRequestTarget(context);
   if (NOISE_TRACE_MATCHERS.some((matcher) => name.includes(matcher))) {
     return TRACE_RATE_NONE;
   }
@@ -122,25 +127,26 @@ export function scrubServerSentryBreadcrumb<T>(breadcrumb: T): T {
   return scrubSensitiveValue(breadcrumb);
 }
 
-export function scrubServerSentrySpan(span: SpanJSON): SpanJSON {
-  if (typeof span.description === "string") {
-    span.description = scrubLegacyReceiptCoordinate(span.description);
+const SPAN_COORDINATE_ATTRIBUTES = ["url.full", "url.path", "http.route", "sentry.segment.name"];
+
+function labelSegmentEnvironment(span: StreamedSpanJSON): void {
+  const requestUrl = span.attributes["url.full"] ?? span.attributes["server.address"];
+  if (span.is_segment && typeof requestUrl === "string") {
+    span.attributes["sentry.environment"] = sentryEnvironmentForHost(requestUrl);
   }
-  for (const attribute of ["url.full", "url.path", "http.route"] as const) {
-    const value = span.data[attribute];
+}
+
+export function scrubServerSentrySpan(span: StreamedSpanJSON): StreamedSpanJSON {
+  labelSegmentEnvironment(span);
+  span.name = scrubLegacyReceiptCoordinate(span.name);
+  for (const attribute of SPAN_COORDINATE_ATTRIBUTES) {
+    const value = span.attributes[attribute];
     if (typeof value === "string") {
-      span.data[attribute] = scrubLegacyReceiptCoordinate(value);
+      span.attributes[attribute] = scrubLegacyReceiptCoordinate(value);
     }
   }
 
   return scrubSensitiveValue(span);
-}
-
-export function scrubServerSentryTransaction(event: TransactionEvent): TransactionEvent {
-  scrubEventCoordinates(event);
-  event.spans = event.spans?.map(scrubServerSentrySpan);
-
-  return scrubSensitiveValue(event);
 }
 
 export function serverSentryIntegrations(defaultIntegrations: Integration[]): Integration[] {
@@ -161,5 +167,4 @@ export const serverSentryScrubHooks = {
   beforeBreadcrumb: scrubServerSentryBreadcrumb,
   beforeSend: scrubServerSentryEvent,
   beforeSendSpan: scrubServerSentrySpan,
-  beforeSendTransaction: scrubServerSentryTransaction,
 };
