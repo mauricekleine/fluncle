@@ -41,6 +41,11 @@ const holds = [
       "@cloudflare/vite-plugin 1.65 removes experimental.newConfig.cfBuildOutput and changes how it loads config, env files and types, and the cf CLI deploys that Build Output with cf deploy --prebuilt. Upgrade them together as one deploy-path change, then remove this hold.",
   },
   {
+    exclude: ["undici@>=8"],
+    reason:
+      "The root undici override is a security floor, and wrangler, @cloudflare/workers-utils and every miniflare copy pin undici 7.x exactly, so the override stays on the 7.x line. Remove this hold when wrangler and miniflare accept undici 8.",
+  },
+  {
     exclude: ["drizzle-orm@>=1", "drizzle-kit@>=1"],
     reason:
       "drizzle-orm 1.0 RC is peer-blocked by better-auth (^0.45.2); take it when better-auth follows.",
