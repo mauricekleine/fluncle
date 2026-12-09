@@ -291,6 +291,10 @@ function expectedConcurrency(call: CallSite): number {
     }
   }
 
+  if (relativeFile === "apps/web/src/lib/server/settings-request-scope.integration.test.ts") {
+    return 4;
+  }
+
   if (relativeFile === "apps/web/scripts/count-catalogue-public-entities.ts") {
     return 3;
   }
