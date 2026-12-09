@@ -101,7 +101,6 @@
   "overrides": {
     "@cloudflare/config>zod": "catalog:",
     "@cloudflare/vite-plugin>ws": "8.23.0",
-    "@modelcontextprotocol/sdk": "1.32.0",
     "@remotion/renderer>ws": "8.23.0",
     "@remotion/studio>zod": "catalog:",
     "compression": "1.8.2",
@@ -122,7 +121,6 @@
   "// overrides": {
     "@cloudflare/config>zod": "Drop when @cloudflare/config requires Zod 4.6.6 or newer instead of pinning 4.4.3.",
     "@cloudflare/vite-plugin>ws": "Drop when @cloudflare/vite-plugin requires ws 8.23.0 or newer instead of pinning 8.21.0 (GHSA-37g9-w4hg-h9qr).",
-    "@modelcontextprotocol/sdk": "Drop when shadcn requires SDK 1.32.0 or newer; keep the root-export patch keyed to the resolved SDK version until upstream #2273 is fixed.",
     "@remotion/renderer>ws": "Drop when @remotion/renderer requires ws 8.23.0 or newer instead of pinning 8.21.0 (GHSA-37g9-w4hg-h9qr).",
     "@remotion/studio>zod": "Drop when @remotion/studio requires Zod 4.6.6 or newer instead of pinning 4.4.3.",
     "compression": "Drop when Expo and React Native tooling require compression 1.8.2 or newer.",
@@ -137,8 +135,7 @@
     "vue": "Drop when every Vue consumer requires Vue 3.5.42 or newer; Vue pins its renderer, compilers, and runtime to the same exact release."
   },
   "patchedDependencies": {
-    "@remotion/bundler@4.0.499": "patches/@remotion%2Fbundler@4.0.499.patch",
-    "@modelcontextprotocol/sdk@1.32.0": "patches/@modelcontextprotocol%2Fsdk@1.32.0.patch"
+    "@remotion/bundler@4.0.499": "patches/@remotion%2Fbundler@4.0.499.patch"
   },
   "trustedDependencies": [
     "@shopify/react-native-skia"

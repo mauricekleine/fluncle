@@ -45,11 +45,6 @@ const holds = [
     reason:
       "Remotion packages share one exact version, and @remotion/bundler is patched via patchedDependencies keyed by that EXACT version because a bump moves every remotion and @remotion/* package together and re-keys patches/@remotion%2Fbundler@*.patch in the same PR (scripts/patched-dependencies.test.ts turns a detached patch into a red deploy gate). Upgrade explicitly with the coupled group.",
   },
-  {
-    exclude: ["shadcn", "@modelcontextprotocol/sdk"],
-    reason:
-      "Shadcn currently resolves @modelcontextprotocol/sdk 1.32.0, patched because its published root export targets absent files (upstream #2273); a Shadcn or direct SDK bump must remove the patch if fixed upstream or re-key and revalidate it. Upgrade explicitly with the coupled group.",
-  },
 ];
 
 export const mobileHolds = [
