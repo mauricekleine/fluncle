@@ -101,7 +101,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "~1.64.0",
+    "@cloudflare/vite-plugin": "2.0.0-rc.9",
     "@fluncle/test-support": "workspace:*",
     "@huggingface/transformers": "~4.3.2",
     "@modelcontextprotocol/client": "~2.4.0",
@@ -111,7 +111,7 @@
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "~6.3.1",
     "@vitest/coverage-v8": "~5.1.2",
-    "cf": "1.0.0-beta.12",
+    "cf": "1.0.0-rc.7",
     "drizzle-kit": "catalog:",
     "fast-check": "~4.11.0",
     "oxc-parser": "~0.146.0",

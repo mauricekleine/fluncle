@@ -6,7 +6,7 @@ export const WORKER_OUTPUT = join(
   "..",
   ".cloudflare",
   "output",
-  "v0",
+  "v1",
   "workers",
   "default",
 );
