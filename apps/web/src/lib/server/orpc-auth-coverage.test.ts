@@ -72,7 +72,6 @@ const PUBLIC_UNAUTH_OPS = new Set<string>([
   "get_random_radio_track",
   "get_random_track",
 
-  "get_replica_token",
   "get_track",
   "list_artists",
 

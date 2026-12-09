@@ -71,14 +71,13 @@ describe("what may answer a browser from another origin", () => {
   });
 
   it("closes the two deliberate exclusions", () => {
-    expect(isPublicCorsPath("/replica/token")).toBe(false);
-
     expect(isPublicCorsPath("/me")).toBe(false);
+    expect(isPublicCorsPath("/follow-digest/follows")).toBe(false);
 
     const names = new Set(opsOf().map((op) => op.name));
 
-    expect(names.has("get_replica_token")).toBe(true);
     expect(names.has("get_current_private_user")).toBe(true);
+    expect(names.has("list_digest_follows")).toBe(true);
   });
 
   it("does not open a path it was never given", () => {

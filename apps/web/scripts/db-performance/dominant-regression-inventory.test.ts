@@ -36,7 +36,7 @@ function failuresFor(inventory: readonly DominantRegressionFamily[]): string[] {
 }
 
 describe("Goal H dominant regression inventory", () => {
-  it("contains exactly the nine canonical stable family IDs", () => {
+  it("contains exactly the eight canonical stable family IDs", () => {
     expect(DOMINANT_REGRESSION_INVENTORY.map((family) => family.id)).toEqual(
       DOMINANT_REGRESSION_FAMILY_IDS,
     );
@@ -88,7 +88,6 @@ describe("Goal H dominant regression inventory", () => {
       "src/lib/server/public-projections.integration.test.ts",
       "src/lib/server/hub-page-anchors.test.ts",
       "src/lib/server/due-work-cutover.integration.test.ts",
-      "scripts/lib/device-db-derivation.test.ts",
       "src/lib/server/database-admission.integration.test.ts",
       "scripts/db-performance/mixed-load.test.ts",
       "src/lib/server/operation-receipts.integration.test.ts",
@@ -97,7 +96,7 @@ describe("Goal H dominant regression inventory", () => {
 
   it("rejects omitted or duplicate family IDs", () => {
     expect(failuresFor(copyInventory().slice(1))).toContain(
-      "inventory must contain exactly the nine canonical stable family IDs in order",
+      "inventory must contain exactly the eight canonical stable family IDs in order",
     );
 
     const duplicate = copyInventory();
@@ -107,7 +106,7 @@ describe("Goal H dominant regression inventory", () => {
     }
     duplicate[0] = { ...second };
     expect(failuresFor(duplicate)).toContain(
-      "inventory must contain exactly the nine canonical stable family IDs in order",
+      "inventory must contain exactly the eight canonical stable family IDs in order",
     );
   });
 

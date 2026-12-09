@@ -4,13 +4,11 @@ import { LOCAL_DB_CONCURRENCY } from "../../src/lib/database-concurrency";
 
 import {
   checkAdmissionArchitecture,
-  checkDeviceArchitecture,
   checkReceiptArchitecture,
   checkSonarArchitecture,
   classifyReceiptStates,
   finalProofArchitectureEvidence,
   finalProofContracts,
-  simulateDeviceConvergence,
   simulateFencedAdmission,
   simulateSonarConvergence,
 } from "./final-proof";
@@ -31,11 +29,10 @@ const NOOP_CLIENT: PerformanceClient = {
 };
 
 describe("final database proof contracts", () => {
-  it("passes the deterministic admission, receipt, Sonar, and device proofs", async () => {
+  it("passes the deterministic admission, receipt, and Sonar proofs", async () => {
     const admission = simulateFencedAdmission();
     const receipts = classifyReceiptStates();
     const sonar = simulateSonarConvergence();
-    const device = simulateDeviceConvergence();
 
     expect(admission.violations, JSON.stringify(admission)).toEqual([]);
     expect(admission).toMatchObject({
@@ -49,12 +46,6 @@ describe("final database proof contracts", () => {
     expect(sonar).toMatchObject({
       convergenceFailures: 0,
       remoteFullCorpusScans: 0,
-      violations: [],
-    });
-    expect(device).toMatchObject({
-      atomicityViolations: 0,
-      convergenceFailures: 0,
-      repeatedProductionCorpusScans: 0,
       violations: [],
     });
   });
@@ -88,12 +79,6 @@ describe("final database proof contracts", () => {
         source: "local-replica" as const,
       })),
     );
-    const malformedDevice = simulateDeviceConvergence([
-      { generation: 1, kind: "not-a-step" } as never,
-    ]);
-    const unboundedDevice = simulateDeviceConvergence(
-      Array.from({ length: 101 }, () => ({ generation: 1, kind: "replica-sync" as const })),
-    );
 
     expect(malformedAdmission.violations.length).toBeGreaterThan(0);
     expect(unboundedAdmission.violations.length).toBeGreaterThan(0);
@@ -101,21 +86,13 @@ describe("final database proof contracts", () => {
     expect(malformedReceipt.violations.length).toBeGreaterThan(0);
     expect(malformedSonar.convergenceFailures).toBeGreaterThan(0);
     expect(unboundedSonar.convergenceFailures).toBeGreaterThan(0);
-    expect(malformedDevice.convergenceFailures).toBeGreaterThan(0);
-    expect(unboundedDevice.convergenceFailures).toBeGreaterThan(0);
   });
 
-  it("fails remote full-corpus and production-corpus scan variants", () => {
+  it("fails a remote full-corpus scan variant", () => {
     const sonar = simulateSonarConvergence([{ kind: "full-corpus-scan", source: "remote-api" }]);
-    const device = simulateDeviceConvergence([
-      { generation: 1, kind: "replica-sync" },
-      { generation: 1, kind: "production-corpus-scan" },
-    ]);
 
     expect(sonar.remoteFullCorpusScans).toBe(1);
     expect(sonar.convergenceFailures).toBeGreaterThan(0);
-    expect(device.repeatedProductionCorpusScans).toBe(1);
-    expect(device.convergenceFailures).toBeGreaterThan(0);
   });
 
   it("carries queue and projection convergence evidence through existing contracts", async () => {
@@ -158,12 +135,7 @@ describe("final database proof contracts", () => {
       });
 
       expect(report.passed).toBe(true);
-      for (const category of [
-        "writer-admission",
-        "mutation",
-        "sonar-refresh",
-        "device-derivation",
-      ] as const) {
+      for (const category of ["writer-admission", "mutation", "sonar-refresh"] as const) {
         expect(report.criteria[category]).toMatchObject({ addressed: true, passed: true });
       }
       expect(
@@ -336,7 +308,6 @@ describe("final database proof contracts", () => {
       checkReceiptArchitecture("const preflight = await lookupReceipt();").failures.length,
     ).toBeGreaterThan(0);
     expect(checkSonarArchitecture("", "self.api.tracks()", "").failures.length).toBeGreaterThan(0);
-    expect(checkDeviceArchitecture("rm(args.out)", "").failures.length).toBeGreaterThan(0);
   });
 
   it("proves the checked-in architecture bundle is available", async () => {

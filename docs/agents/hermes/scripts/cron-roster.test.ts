@@ -120,7 +120,6 @@ describe("the registry agrees with the timer units", () => {
     const registered = [...registryCrons("dormant").keys()].sort();
 
     expect(registered).toEqual(derived);
-    expect(derived).toContain("cron.device-mirror");
   });
 
   test("a dormant cron keeps its registered cadence for revival", () => {

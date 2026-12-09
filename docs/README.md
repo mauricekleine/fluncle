@@ -26,7 +26,7 @@ Read the entry matching the area you are changing before editing it. [AGENTS.md]
 - [docs/the-ear.md](../docs/the-ear.md) - read when changing catalogue ranking or capture priority.
 - [docs/gpu-batch-embed.md](../docs/gpu-batch-embed.md) - read when changing audio work queues, the certification rail on `updateTrack`, or the batch embed.
 - [docs/vector-serving.md](../docs/vector-serving.md) - read before touching `apps/sonar`, `POST /search`, its fallback, or the sonar feature flags.
-- [docs/artifact-change-protocol.md](../docs/artifact-change-protocol.md) - read when producing or consuming a derived artifact stream (Sonar, device mirror).
+- [docs/artifact-change-protocol.md](../docs/artifact-change-protocol.md) - read when producing or consuming a derived artifact stream (Sonar).
 - [docs/agents/newsletter-agent.md](../docs/agents/newsletter-agent.md) - read when changing the weekly newsletter sweep or its send flow.
 - [packages/video/README.md](../packages/video/README.md) - read when changing the Remotion video machinery or the video output contract.
 - [docs/video-variants.md](../docs/video-variants.md) - read when changing video masters or their derived variants.

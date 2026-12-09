@@ -716,7 +716,7 @@ function isAdmissionSkip(summary: Record<string, unknown> | null): boolean {
 }
 
 function isHourlyAdmissionInterruption(cron: CronDef, summary: Record<string, unknown>): boolean {
-  if (cron.service !== "cron.anchor" && cron.service !== "cron.device-mirror") {
+  if (cron.service !== "cron.anchor") {
     return false;
   }
 

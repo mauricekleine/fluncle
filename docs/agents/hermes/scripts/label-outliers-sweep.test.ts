@@ -373,14 +373,6 @@ describe("the sweep scores from paged Worker reads", () => {
       pendingAlerts: 1,
     });
   });
-
-  test("the sweep source never reaches the device mirror's state", () => {
-    const source = readFileSync(join(import.meta.dir, "label-outliers-sweep.ts"), "utf8");
-
-    expect(source).not.toContain("device-mirror");
-    expect(source).not.toContain("DEVICE_MIRROR");
-    expect(source).not.toContain("source-replica.db");
-  });
 });
 
 function run(outliers: number, tracksScored = 40): LabelOutlierRun {

@@ -1,8 +1,6 @@
 import { authMiddlewaresOf } from "./orpc-backpressure";
 
 const CORS_EXCLUDED_OPERATIONS = new Set<string>([
-  "get_replica_token",
-
   "get_current_private_user",
 
   "list_digest_follows",

@@ -361,21 +361,14 @@ const ALLOWLIST: readonly AllowlistEntry[] = [
     file: "lib/server/funnel.ts",
     pattern: "anti-join:findings-is-null",
     reason:
-      "DELIBERATE, and never executed as written: six are the CANONICAL fragment spellings — five STAGE_SCAN_SELECT conditional aggregates plus ANCHOR_BACKOFF_WHERE — which `onMirrors()` rewrites onto the materialized columns (`t.is_catalogue`, `t.has_embedding`) at query construction, throwing if a respelling stops matching, with a fold-equivalence test pinning the pair. The fold itself carries NO findings join any more: the `certified` arm reads `t.is_catalogue = 0`, which is what lets the whole pass ride `tracks_funnel_scan_idx` as a covering scan (backlog Wave 2 #7). `onMirrors()`'s own rewrite TABLE is exempt rather than uncounted — each rule keeps `<canonical> => <mirrored>` in one literal, so the `is_catalogue` in-region signal fires for the right reason. The spellings that DO execute are the three standalone REFERENCE queries kept for that equivalence test, which is why this ceiling covers fragments and not executed scans. The seventh is the ${REC_ELIGIBLE_WHERE} interpolation (the fragment's text lives in lib/catalogue-eligibility.ts since the device-mirror extraction) — OWNED by backlog Wave 3-1, same as recommendations.ts.",
-  },
-  {
-    count: 1,
-    file: "lib/server/artifact-changes.ts",
-    pattern: "anti-join:findings-is-null",
-    reason:
-      "The shared REC_ELIGIBLE_WHERE interpolation defines the anchored device-bootstrap cut only. It is reached by agent-authenticated, primary-key-keyset snapshot pages capped at 200 rows, never by a public request; keeping the canonical fragment here is the correctness contract that makes device bootstrap select the same catalogue rows as the recommendation projection.",
+      "DELIBERATE, and never executed as written: six are the CANONICAL fragment spellings — five STAGE_SCAN_SELECT conditional aggregates plus ANCHOR_BACKOFF_WHERE — which `onMirrors()` rewrites onto the materialized columns (`t.is_catalogue`, `t.has_embedding`) at query construction, throwing if a respelling stops matching, with a fold-equivalence test pinning the pair. The fold itself carries NO findings join any more: the `certified` arm reads `t.is_catalogue = 0`, which is what lets the whole pass ride `tracks_funnel_scan_idx` as a covering scan (backlog Wave 2 #7). `onMirrors()`'s own rewrite TABLE is exempt rather than uncounted — each rule keeps `<canonical> => <mirrored>` in one literal, so the `is_catalogue` in-region signal fires for the right reason. The spellings that DO execute are the three standalone REFERENCE queries kept for that equivalence test, which is why this ceiling covers fragments and not executed scans. The seventh is the ${REC_ELIGIBLE_WHERE} interpolation (the fragment's text lives in lib/catalogue-eligibility.ts) — OWNED by backlog Wave 3-1, same as recommendations.ts.",
   },
   {
     count: 1,
     file: "lib/server/recommendations.ts",
     pattern: "anti-join:findings-is-null",
     reason:
-      "The ${REC_ELIGIBLE_WHERE} interpolation (the fragment's text moved to lib/catalogue-eligibility.ts for the device-mirror sweep) — OWNED by backlog Wave 3-1 (per-user candidate cache off the request hot path + a partial index over the rec-eligible slice). Do not convert piecemeal; the shape is one half of that design call.",
+      "The ${REC_ELIGIBLE_WHERE} interpolation (the fragment's text lives in lib/catalogue-eligibility.ts) — OWNED by backlog Wave 3-1 (per-user candidate cache off the request hot path + a partial index over the rec-eligible slice). Do not convert piecemeal; the shape is one half of that design call.",
   },
   {
     count: 1,

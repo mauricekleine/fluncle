@@ -65,7 +65,7 @@ describe("getServiceStatuses retired-row filter", () => {
     ]);
   });
 
-  it("drops a dormant cron's last report and never lists it as never reported", async () => {
+  it("drops the retired `cron.device-mirror` row", async () => {
     execute.mockResolvedValue({
       rows: [
         row("cron.device-mirror", { checked_at: "2026-06-20T00:00:00.000Z" }),

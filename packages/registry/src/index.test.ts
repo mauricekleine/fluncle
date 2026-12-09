@@ -212,12 +212,7 @@ assert.equal(
   "the public status crons are the cron roster minus the operator-only crons",
 );
 
-const dormant = dormantSurfaces();
-assert.ok(
-  dormant.some((surface) => surface.name === "cron.device-mirror"),
-  "the device mirror is parked as a dormant cron",
-);
-for (const surface of dormant) {
+for (const surface of dormantSurfaces()) {
   assert.ok(
     (surface.dormant ?? "").trim().length > 20,
     `${surface.name}: a dormant surface says why in a sentence`,

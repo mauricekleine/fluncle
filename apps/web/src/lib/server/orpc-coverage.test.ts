@@ -49,7 +49,6 @@ const PUBLIC_ROUTE_OPS: Record<string, string> = {
   "GET /radio/now-playing": "get_radio_now_playing",
   "GET /radio/random": "get_random_radio_track",
   "GET /reach/stats": "list_platform_stats",
-  "GET /replica/token": "get_replica_token",
   "GET /search": "search_tracks",
   "GET /search/archive": "search_archive",
   "GET /stories": "list_stories",

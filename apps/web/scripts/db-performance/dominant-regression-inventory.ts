@@ -7,7 +7,6 @@ export const DOMINANT_REGRESSION_FAMILY_IDS = [
   "release-hub-window-and-year-grouping",
   "empty-and-bounded-queue-scans",
   "sonar-remote-full-corpus-refresh",
-  "device-production-corpus-derivation",
   "client-background-convoy",
   "ambiguous-mutation-outcomes",
 ] as const;
@@ -291,44 +290,6 @@ export const DOMINANT_REGRESSION_INVENTORY = freezeInventory([
   {
     compatibility: {
       description:
-        "No default-off production-corpus fallback remains; failed artifact publication leaves the prior validated device database in place.",
-      source: {
-        file: "apps/web/scripts/derive-device-db.ts",
-        marker: "publishDeviceArtifactAtomically",
-      },
-      test: {
-        file: "apps/web/scripts/lib/device-db-derivation.test.ts",
-        marker:
-          "materializes the growing anchored scan once and makes every copy read that relation",
-      },
-    },
-    finalImplementation: [
-      {
-        file: "apps/web/scripts/derive-device-db.ts",
-        marker: "deriveDeviceDatabase",
-      },
-      {
-        file: "apps/web/scripts/lib/device-db-derivation.ts",
-        marker: "materializeSelectedTrackIdsSql",
-      },
-    ],
-    id: "device-production-corpus-derivation",
-    originalShapes: [
-      "Every device-table copy independently derived the production eligibility corpus.",
-      "Device publication could expose an incomplete derived corpus between replacement steps.",
-    ],
-    performanceContractIds: ["device-derivation.atomic-generation"],
-    runtimeTests: [
-      {
-        file: "apps/web/scripts/lib/device-db-derivation.test.ts",
-        marker:
-          "materializes the growing anchored scan once and makes every copy read that relation",
-      },
-    ],
-  },
-  {
-    compatibility: {
-      description:
         "Database admission is default-off and shadow observation preserves the existing timer compatibility path until enforcement is armed.",
       source: {
         file: "apps/web/src/lib/server/database-admission.ts",
@@ -443,7 +404,7 @@ export function validateDominantRegressionInventory(
     ids.length !== DOMINANT_REGRESSION_FAMILY_IDS.length ||
     ids.some((id, index) => id !== DOMINANT_REGRESSION_FAMILY_IDS[index])
   ) {
-    failures.push("inventory must contain exactly the nine canonical stable family IDs in order");
+    failures.push("inventory must contain exactly the eight canonical stable family IDs in order");
   }
 
   const contractDCounts = new Map<string, number>();

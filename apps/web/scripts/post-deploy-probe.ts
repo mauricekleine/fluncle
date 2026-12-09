@@ -15,10 +15,6 @@ const PARAM_PLACEHOLDER = "probe";
 
 const NON_ROOT_200_SUBDOMAINS = new Set<string>(["subdomain.found"]);
 
-const DARK_CAPABLE_OPERATIONS = new Map<string, { darkStatus: number; darkCode: string }>([
-  ["get_replica_token", { darkCode: "replica_unavailable", darkStatus: 503 }],
-]);
-
 const CONCURRENCY = 4;
 const TIMEOUT_MS = 10_000;
 const NETWORK_RETRIES = 1;
@@ -37,7 +33,6 @@ type ContentKind = "html" | "json" | "text" | "xml";
 type Expectation =
   | { kind: "served"; content: ContentKind }
   | { kind: "auth-gate" }
-  | { kind: "dark-or-served"; content: ContentKind; darkStatus: number; darkCode: string }
   | { kind: "search-example" }
   | { anchors: number; kind: "search-style"; slug: string };
 
@@ -248,18 +243,9 @@ export function buildTargets(): { targets: Target[]; skipped: SkippedTarget[] } 
       continue;
     }
 
-    const dark = DARK_CAPABLE_OPERATIONS.get(name);
-
     targets.push({
       className: "api-public",
-      expect: dark
-        ? {
-            content: "json",
-            darkCode: dark.darkCode,
-            darkStatus: dark.darkStatus,
-            kind: "dark-or-served",
-          }
-        : { content: "json", kind: "served" },
+      expect: { content: "json", kind: "served" },
       name,
       rewritable: true,
       url: `${PROD_BASE_URL}${API_PREFIX}${path}`,
@@ -476,15 +462,6 @@ export function judge(
     }
 
     return { detail: `${status} (expected 401/403)`, verdict: "FAIL" };
-  }
-
-  if (expect.kind === "dark-or-served" && status === expect.darkStatus) {
-    return body.includes(expect.darkCode)
-      ? { detail: `${status} dark (typed ${expect.darkCode} — env not wired)`, verdict: "PASS" }
-      : {
-          detail: `${status} without ${expect.darkCode} (expected the typed dark fault)`,
-          verdict: "FAIL",
-        };
   }
 
   if (expect.kind === "search-example") {

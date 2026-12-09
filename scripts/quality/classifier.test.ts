@@ -109,7 +109,7 @@ describe("dependency-closure classifier", () => {
   });
 
   test("tooling follows its web imports", () => {
-    expect(classifyPaths(["apps/web/scripts/derive-device-db.ts"]).packages).toContain(
+    expect(classifyPaths(["apps/web/scripts/post-deploy-probe.ts"]).packages).toContain(
       "@fluncle/tooling",
     );
   });
@@ -171,8 +171,6 @@ describe("dependency-closure classifier", () => {
       "cron-marker",
       "daily-retry-state",
       "database-admission-phase",
-      "device-db-derivation",
-      "device-mirror",
       "fluncle-healthcheck",
       "pipeline-watch-evaluate",
     ]) {

@@ -152,7 +152,6 @@ export type ContractObservation = {
       | "fifoViolations"
       | "fencingViolations"
       | "remoteFullCorpusScans"
-      | "repeatedProductionCorpusScans"
       | "uncontendedAcquisitionViolations",
       number
     >
@@ -415,7 +414,6 @@ function emptyCriteria(): Record<PerformanceCriterionCategory, PerformanceCriter
     warnings: [],
   });
   return {
-    "device-derivation": empty(),
     mutation: empty(),
     projection: empty(),
     queue: empty(),
