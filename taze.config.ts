@@ -54,11 +54,6 @@ const holds = [
 
 export const mobileHolds = [
   {
-    exclude: ["eslint@>=10"],
-    reason:
-      "eslint majors in apps/mobile because eslint-config-expo's plugin chain crashes under ESLint 10; rides the Expo SDK arc.",
-  },
-  {
     exclude: ["tailwindcss@>=4"],
     reason:
       "tailwindcss stays v3 in apps/mobile because NativeWind 4.x is built for Tailwind 3; its loose peer range lies. Never bump until NativeWind ships Tailwind 4 support.",
@@ -74,7 +69,6 @@ export const mobileHolds = [
       "@react-native-async-storage/async-storage",
       "@shopify/flash-list",
       "@shopify/react-native-skia",
-      "eslint-config-expo",
     ],
     reason:
       "Expo-pinned mobile deps route through the Expo SDK bump only (expo's bundledNativeModules.json is the authority, not the packages' own peer ranges; move them with `npx expo install --fix`).",
