@@ -263,6 +263,23 @@ test.describe("hubs — desktop", () => {
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "Compare sounds" })).toBeVisible();
   });
+
+  test("/artists Compare sounds keeps focus off itself on load and moves it only when toggled", async ({
+    page,
+  }) => {
+    await blockExternalRequests(page);
+    await hydrate(page, "/artists");
+
+    const compare = page.getByRole("button", { name: "Compare sounds" });
+
+    await expect(compare).not.toBeFocused();
+
+    await compare.click();
+    await expect(page.getByRole("button", { name: "Cancel" })).toBeFocused();
+
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("button", { name: "Compare sounds" })).toBeFocused();
+  });
 });
 
 test.describe("hubs — phone", () => {
