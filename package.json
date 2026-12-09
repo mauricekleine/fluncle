@@ -100,6 +100,7 @@
   "overrides": {
     "@cloudflare/config>zod": "catalog:",
     "@cloudflare/vite-plugin>ws": "8.23.0",
+    "@expo/cli>zod": "catalog:",
     "@remotion/renderer>ws": "8.23.0",
     "@remotion/studio>zod": "catalog:",
     "compression": "1.8.2",
@@ -120,6 +121,7 @@
   "// overrides": {
     "@cloudflare/config>zod": "Drop when @cloudflare/config requires Zod 4.6.6 or newer instead of pinning 4.4.3.",
     "@cloudflare/vite-plugin>ws": "Drop when @cloudflare/vite-plugin requires ws 8.23.0 or newer instead of pinning 8.21.0 (GHSA-37g9-w4hg-h9qr).",
+    "@expo/cli>zod": "Drop when @expo/cli requires Zod 4.6.6 or newer, or leaves Zod (SDK 57 does); its devtools plugin schemas use only APIs Zod 4 keeps (GHSA-mrhx-c7xc-m3w5).",
     "@remotion/renderer>ws": "Drop when @remotion/renderer requires ws 8.23.0 or newer instead of pinning 8.21.0 (GHSA-37g9-w4hg-h9qr).",
     "@remotion/studio>zod": "Drop when @remotion/studio requires Zod 4.6.6 or newer instead of pinning 4.4.3.",
     "compression": "Drop when Expo and React Native tooling require compression 1.8.2 or newer.",
