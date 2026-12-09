@@ -183,6 +183,11 @@ export default defineConfig({
         },
       },
     },
+    ssr: {
+      optimizeDeps: {
+        include: ["fumadocs-core/server"],
+      },
+    },
   },
 
   optimizeDeps: {
