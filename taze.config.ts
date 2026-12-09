@@ -21,9 +21,14 @@ const holds = [
       "The stable branch is mutable; refresh dtolnay/rust-toolchain digests explicitly after reviewing the branch changes.",
   },
   {
-    exclude: ["react@>=19.3.0", "react-dom@>=19.3.0"],
+    exclude: [
+      "react@>=19.3.0",
+      "react-dom@>=19.3.0",
+      "@types/react@>=19.3.0",
+      "@types/react-dom@>=19.3.0",
+    ],
     reason:
-      "react and react-dom stay on the 19.2 line because React Native 0.85's bundled Fabric renderer is built from React 19.2.3, so a React minor moves with the React Native / Expo SDK bump. Patches within 19.2 ride along, and scripts/react-version.test.ts keeps mobile's exact pin and the catalog on one hoisted copy.",
+      "react, react-dom and their type packages stay on the 19.2 line because React Native 0.85's bundled Fabric renderer is built from React 19.2.3, so a React minor moves with the React Native / Expo SDK bump. Patches within 19.2 ride along, and scripts/react-version.test.ts keeps mobile's exact pin and the catalog on one hoisted copy.",
   },
   {
     exclude: ["@resvg/resvg-wasm"],
