@@ -20,12 +20,9 @@ FROM oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a3
 
 FROM hermes-base AS sweep-bundles
 WORKDIR /build
-COPY apps/web/scripts/ apps/web/scripts/
-COPY apps/web/src/lib/ apps/web/src/lib/
+COPY apps/web/src/lib/server/db-dump.ts apps/web/src/lib/server/db-dump.ts
 COPY docs/agents/hermes/scripts/ docs/agents/hermes/scripts/
-RUN bun build --target=bun --external @libsql/client docs/agents/hermes/scripts/device-mirror.ts --outfile=/bundles/device-mirror.ts \
- && bun build --target=bun apps/web/scripts/derive-device-db.ts --outfile=/bundles/derive-device-db.ts \
- && bun build --target=bun docs/agents/hermes/scripts/backup-sweep.ts --outfile=/bundles/backup-sweep.ts
+RUN bun build --target=bun docs/agents/hermes/scripts/backup-sweep.ts --outfile=/bundles/backup-sweep.ts
 
 FROM hermes-base
 
@@ -275,21 +272,12 @@ RUN arch="$(uname -m)" \
 # baked here too.
 # World-readable + exec so the non-root hermes user runs them.
 COPY docs/agents/hermes/scripts/ /opt/hermes-scripts/
-COPY --from=sweep-bundles /bundles/device-mirror.ts /bundles/backup-sweep.ts /opt/hermes-scripts/
-COPY --from=sweep-bundles /bundles/derive-device-db.ts /opt/hermes-device/apps/web/scripts/derive-device-db.ts
-ENV DEVICE_DERIVE_SCRIPT=/opt/hermes-device/apps/web/scripts/derive-device-db.ts
+COPY --from=sweep-bundles /bundles/backup-sweep.ts /opt/hermes-scripts/
 RUN rm -f /opt/hermes-scripts/*.test.ts \
           /opt/hermes-scripts/bunfig.toml \
           /opt/hermes-scripts/clip-drip-sweep.sh \
  && chmod -R a+rX /opt/hermes-scripts \
  && chmod +x /opt/hermes-scripts/*.sh /opt/hermes-scripts/*.py
-
-# The device mirror's ONE production-corpus read is an @libsql/client embedded-replica sync.
-# Pin the exact runtime package already locked by the monorepo; install it beside the baked script
-# so Bun resolves the native Linux libSQL binding without shipping the web workspace's dependency
-# tree. No runtime install or network fetch is permitted on a timer tick.
-RUN bun add --cwd /opt/hermes-scripts --no-save --exact @libsql/client@0.17.4 \
-  && chmod -R a+rX /opt/hermes-scripts/node_modules
 
 # Oxanium SemiBold for the Fluncle Studio clip cut — the COORDINATE face. The `admin clips
 # cut` brand frame draws the `fluncle://<logId>` coordinate in Oxanium (DESIGN.md "One

@@ -401,7 +401,6 @@ describe("the installer enables every timer and skips only templates and dormant
       .filter((entry) => entry.dormant)
       .flatMap((entry) => entry.timers.map((timer) => ({ dir: entry.dir, timer })));
 
-    expect(dormantTimers.map((entry) => entry.timer)).toContain("fluncle-device-mirror.timer");
     for (const { dir, timer } of dormantTimers) {
       expect(plan.timers.has(timer)).toBe(false);
       expect(plan.dormantTimers.has(timer)).toBe(true);

@@ -6,24 +6,10 @@ export const ARTIFACT_SNAPSHOT_API_MAX_LIMIT = 200;
 export const ARTIFACT_COMPACTION_API_MAX_LIMIT = 1_000;
 
 export const ARTIFACT_SUPPORTED_CONTRACTS = [
-  { formatVersion: 1, stream: "device.album", streamVersion: 1 },
-  { formatVersion: 1, stream: "device.artist", streamVersion: 1 },
-  { formatVersion: 1, stream: "device.finding", streamVersion: 1 },
-  { formatVersion: 1, stream: "device.label", streamVersion: 1 },
-  { formatVersion: 1, stream: "device.track", streamVersion: 1 },
-  { formatVersion: 1, stream: "device.track-artist", streamVersion: 1 },
   { formatVersion: 1, stream: "sonar.track", streamVersion: 1 },
 ] as const;
 
-export const ArtifactStreamSchema = z.enum([
-  "device.album",
-  "device.artist",
-  "device.finding",
-  "device.label",
-  "device.track",
-  "device.track-artist",
-  "sonar.track",
-]);
+export const ArtifactStreamSchema = z.enum(["sonar.track"]);
 
 export type ArtifactStream = z.infer<typeof ArtifactStreamSchema>;
 

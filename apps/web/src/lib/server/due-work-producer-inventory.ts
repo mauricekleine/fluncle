@@ -654,41 +654,7 @@ export const DUE_WORK_REVIEWED_NONPRODUCER_WRITERS = [
       "scripts/bench-tracks-hub.ts:insert:artists:20a31d2b",
     ],
   },
-  {
-    disposition: "serialization",
-    file: "scripts/derive-device-db.ts",
-    rationale: "Serializes rows into a derived device database and never mutates application data.",
-    sites: ["scripts/derive-device-db.ts:insert:dynamic:eb0180a3"],
-  },
-  {
-    disposition: "serialization",
-    file: "scripts/lib/device-db-derivation.ts",
-    rationale:
-      "Builds insert statements for an isolated device database, not the application database.",
-    sites: ["scripts/lib/device-db-derivation.ts:insert:dynamic:0540082e"],
-  },
   anchorWorklistFixtureWriter,
-  {
-    disposition: "test-fixture",
-    file: "scripts/db-performance/device-resources.ts",
-    rationale:
-      "Builds and mutates an invocation-local Bun SQLite source solely for the local device resource harness.",
-    sites: [
-      "scripts/db-performance/device-resources.ts:insert:artists:8c220465",
-      "scripts/db-performance/device-resources.ts:insert:labels:73281f1c",
-      "scripts/db-performance/device-resources.ts:insert:albums:cb1fa531",
-      "scripts/db-performance/device-resources.ts:insert:tracks:65a7061c",
-      "scripts/db-performance/device-resources.ts:insert:findings:ccca5fec",
-      "scripts/db-performance/device-resources.ts:insert:track_artists:3bdb1b0a",
-      "scripts/db-performance/device-resources.ts:insert:track_embeddings:0de18a74",
-      "scripts/db-performance/device-resources.ts:update:tracks:179ebf86",
-      "scripts/db-performance/device-resources.ts:update:artists:d308ffbd",
-      "scripts/db-performance/device-resources.ts:update:labels:d2daaa7a",
-      "scripts/db-performance/device-resources.ts:update:albums:03154759",
-      "scripts/db-performance/device-resources.ts:delete:track_artists:ad3d8353",
-      "scripts/db-performance/device-resources.ts:insert:track_artists:dbc0406d",
-    ],
-  },
   {
     disposition: "test-fixture",
     file: "scripts/db-performance/artifact-transactions.ts",
@@ -915,12 +881,6 @@ export const GOAL_D_REVIEWED_NONPROJECTION_WRITERS = [
     sites: ["scripts/backfill-anchor-reviews.ts:update:tracks:6e9eee3b"],
   },
   {
-    disposition: "serialization",
-    file: "scripts/derive-device-db.ts",
-    rationale: "Writes an isolated derived device database, not application source truth.",
-    sites: ["scripts/derive-device-db.ts:insert:dynamic:eb0180a3"],
-  },
-  {
     disposition: "derived-projection-write",
     file: "scripts/backfill-label-name-folds.ts",
     rationale:
@@ -974,21 +934,6 @@ export const GOAL_D_REVIEWED_NONPROJECTION_WRITERS = [
   anchorWorklistFixtureWriter,
   {
     disposition: "test-fixture",
-    file: "scripts/db-performance/device-resources.ts",
-    rationale: "Builds and mutates an invocation-local Bun SQLite source only.",
-    sites: [
-      "scripts/db-performance/device-resources.ts:insert:labels:73281f1c",
-      "scripts/db-performance/device-resources.ts:insert:tracks:65a7061c",
-      "scripts/db-performance/device-resources.ts:insert:findings:ccca5fec",
-      "scripts/db-performance/device-resources.ts:insert:track_artists:3bdb1b0a",
-      "scripts/db-performance/device-resources.ts:update:tracks:179ebf86",
-      "scripts/db-performance/device-resources.ts:update:labels:d2daaa7a",
-      "scripts/db-performance/device-resources.ts:delete:track_artists:ad3d8353",
-      "scripts/db-performance/device-resources.ts:insert:track_artists:dbc0406d",
-    ],
-  },
-  {
-    disposition: "test-fixture",
     file: "scripts/db-performance/artifact-transactions.ts",
     rationale: "Seeds an invocation-local libSQL source only.",
     sites: [
@@ -1012,11 +957,5 @@ export const GOAL_D_REVIEWED_NONPROJECTION_WRITERS = [
       "scripts/lib/scale-seed.ts:insert:crawl_frontier:574e0cf1",
       "scripts/lib/scale-seed.ts:update:labels:290f2b0e",
     ],
-  },
-  {
-    disposition: "serialization",
-    file: "scripts/lib/device-db-derivation.ts",
-    rationale: "Builds SQL for an isolated derived device database only.",
-    sites: ["scripts/lib/device-db-derivation.ts:insert:dynamic:0540082e"],
   },
 ] as const satisfies readonly GoalDReviewedWriterEntry[];

@@ -474,7 +474,7 @@ describe("artifact producer registry and immutable sequence", () => {
     });
     await insertRawArtifactChangeRow({
       revision: 90,
-      stream: "device.track",
+      stream: "foreign.track",
       streamVersion: 1,
       subjectId: "track:isolated",
       subjectType: "track",
@@ -534,7 +534,7 @@ describe("artifact producer registry and immutable sequence", () => {
 
     await insertRawArtifactChangeRow({
       revision: 90,
-      stream: "device.track",
+      stream: "foreign.track",
       streamVersion: 99,
       subjectId: "track:isolated",
       subjectType: "track",
@@ -626,38 +626,6 @@ describe("artifact producer registry and immutable sequence", () => {
         sonarChange(3, { operation: "delete", payload: {}, payloadBlob: vectorBytes(3) }),
       ),
     ).rejects.toThrow(/cannot carry a vector/);
-  });
-
-  it("validates complete device rows and canonical composite tombstone subjects", () => {
-    const trackArtist = {
-      artist_id: "artist:a",
-      position: 1,
-      role: null,
-      track_id: "track:a",
-    };
-    const subjectId = canonicalArtifactJson(["track:a", "artist:a"]);
-    const statement = buildArtifactChangeInsertStatement({
-      ...artifactContract("device.track-artist"),
-      operation: "upsert",
-      payload: trackArtist,
-      producer: "device-test",
-      revision: 1,
-      subjectId,
-      subjectType: "track_artist",
-    });
-
-    expect(statement).toMatchObject({ args: expect.arrayContaining([subjectId]) });
-    expect(() =>
-      buildArtifactChangeInsertStatement({
-        ...artifactContract("device.track-artist"),
-        operation: "delete",
-        payload: { artist_id: "artist:a", track_id: "track:a" },
-        producer: "device-test",
-        revision: 2,
-        subjectId: "track:a",
-        subjectType: "track_artist",
-      }),
-    ).toThrow(/does not match/);
   });
 });
 
@@ -815,17 +783,27 @@ describe("artifact source snapshots and rebuild lifecycle", () => {
     expect(changes.events[0]?.payloadBlobBase64).toBe(artifactBytesToBase64(blob));
   });
 
-  it("pages deterministic device snapshots from the same registered allowlist", async () => {
+  it("pages deterministic snapshots in subject order across rebuild checkpoints", async () => {
     await seedTrack(db, { logId: "001.A.AA", trackId: "track:b" });
     await seedTrack(db, { logId: "001.A.AB", trackId: "track:a" });
+    await seedEmbedding(
+      db,
+      "track:a",
+      Array.from({ length: 1024 }, () => 0),
+    );
+    await seedEmbedding(
+      db,
+      "track:b",
+      Array.from({ length: 1024 }, () => 0),
+    );
     await registerArtifactConsumer(db, {
-      consumerId: "device-builder",
-      contracts: [artifactContract("device.track")],
+      consumerId: "paging-builder",
+      contracts: [artifactContract("sonar.track")],
     });
     const first = await listArtifactSnapshot(db, {
-      consumerId: "device-builder",
+      consumerId: "paging-builder",
       limit: 1,
-      stream: "device.track",
+      stream: "sonar.track",
       streamVersion: 1,
     });
 
@@ -837,18 +815,18 @@ describe("artifact source snapshots and rebuild lifecycle", () => {
 
     await checkpointArtifactRebuild(db, {
       consumerDigest: first.sourceDigest,
-      consumerId: "device-builder",
+      consumerId: "paging-builder",
       consumerItemCount: 1,
       generation: first.generation,
       pageDigest: first.pageDigest,
       pageLimit: 1,
-      stream: "device.track",
+      stream: "sonar.track",
       streamVersion: 1,
     });
     const second = await listArtifactSnapshot(db, {
-      consumerId: "device-builder",
+      consumerId: "paging-builder",
       limit: 1,
-      stream: "device.track",
+      stream: "sonar.track",
       streamVersion: 1,
     });
 
@@ -858,13 +836,18 @@ describe("artifact source snapshots and rebuild lifecycle", () => {
 
   it("rejects stale snapshot acknowledgements and activates only complete matching rebuilds", async () => {
     await seedTrack(db, { logId: "001.A.AA", trackId: "track:a" });
+    await seedEmbedding(
+      db,
+      "track:a",
+      Array.from({ length: 1024 }, () => 0),
+    );
     const status = await registerArtifactConsumer(db, {
       consumerId: "crashy-builder",
-      contracts: [artifactContract("device.track")],
+      contracts: [artifactContract("sonar.track")],
     });
     const page = await listArtifactSnapshot(db, {
       consumerId: "crashy-builder",
-      stream: "device.track",
+      stream: "sonar.track",
       streamVersion: 1,
     });
 
@@ -877,7 +860,7 @@ describe("artifact source snapshots and rebuild lifecycle", () => {
         generation: `${page.generation}:stale`,
         pageDigest: page.pageDigest,
         pageLimit: ARTIFACT_SNAPSHOT_MAX_LIMIT,
-        stream: "device.track",
+        stream: "sonar.track",
         streamVersion: 1,
       }),
     ).rejects.toThrow(/generation is stale/);
@@ -889,7 +872,7 @@ describe("artifact source snapshots and rebuild lifecycle", () => {
         generation: page.generation,
         pageDigest: "0".repeat(64),
         pageLimit: ARTIFACT_SNAPSHOT_MAX_LIMIT,
-        stream: "device.track",
+        stream: "sonar.track",
         streamVersion: 1,
       }),
     ).rejects.toThrow(/does not match exact source bytes/);
@@ -901,7 +884,7 @@ describe("artifact source snapshots and rebuild lifecycle", () => {
       generation: page.generation,
       pageDigest: page.pageDigest,
       pageLimit: ARTIFACT_SNAPSHOT_MAX_LIMIT,
-      stream: "device.track",
+      stream: "sonar.track",
       streamVersion: 1,
     });
     const active = await activateArtifactConsumer(db, "crashy-builder");

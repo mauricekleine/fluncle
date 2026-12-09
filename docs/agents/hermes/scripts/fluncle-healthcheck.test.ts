@@ -394,7 +394,7 @@ describe("judgeCron — the marker's body", () => {
     expect(cronCheck(CRON, judgeCron(CRON, dir)).status).toBe("ok");
   });
 
-  test.each(["anchor", "device-mirror"])(
+  test.each(["anchor"])(
     "%s reports an hourly admission yield as incomplete with database backpressure",
     (job) => {
       const cron = { cadenceMs: 60 * 60_000, match: job, service: `cron.${job}` };

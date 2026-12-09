@@ -1324,25 +1324,6 @@ export const SURFACES: readonly Surface[] = [
     weights: { status: "hidden" },
   },
   {
-    dormant:
-      "the iOS app has no users, and the mirror's embedded-replica sync of the main database halves the primary's write capacity while it runs",
-    exposedContent: [
-      "mirror the anchored, explicitly allowlisted public catalogue into the shared read-only device replica",
-    ],
-    kind: "cron",
-    name: "cron.device-mirror",
-    operatorNotes:
-      "DORMANT: parked by docs/agents/hermes/device-mirror-timer/DORMANT, which keeps the installer from enabling its timer and keeps the healthcheck, /status, and the run-ledger roster from expecting it; revival steps are in that directory's README. When live: hourly, run by a host systemd timer (docs/agents/hermes/device-mirror-timer/). Explicitly synchronizes one restart-safe local embedded replica, materializes the anchored track IDs once, derives and validates one allowlisted generation locally, then stages bounded changes and atomically cuts the complete verified generation into the shared device database. Sync, derivation, upload, validation, or cutover failure leaves the previous generation visible; rebuilding the target database remains forbidden because it would reset the libSQL replication log and force every device to bootstrap again. A schema-version mismatch stops for an operator migration. Zero LLM tokens. Source: docs/agents/hermes/scripts/device-mirror.*.",
-    probeConfig: {
-      cadenceMs: 60 * MINUTE_MS,
-      cronName: "fluncle-device-mirror",
-      kind: "cron",
-    },
-    statusDescription: "keeps the offline catalogue replica in step",
-    title: "Device catalogue mirror",
-    weights: { status: "hidden" },
-  },
-  {
     command: "fluncle admin frontier refresh",
     exposedContent: [
       "re-mirror every crew member's Fluncle's Frontier playlist from their current recommendations",

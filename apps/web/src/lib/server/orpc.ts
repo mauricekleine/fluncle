@@ -69,7 +69,6 @@ import { mixtapesHandlers } from "./orpc/mixtapes";
 import { newsletterHandlers } from "./orpc/newsletter";
 import { radioHandlers } from "./orpc/radio";
 import { reachHandlers } from "./orpc/reach";
-import { replicaHandlers } from "./orpc/replica";
 import { searchHandlers } from "./orpc/search";
 import { storiesHandlers } from "./orpc/stories";
 import { submissionsHandlers } from "./orpc/submissions";
@@ -139,7 +138,6 @@ export const router = os.use(dueWorkMaintenancePendingMiddleware).router({
   ...newsletterHandlers(os),
   ...radioHandlers(os),
   ...reachHandlers(os),
-  ...replicaHandlers(os),
   ...searchHandlers(os),
   ...storiesHandlers(os),
   ...submissionsHandlers(os),
@@ -192,7 +190,6 @@ const NO_STORE_SUFFIXES = new Set([
   "/admin/vectors/tracks/serving",
   "/follow-digest/follows",
   "/health",
-  "/replica/token",
 ]);
 const NO_STORE_SUFFIX_PATTERNS = [/^\/admin\/tracks\/[^/]+\/capture\/(?:prepare|authorize)$/];
 

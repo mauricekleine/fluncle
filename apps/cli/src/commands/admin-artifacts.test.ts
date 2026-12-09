@@ -74,22 +74,22 @@ describe("artifact consumer HTTP transport", () => {
     await listArtifactSnapshotCommand({
       consumerId: "goal-g",
       limit: 200,
-      stream: "device.track-artist",
+      stream: "sonar.track",
       streamVersion: 1,
     });
     await checkpointArtifactRebuildCommand({
       consumerDigest: "a".repeat(64),
       consumerId: "goal-g",
       consumerItemCount: 9,
-      generation: "1:device.track-artist:1:1:0",
+      generation: "1:sonar.track:1:1:0",
       pageDigest: "b".repeat(64),
       pageLimit: 200,
-      stream: "device.track-artist",
+      stream: "sonar.track",
       streamVersion: 1,
     });
 
     expect(gets).toEqual([
-      "/api/v1/admin/artifacts/snapshots?consumerId=goal-g&limit=200&stream=device.track-artist&streamVersion=1",
+      "/api/v1/admin/artifacts/snapshots?consumerId=goal-g&limit=200&stream=sonar.track&streamVersion=1",
     ]);
     expect(posts).toEqual([
       {
@@ -97,13 +97,13 @@ describe("artifact consumer HTTP transport", () => {
           consumerDigest: "a".repeat(64),
           consumerId: "goal-g",
           consumerItemCount: 9,
-          generation: "1:device.track-artist:1:1:0",
+          generation: "1:sonar.track:1:1:0",
           pageDigest: "b".repeat(64),
           pageLimit: 200,
-          stream: "device.track-artist",
+          stream: "sonar.track",
           streamVersion: 1,
         },
-        path: "/api/v1/admin/artifacts/consumers/goal-g/rebuilds/device.track-artist/checkpoint",
+        path: "/api/v1/admin/artifacts/consumers/goal-g/rebuilds/sonar.track/checkpoint",
       },
     ]);
   });
@@ -141,9 +141,8 @@ describe("artifact consumer HTTP transport", () => {
 
 describe("artifact CLI boundary", () => {
   test("accepts only exact registered contracts and unique declarations", () => {
-    expect(parseArtifactContracts(["sonar.track@1/1", "device.track@1/1"])).toEqual([
+    expect(parseArtifactContracts(["sonar.track@1/1"])).toEqual([
       { formatVersion: 1, stream: "sonar.track", streamVersion: 1 },
-      { formatVersion: 1, stream: "device.track", streamVersion: 1 },
     ]);
     expect(() => parseArtifactContracts(["sonar.track@2/1"])).toThrow(
       "Unsupported artifact contract",
@@ -152,7 +151,7 @@ describe("artifact CLI boundary", () => {
       "must be unique",
     );
     expect(() => parseArtifactContracts([])).toThrow("At least one --contract");
-    expect(parseArtifactStream("device.track-artist")).toBe("device.track-artist");
+    expect(parseArtifactStream("sonar.track")).toBe("sonar.track");
     expect(() => parseArtifactStream("future.track")).toThrow("Unsupported artifact stream");
   });
 

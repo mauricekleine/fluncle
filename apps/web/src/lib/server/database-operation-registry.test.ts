@@ -81,11 +81,7 @@ const EXPECTED_WRITE_OPERATION_IDS = [
   "track.note",
   "track.observe",
 ] as const;
-const EXPECTED_MUTATING_OPERATION_IDS = [
-  ...EXPECTED_WRITE_OPERATION_IDS,
-  "device.mirror",
-  "sonar.service",
-] as const;
+const EXPECTED_MUTATING_OPERATION_IDS = [...EXPECTED_WRITE_OPERATION_IDS, "sonar.service"] as const;
 const EXPECTED_MUTATION_POLICY_IDS = [
   ...EXPECTED_MUTATING_OPERATION_IDS,
   "due-work.queue-maintenance",
@@ -489,11 +485,7 @@ function explicitMutationTarget(
     return null;
   }
 
-  return value.value === "derived-local" ||
-    value.value === "derived-remote" ||
-    value.value === "primary"
-    ? value.value
-    : undefined;
+  return value.value === "derived-local" || value.value === "primary" ? value.value : undefined;
 }
 
 describe("database operation registry", () => {
@@ -1165,27 +1157,6 @@ describe("database operation registry", () => {
     });
     expect(reconcile?.mutationDisposition.kind).toBe("replay-safe-idempotent");
     expect(Number(retries?.[1])).toBe(reconcile?.admissionShape?.yieldRetries);
-  });
-
-  it("separates device mirror primary reads from its derived remote mutation", () => {
-    const operation = DATABASE_OPERATION_REGISTRY.find(
-      (candidate) => candidate.operationId === "device.mirror",
-    );
-    const source = readFileSync(join(REPO_ROOT, `${SCRIPTS}/device-mirror.ts`), "utf8");
-
-    expect(operation?.accessClass).toBe("heavy-read");
-    expect(operation?.mutationTarget).toBe("derived-remote");
-    expect(operation?.mutationDisposition.kind).toBe("replay-safe-idempotent");
-    expect(operation?.admissionShape).toMatchObject({
-      phaseSource: `${SCRIPTS}/device-mirror.ts`,
-      shape: "phased",
-      yieldRetries: 0,
-    });
-    expect(resolveDatabaseOperationOwner("fluncle-device-mirror")?.accessClass).toBe("heavy-read");
-    expect(source).toContain('const sourceUrl = requiredEnv("TURSO_DATABASE_URL")');
-    expect(source).toContain('const targetUrl = requiredEnv("DEVICE_TURSO_DATABASE_URL")');
-    expect(source).toContain("sync = await client.sync()");
-    expect(source).toContain('await target.batch(statements, "write")');
   });
 
   it("admits only the label-outlier writes, never its paged input reads", () => {

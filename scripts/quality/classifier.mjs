@@ -49,8 +49,6 @@ const WEB_HERMES_MODULES = new Set(
     "cron-marker.ts",
     "daily-retry-state.ts",
     "database-admission-phase.ts",
-    "device-db-derivation.ts",
-    "device-mirror.ts",
     "fluncle-healthcheck.ts",
     "pipeline-watch-evaluate.ts",
   ].map((name) => `docs/agents/hermes/scripts/${name}`),

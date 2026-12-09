@@ -19,7 +19,7 @@ export type OperationMutationDisposition =
   | (OperationMutationDispositionDetails & { kind: "replay-safe-idempotent" });
 export type OperationTriggerKind = "cli" | "direct-database" | "no-database" | "worker-endpoint";
 
-export type DatabaseMutationTarget = "derived-local" | "derived-remote" | "primary";
+export type DatabaseMutationTarget = "derived-local" | "primary";
 
 export type DatabaseAdmissionMode = "control-plane-exempt" | "not-applicable" | "required";
 
@@ -234,11 +234,6 @@ export const DATABASE_ADMISSION_SHAPES: Readonly<Record<string, DatabaseAdmissio
   "database.backup": wholeLifetime(
     "The heavy database export must retain one read lease for its complete consistent snapshot.",
   ),
-  "device.mirror": phased(
-    "docs/agents/hermes/scripts/device-mirror.ts",
-    "The primary source sync takes one admitted phase; derived-target reads and publication use a separate database without the primary coordinator lease.",
-    0,
-  ),
   "email.follow-digest": wholeLifetime(
     "The bounded send walks recipients and writes delivery state after the external email call.",
   ),
@@ -450,12 +445,6 @@ export const DATABASE_MUTATION_POLICIES = {
     kind: "deliberately-non-replayable",
     rationale: "Cut and render artifacts are created outside the database transaction.",
     reconciliation: "Inspect one clip's state and owned output artifact before recutting it.",
-  },
-  "device.mirror": {
-    evidenceSource: "docs/agents/hermes/scripts/device-mirror.ts",
-    kind: "replay-safe-idempotent",
-    rationale: "The source-to-device diff is a convergence operation over stable device identity.",
-    reconciliation: "Compare the bounded device state with its source before rerunning the diff.",
   },
   "due-work.queue-maintenance": {
     evidenceSource: "apps/web/src/lib/server/due-work-cutover.ts",
@@ -708,7 +697,6 @@ export const TRIGGER_MUTATION_POLICY_IDS = {
   "catalogue.verify-captures.queue": "due-work.queue-maintenance",
   "catalogue.verify-captures.write": "catalogue.verify-captures",
   "clips.cut": "clips.studio",
-  "device.mirror": "device.mirror",
   "email.follow-digest": "email.follow-digest",
   "frontier.refresh": "frontier.refresh",
   "galaxies.map.write": "galaxies.cluster",
@@ -1802,27 +1790,6 @@ export const DATABASE_OPERATION_REGISTRY: readonly RecurringDatabaseOperation[] 
       ),
     ],
     wrapperSource: `${SCRIPTS}/demand-sweep.sh`,
-  }),
-  defineOperation({
-    accessClass: "heavy-read",
-    cadence: every("23min", "1h"),
-    directory: "device-mirror-timer",
-    heavy: true,
-    mutationTarget: "derived-remote",
-    operationId: "device.mirror",
-    service: "fluncle-device-mirror.service",
-    telemetryUnit: "device-mirror",
-    timer: "fluncle-device-mirror.timer",
-    triggers: [
-      direct(
-        "device.mirror",
-        "heavy-read",
-        "diff the source database into the device mirror database",
-        `${SCRIPTS}/device-mirror.ts`,
-        { mutationTarget: "derived-remote" },
-      ),
-    ],
-    wrapperSource: `${SCRIPTS}/device-mirror.sh`,
   }),
   defineOperation({
     accessClass: "write",

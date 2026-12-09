@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { materializeSelectedTrackIdsSql, selectDeviceRowsSql } from "../lib/device-db-derivation";
 import {
   type ContractContext,
   type ContractExecution,
@@ -11,7 +10,6 @@ import {
 
 export const FINAL_PROOF_CONTRACT_IDS = [
   "admission.fenced-fifo",
-  "device-derivation.atomic-generation",
   "mutation.receipt-ambiguity",
   "sonar-refresh.local-replica-delta",
 ] as const;
@@ -602,148 +600,6 @@ export function simulateSonarConvergence(
   };
 }
 
-export type DeviceTraceStep = {
-  generation: number;
-  kind:
-    | "atomic-publish"
-    | "consumer-read"
-    | "local-derivation-scan"
-    | "production-corpus-scan"
-    | "replica-sync"
-    | "validate-generation";
-  rows?: number;
-};
-
-export type DeviceConvergenceReport = {
-  atomicityViolations: number;
-  atomicPublishes: number;
-  convergenceFailures: number;
-  latestGeneration: number;
-  localReplicaScans: number;
-  productionCorpusScans: number;
-  publishedGeneration: number;
-  repeatedProductionCorpusScans: number;
-  replicaSyncs: number;
-  violations: string[];
-};
-
-const DEFAULT_DEVICE_TRACE: readonly DeviceTraceStep[] = [
-  { generation: 1, kind: "replica-sync" },
-  { generation: 1, kind: "local-derivation-scan", rows: 3 },
-  { generation: 1, kind: "validate-generation" },
-  { generation: 1, kind: "atomic-publish" },
-  { generation: 1, kind: "consumer-read" },
-  { generation: 2, kind: "replica-sync" },
-  { generation: 2, kind: "local-derivation-scan", rows: 4 },
-  { generation: 2, kind: "validate-generation" },
-  { generation: 2, kind: "atomic-publish" },
-  { generation: 2, kind: "consumer-read" },
-];
-
-export function simulateDeviceConvergence(
-  trace: readonly DeviceTraceStep[] = DEFAULT_DEVICE_TRACE,
-): DeviceConvergenceReport {
-  const violations: string[] = [];
-  const validated = new Set<number>();
-  let activeGeneration = 0;
-  let latestGeneration = 0;
-  let localReplicaScans = 0;
-  let productionCorpusScans = 0;
-  let replicaSyncs = 0;
-  let atomicPublishes = 0;
-  let atomicityViolations = 0;
-  let convergenceFailures = 0;
-
-  if (trace.length === 0 || trace.length > 100) {
-    violations.push("device derivation trace is outside its bounded proof range");
-    convergenceFailures += 1;
-  }
-
-  for (const step of trace) {
-    if (
-      typeof step !== "object" ||
-      step === null ||
-      ![
-        "atomic-publish",
-        "consumer-read",
-        "local-derivation-scan",
-        "production-corpus-scan",
-        "replica-sync",
-        "validate-generation",
-      ].includes(step.kind)
-    ) {
-      violations.push("device derivation trace step is malformed");
-      convergenceFailures += 1;
-      continue;
-    }
-    if (!Number.isSafeInteger(step.generation) || step.generation < 1) {
-      violations.push("device generation is malformed");
-      convergenceFailures += 1;
-      continue;
-    }
-    latestGeneration = Math.max(latestGeneration, step.generation);
-
-    if (step.kind === "replica-sync") {
-      replicaSyncs += 1;
-    }
-    if (step.kind === "local-derivation-scan") {
-      localReplicaScans += 1;
-      if (!Number.isSafeInteger(step.rows) || (step.rows ?? 0) < 0 || (step.rows ?? 0) > 100_000) {
-        violations.push("device local derivation scan exceeded its bounded row page");
-        convergenceFailures += 1;
-      }
-    }
-    if (step.kind === "production-corpus-scan") {
-      productionCorpusScans += 1;
-      if (step.generation <= latestGeneration) {
-        convergenceFailures += 1;
-        violations.push("device derivation scanned the production corpus after replica sync");
-      }
-    }
-    if (step.kind === "validate-generation") {
-      validated.add(step.generation);
-    }
-    if (step.kind === "atomic-publish") {
-      if (!validated.has(step.generation)) {
-        atomicityViolations += 1;
-        violations.push("device generation was published before validation");
-      }
-      if (step.generation < activeGeneration) {
-        atomicityViolations += 1;
-        violations.push("device generation moved backwards");
-      }
-      activeGeneration = step.generation;
-      atomicPublishes += 1;
-    }
-    if (step.kind === "consumer-read" && activeGeneration !== step.generation) {
-      convergenceFailures += 1;
-      violations.push("device consumer read a generation other than the atomically published one");
-    }
-  }
-
-  const repeatedProductionCorpusScans = productionCorpusScans;
-  if (replicaSyncs === 0 || atomicPublishes === 0 || activeGeneration !== latestGeneration) {
-    convergenceFailures += 1;
-    violations.push("device artifact did not converge on the latest local replica generation");
-  }
-  if (repeatedProductionCorpusScans > 0) {
-    violations.push(`repeated production-corpus scans: ${repeatedProductionCorpusScans}`);
-  }
-
-  return {
-    atomicPublishes,
-    atomicityViolations,
-    convergenceFailures,
-    latestGeneration,
-    localReplicaScans,
-    productionCorpusScans,
-    publishedGeneration: activeGeneration,
-    repeatedProductionCorpusScans,
-    replicaSyncs,
-    violations,
-  };
-}
-
 export type AssertionReport = { checks: number; failures: string[] };
 
 function assertionReport(): AssertionReport {
@@ -902,76 +758,8 @@ export function checkSonarArchitecture(
   return report;
 }
 
-export function checkDeviceArchitecture(
-  runnerSource: string,
-  derivationSource: string,
-): AssertionReport {
-  const report = assertionReport();
-  for (const [label, text] of [
-    ["device stable source check", "await assertStableSource(args.source);"],
-    ["device source watermark", "const sourceWatermark = await sha256File(args.source);"],
-    ["device temporary generation", "const temporaryOut = `${args.out}.tmp`;"],
-    ["device transactional copy", "const copy = output.transaction(() => {"],
-    ["device immediate copy", "copy.immediate();"],
-    ["device artifact validation", "const validation = await validateDeviceArtifact(temporaryOut,"],
-    [
-      "device post-copy watermark",
-      "const sourceWatermarkAfterDerivation = await sha256File(args.source);",
-    ],
-    ["device source mutation guard", "if (sourceWatermarkAfterDerivation !== sourceWatermark)"],
-    ["device atomic publish call", "await publish(temporaryOut, args.out);"],
-    ["device selected-id materialization", "materializeSelectedTrackIdsSql"],
-    ["device ordered row selection", "selectDeviceRowsSql"],
-    [
-      "device temporary source attach",
-      'output.query("ATTACH DATABASE ? AS source").run(args.source);',
-    ],
-    ["device temporary source detach", 'output.run("DETACH DATABASE source");'],
-    ["device fsynced rename", "await rename(temporaryPath, destinationPath);"],
-  ] as const) {
-    requireText(report, `${runnerSource}\n${derivationSource}`, label, text);
-  }
-  forbidPattern(
-    report,
-    runnerSource,
-    "device publication unlinks destination before rename",
-    /rm\(args\.out/,
-  );
-
-  const selectedSql = materializeSelectedTrackIdsSql("anchored", "1 = 1");
-  const trackSql = selectDeviceRowsSql("tracks", "anchored");
-  requireText(
-    report,
-    selectedSql.join("\n"),
-    "device selection does not create a temp relation",
-    "CREATE TEMP TABLE",
-  );
-  requireText(
-    report,
-    selectedSql.join("\n"),
-    "device selection does not materialize selected IDs",
-    "device_selected_track_ids",
-  );
-  requireText(
-    report,
-    trackSql,
-    "device track copy is not joined to selected IDs",
-    "device_selected_track_ids",
-  );
-  requireText(report, trackSql, "device track copy is not deterministically ordered", "ORDER BY");
-  forbidPattern(
-    report,
-    trackSql,
-    "device track projection leaks embedding columns",
-    /embedding_blob/i,
-  );
-  return report;
-}
-
 type FinalProofSourceBundle = {
   admission: string;
-  deviceDerivation: string;
-  deviceRunner: string;
   operationRegistry: string;
   receipt: string;
   sonarConsumer: string;
@@ -981,8 +769,6 @@ type FinalProofSourceBundle = {
 
 const SOURCE_PATHS = {
   admission: join(import.meta.dirname, "../../src/lib/server/database-admission.ts"),
-  deviceDerivation: join(import.meta.dirname, "../lib/device-db-derivation.ts"),
-  deviceRunner: join(import.meta.dirname, "../derive-device-db.ts"),
   operationRegistry: join(
     import.meta.dirname,
     "../../src/lib/server/database-operation-registry.ts",
@@ -1019,7 +805,6 @@ export async function finalProofArchitectureEvidence(): Promise<{
         checkAdmissionArchitecture(source.admission, source.operationRegistry),
         checkReceiptArchitecture(source.receipt),
         checkSonarArchitecture(source.sonarReplica, source.sonarConsumer, source.sonarState),
-        checkDeviceArchitecture(source.deviceRunner, source.deviceDerivation),
       ];
       return {
         checks: reports.reduce((sum, report) => sum + report.checks, 0),
@@ -1206,54 +991,6 @@ function validateSonarProof(execution: ContractExecution): readonly string[] {
   return failures;
 }
 
-async function executeDeviceProof(context: ContractContext): Promise<ContractExecution> {
-  const startedAt = context.now();
-  const simulation = simulateDeviceConvergence();
-  const architecture = await finalProofArchitectureEvidence();
-
-  return proofExecution(
-    context,
-    startedAt,
-    sourceShapeModelMetadata(context, {
-      architectureChecks: architecture.checks,
-      architectureFailures: architecture.failures.length,
-      architecturePassed: architecture.failures.length === 0,
-      atomicPublishes: simulation.atomicPublishes,
-      atomicityViolations: simulation.atomicityViolations,
-      converged: simulation.convergenceFailures === 0,
-      latestGeneration: simulation.latestGeneration,
-      localReplicaScans: simulation.localReplicaScans,
-      productionCorpusScans: simulation.productionCorpusScans,
-      publishedGeneration: simulation.publishedGeneration,
-      repeatedProductionCorpusScans: simulation.repeatedProductionCorpusScans,
-      replicaSyncs: simulation.replicaSyncs,
-      violationCount: simulation.violations.length,
-    }),
-    {
-      architectureFailures: architecture.failures.length,
-      atomicityViolations: simulation.atomicityViolations,
-      convergenceFailures: simulation.convergenceFailures,
-      repeatedProductionCorpusScans: simulation.repeatedProductionCorpusScans,
-    },
-    simulation.atomicPublishes,
-  );
-}
-
-function validateDeviceProof(execution: ContractExecution): readonly string[] {
-  const metadata = execution.metadata ?? {};
-  const failures: string[] = [];
-  if (metadata.architecturePassed !== true || metadata.converged !== true) {
-    failures.push("device local-replica/atomic-generation convergence proof failed");
-  }
-  if (metadata.repeatedProductionCorpusScans !== 0) {
-    failures.push("device derivation repeated a production-corpus scan");
-  }
-  if (metadata.atomicityViolations !== 0) {
-    failures.push("device artifact publication was not atomic");
-  }
-  return failures;
-}
-
 export function finalProofContracts(): PerformanceContract[] {
   return [
     {
@@ -1269,7 +1006,7 @@ export function finalProofContracts(): PerformanceContract[] {
       description:
         "Source-shape model check: receipt ambiguity classification before retry authorization",
       execute: executeReceiptProof,
-      id: FINAL_PROOF_CONTRACT_IDS[2],
+      id: FINAL_PROOF_CONTRACT_IDS[1],
       iterations: 8,
       validate: validateReceiptProof,
       warmupIterations: 1,
@@ -1278,21 +1015,11 @@ export function finalProofContracts(): PerformanceContract[] {
     {
       description: "Source-shape model check: Sonar local replica and bounded delta architecture",
       execute: executeSonarProof,
-      id: FINAL_PROOF_CONTRACT_IDS[3],
+      id: FINAL_PROOF_CONTRACT_IDS[2],
       iterations: 8,
       validate: validateSonarProof,
       warmupIterations: 1,
       workClass: "sonar-refresh",
-    },
-    {
-      description:
-        "Source-shape model check: device local replica and atomic publication architecture",
-      execute: executeDeviceProof,
-      id: FINAL_PROOF_CONTRACT_IDS[1],
-      iterations: 8,
-      validate: validateDeviceProof,
-      warmupIterations: 1,
-      workClass: "device-derivation",
     },
   ];
 }

@@ -8,7 +8,6 @@ export const PERFORMANCE_WORK_CLASSES = [
   "writer-admission",
   "mutation",
   "sonar-refresh",
-  "device-derivation",
 ] as const;
 
 export type PerformanceWorkClass = (typeof PERFORMANCE_WORK_CLASSES)[number];
@@ -27,7 +26,6 @@ export type InvariantBudget = {
     | "fifoViolations"
     | "fencingViolations"
     | "remoteFullCorpusScans"
-    | "repeatedProductionCorpusScans"
     | "uncontendedAcquisitionViolations";
   maximum: number;
 };
@@ -41,18 +39,6 @@ export type PerformanceBudget = {
 };
 
 export const PERFORMANCE_BUDGETS: Record<PerformanceWorkClass, PerformanceBudget> = {
-  "device-derivation": {
-    description: "Device derivation after replica synchronization",
-    id: "device-derivation",
-    invariants: [
-      { field: "architectureFailures", maximum: 0 },
-      { field: "atomicityViolations", maximum: 0 },
-      { field: "convergenceFailures", maximum: 0 },
-      { field: "repeatedProductionCorpusScans", maximum: 0 },
-    ],
-    measurements: [],
-    requiredProfiles: ["1x", "2x", "4x"],
-  },
   mutation: {
     description: "Ordinary successful mutation transaction and outcome classification",
     id: "mutation",

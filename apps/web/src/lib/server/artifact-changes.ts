@@ -1,12 +1,5 @@
 import { type Client, type InStatement, type InValue } from "@libsql/client";
 
-import { REC_ELIGIBLE_WHERE } from "../catalogue-eligibility";
-import {
-  DEVICE_DB_COLUMNS,
-  DEVICE_DB_PRIMARY_KEYS,
-  type DeviceSourceTable,
-} from "../device-db-schema";
-import { listedArtistWhere } from "../artist-visibility";
 import { getDb, typedRow, typedRows } from "./db";
 import { ApiError } from "./api-error";
 
@@ -32,10 +25,8 @@ export type ArtifactConsumerState = "active" | "inactive" | "rebuilding";
 
 type JsonScalar = boolean | number | string | null;
 type JsonValue = JsonScalar | JsonValue[] | { [key: string]: JsonValue };
-type DevicePayload = Record<string, JsonScalar>;
 
 type ArtifactStreamDefinition = {
-  deviceTable?: DeviceSourceTable;
   formatVersion: 1;
   streamVersion: 1;
   subjectType: string;
@@ -43,48 +34,6 @@ type ArtifactStreamDefinition = {
 };
 
 export const ARTIFACT_STREAM_REGISTRY = {
-  "device.album": {
-    deviceTable: "albums",
-    formatVersion: 1,
-    streamVersion: 1,
-    subjectType: "album",
-    vectorBytes: null,
-  },
-  "device.artist": {
-    deviceTable: "artists",
-    formatVersion: 1,
-    streamVersion: 1,
-    subjectType: "artist",
-    vectorBytes: null,
-  },
-  "device.finding": {
-    deviceTable: "findings",
-    formatVersion: 1,
-    streamVersion: 1,
-    subjectType: "finding",
-    vectorBytes: null,
-  },
-  "device.label": {
-    deviceTable: "labels",
-    formatVersion: 1,
-    streamVersion: 1,
-    subjectType: "label",
-    vectorBytes: null,
-  },
-  "device.track": {
-    deviceTable: "tracks",
-    formatVersion: 1,
-    streamVersion: 1,
-    subjectType: "track",
-    vectorBytes: null,
-  },
-  "device.track-artist": {
-    deviceTable: "track_artists",
-    formatVersion: 1,
-    streamVersion: 1,
-    subjectType: "track_artist",
-    vectorBytes: null,
-  },
   "sonar.track": {
     formatVersion: 1,
     streamVersion: 1,
@@ -392,22 +341,6 @@ function exactKeys(
   }
 }
 
-function jsonScalar(value: unknown, label: string): JsonScalar {
-  if (value === null || typeof value === "boolean" || typeof value === "string") {
-    return value;
-  }
-
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-
-  if (typeof value === "bigint" && Number.isSafeInteger(Number(value))) {
-    return Number(value);
-  }
-
-  apiError("invalid_artifact_payload", `${label} must be a finite JSON scalar`);
-}
-
 function canonicalValue(value: JsonValue): string {
   if (value === null || typeof value === "boolean" || typeof value === "string") {
     return JSON.stringify(value);
@@ -655,50 +588,6 @@ function validateSonarPayload(payload: unknown): Record<string, JsonValue> {
   };
 }
 
-function deviceDefinition(definition: ArtifactStreamDefinition): {
-  columns: readonly string[];
-  keys: readonly string[];
-  table: DeviceSourceTable;
-} {
-  const table = definition.deviceTable;
-
-  if (table === undefined) {
-    apiError("invalid_artifact_payload", "Artifact stream is not a device projection");
-  }
-
-  return {
-    columns: DEVICE_DB_COLUMNS[table],
-    keys: DEVICE_DB_PRIMARY_KEYS[table],
-    table,
-  };
-}
-
-function validateDevicePayload(
-  definition: ArtifactStreamDefinition,
-  operation: ArtifactOperation,
-  payload: unknown,
-): DevicePayload {
-  const { columns, keys, table } = deviceDefinition(definition);
-  const expected = operation === "delete" ? keys : columns;
-  const value = ownRecord(payload);
-  exactKeys(value, expected, `${table}.${operation}`);
-
-  return Object.fromEntries(
-    expected.map((column) => [column, jsonScalar(value[column], `${table}.${column}`)]),
-  );
-}
-
-function deviceSubjectId(definition: ArtifactStreamDefinition, payload: DevicePayload): string {
-  const { keys } = deviceDefinition(definition);
-  const values = keys.map((key) => payload[key]);
-
-  if (values.some((value) => typeof value !== "string" || value.length === 0)) {
-    apiError("invalid_artifact_subject", "Device artifact primary keys must be non-empty strings");
-  }
-
-  return values.length === 1 ? (values[0] as string) : canonicalArtifactJson(values as JsonValue[]);
-}
-
 function hasUnsafeControlCharacter(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
     const codeUnit = value.charCodeAt(index);
@@ -746,24 +635,7 @@ function validateArtifactChange(input: ArtifactChangeInput): ValidatedArtifactCh
   let payload: JsonValue;
   let payloadBlob: Uint8Array | null;
 
-  if (definition.deviceTable !== undefined) {
-    const devicePayload = validateDevicePayload(definition, input.operation, input.payload);
-    const expectedSubjectId = deviceSubjectId(definition, devicePayload);
-
-    if (input.subjectId !== expectedSubjectId) {
-      apiError(
-        "invalid_artifact_subject",
-        `${contract.stream} subjectId does not match its primary-key payload`,
-      );
-    }
-
-    payload = devicePayload;
-    payloadBlob = null;
-
-    if (input.payloadBlob !== undefined && input.payloadBlob !== null) {
-      apiError("invalid_artifact_payload", `${contract.stream} never carries a blob`);
-    }
-  } else if (input.operation === "delete") {
+  if (input.operation === "delete") {
     const tombstone = ownRecord(input.payload);
     exactKeys(tombstone, [], "sonar.track delete");
     payload = {};
@@ -1383,43 +1255,15 @@ function decodeSnapshotCursor(cursor: string | null, width: number): string[] {
   }
 }
 
-function keysetWhere(
-  alias: string,
-  keys: readonly string[],
-  after: readonly string[],
-): {
-  args: InValue[];
-  sql: string;
-} {
-  if (after.length === 0) {
-    return { args: [], sql: "" };
-  }
-
-  if (keys.length === 1) {
-    return { args: [after[0] ?? ""], sql: ` and ${alias}.\`${keys[0]}\` > ?` };
-  }
-
-  const first = keys[0] ?? "";
-  const second = keys[1] ?? "";
-
-  return {
-    args: [after[0] ?? "", after[0] ?? "", after[1] ?? ""],
-    sql: ` and (${alias}.\`${first}\` > ?
-      or (${alias}.\`${first}\` = ? and ${alias}.\`${second}\` > ?))`,
-  };
-}
-
-function projectedColumns(alias: string, columns: readonly string[]): string {
-  return columns.map((column) => `${alias}.\`${column}\` as \`${column}\``).join(", ");
+function trackKeysetWhere(after: readonly string[]): { args: InValue[]; sql: string } {
+  return after.length === 0
+    ? { args: [], sql: "" }
+    : { args: [after[0] ?? ""], sql: " and t.`track_id` > ?" };
 }
 
 export const SONAR_TRACK_SOURCE_COLUMNS = `t.track_id, e.embedding_blob, t.key, t.bpm, t.spotify_uri,
   f.track_id as finding_id, f.log_id as finding_log_id, t.dismissed_at,
   t.duplicate_of_track_id, t.nearest_finding_score, t.duration_ms`;
-
-function deviceSelectedTrackPredicate(): string {
-  return `(f.track_id is not null or (${REC_ELIGIBLE_WHERE}))`;
-}
 
 export function buildArtifactSnapshotStatement(
   stream: ArtifactStream,
@@ -1427,83 +1271,17 @@ export function buildArtifactSnapshotStatement(
   limit: number,
 ): { args: InValue[]; sql: string } {
   assertLimit(limit, ARTIFACT_SNAPSHOT_MAX_LIMIT, "Artifact snapshot");
-  const definition = ARTIFACT_STREAM_REGISTRY[stream];
-
-  if (stream === "sonar.track") {
-    const after = decodeSnapshotCursor(cursor, 1);
-    const keyset = keysetWhere("t", ["track_id"], after);
-
-    return {
-      args: [...keyset.args, limit + 1],
-      sql: `select ${SONAR_TRACK_SOURCE_COLUMNS}
-        from tracks t
-        join track_embeddings e on e.track_id = t.track_id
-        left join findings f on f.track_id = t.track_id
-        where length(e.embedding_blob) = ${ARTIFACT_VECTOR_BYTES}${keyset.sql}
-        order by t.track_id
-        limit ?`,
-    };
-  }
-
-  const { columns, keys, table } = deviceDefinition(definition);
-  const alias = table === "track_artists" ? "ta" : "source_row";
-  const after = decodeSnapshotCursor(cursor, keys.length);
-  const keyset = keysetWhere(alias, keys, after);
-  const order = keys.map((key) => `${alias}.\`${key}\``).join(", ");
-  const select = projectedColumns(alias, columns);
-  let from: string;
-  let predicate: string;
-
-  if (table === "tracks") {
-    from = `tracks source_row
-      left join findings f on f.track_id = source_row.track_id
-      left join track_embeddings emb on emb.track_id = source_row.track_id`;
-    predicate = deviceSelectedTrackPredicate().replaceAll("t.", "source_row.");
-  } else if (table === "findings") {
-    from = "findings source_row";
-    predicate = "1 = 1";
-  } else if (table === "track_artists") {
-    from = "track_artists ta";
-
-    predicate = `exists (
-      select 1
-      from tracks t
-      left join findings f on f.track_id = t.track_id
-      left join track_embeddings emb on emb.track_id = t.track_id
-      where t.track_id = ta.track_id and ${deviceSelectedTrackPredicate()}
-    ) and exists (
-      select 1 from artists
-      where artists.id = ta.artist_id and ${listedArtistWhere()}
-    )`;
-  } else if (table === "artists") {
-    from = "artists source_row";
-
-    predicate = `exists (
-      select 1
-      from track_artists ta
-      join tracks t on t.track_id = ta.track_id
-      left join findings f on f.track_id = t.track_id
-      left join track_embeddings emb on emb.track_id = t.track_id
-      where ta.artist_id = source_row.id and ${deviceSelectedTrackPredicate()}
-    ) and ${listedArtistWhere("source_row")}`;
-  } else {
-    const pointer = table === "labels" ? "label_id" : "album_id";
-    from = `${table} source_row`;
-    predicate = `exists (
-      select 1
-      from tracks t
-      left join findings f on f.track_id = t.track_id
-      left join track_embeddings emb on emb.track_id = t.track_id
-      where t.${pointer} = source_row.id and ${deviceSelectedTrackPredicate()}
-    )`;
-  }
+  const after = decodeSnapshotCursor(cursor, 1);
+  const keyset = trackKeysetWhere(after);
 
   return {
     args: [...keyset.args, limit + 1],
-    sql: `select ${select}
-      from ${from}
-      where ${predicate}${keyset.sql}
-      order by ${order}
+    sql: `select ${SONAR_TRACK_SOURCE_COLUMNS}
+      from tracks t
+      join track_embeddings e on e.track_id = t.track_id
+      left join findings f on f.track_id = t.track_id
+      where length(e.embedding_blob) = ${ARTIFACT_VECTOR_BYTES}${keyset.sql}
+      order by t.track_id
       limit ?`,
   };
 }
@@ -1658,31 +1436,15 @@ export async function snapshotMaterial(
 ): Promise<ArtifactSnapshotMaterial> {
   const definition = ARTIFACT_STREAM_REGISTRY[stream];
   const contract = artifactContract(stream);
-  let payload: JsonValue;
-  let payloadBlob: Uint8Array | null = null;
-  let subjectId: string;
-  let cursorValues: string[];
+  const subjectId = String(row.track_id);
+  const cursorValues = [subjectId];
+  const projection = sonarTrackSourceProjection(row);
 
-  if (stream === "sonar.track") {
-    subjectId = String(row.track_id);
-    cursorValues = [subjectId];
-    const projection = sonarTrackSourceProjection(row);
-
-    if (projection === null) {
-      apiError("invalid_artifact_source", `sonar.track ${subjectId} has no vector blob`, 500);
-    }
-
-    payload = projection.payload;
-    payloadBlob = projection.payloadBlob;
-  } else {
-    const { columns, keys } = deviceDefinition(definition);
-    const devicePayload = Object.fromEntries(
-      columns.map((column) => [column, jsonScalar(row[column], `${stream}.${column}`)]),
-    );
-    payload = devicePayload;
-    subjectId = deviceSubjectId(definition, devicePayload);
-    cursorValues = keys.map((key) => String(devicePayload[key]));
+  if (projection === null) {
+    apiError("invalid_artifact_source", `sonar.track ${subjectId} has no vector blob`, 500);
   }
+
+  const { payload, payloadBlob } = projection;
 
   const payloadJson = canonicalArtifactJson(payload);
   const envelope = snapshotDigestEnvelope(stream, subjectId, payloadJson);
