@@ -101,7 +101,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "~1.72.1",
+    "@cloudflare/vite-plugin": "~1.64.0",
     "@effect/vitest": "catalog:",
     "@fluncle/test-support": "workspace:*",
     "@huggingface/transformers": "~4.3.2",
