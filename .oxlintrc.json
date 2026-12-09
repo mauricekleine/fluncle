@@ -21,6 +21,10 @@
     {
       "name": "no-comments",
       "specifier": "./tools/oxlint/no-comments/index.ts"
+    },
+    {
+      "name": "expo",
+      "specifier": "eslint-plugin-expo"
     }
   ],
   "options": {
@@ -46,11 +50,15 @@
     {
       "files": ["apps/mobile/**"],
       "rules": {
+        "expo/no-dynamic-env-var": "error",
+        "expo/no-env-var-destructuring": "error",
+        "expo/use-dom-exports": "error",
         "jsx-a11y/click-events-have-key-events": "off",
         "jsx-a11y/media-has-caption": "off",
         "jsx-a11y/no-autofocus": "off",
         "jsx-a11y/no-noninteractive-element-interactions": "off",
-        "jsx-a11y/prefer-tag-over-role": "off"
+        "jsx-a11y/prefer-tag-over-role": "off",
+        "react/rules-of-hooks": "error"
       }
     }
   ],

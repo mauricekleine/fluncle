@@ -10,8 +10,7 @@
     "android": "expo run:android",
     "prebuild": "expo prebuild",
     "test": "bun test",
-    "typecheck": "bun --check",
-    "lint": "expo lint"
+    "typecheck": "bun --check"
   },
   "dependencies": {
     "@better-auth/expo": "1.7.29",
@@ -62,8 +61,6 @@
     "@fluncle/test-support": "workspace:*",
     "@react-native/metro-config": "0.88.1",
     "@types/react": "catalog:",
-    "eslint": "~9.39.5",
-    "eslint-config-expo": "~58.0.4",
     "tailwindcss": "~3.4.19",
     "typescript": "catalog:"
   },
