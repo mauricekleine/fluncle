@@ -13,7 +13,7 @@ import {
   TRACE_RATE_BASELINE,
   TRACE_RATE_NONE,
 } from "../sentry-sampling";
-import { scrubSensitiveValue } from "../sentry-scrub";
+import { redactPathSecrets, scrubSensitiveValue } from "../sentry-scrub";
 import { TRANSIENT_GATEWAY_STATUSES } from "./db";
 
 const HIGH_VALUE_TRACE_MATCHERS = ["recommend", "search", "frontier"];
@@ -78,10 +78,8 @@ export function shouldCreateSpanForRequest(url: string): boolean {
   }
 }
 
-const LEGACY_RECEIPT_KEY_IN_URL = /(\/api\/v1\/admin\/operation-receipts\/)[^/?#\s]+/g;
-
 export function scrubLegacyReceiptCoordinate(value: string): string {
-  return value.replace(LEGACY_RECEIPT_KEY_IN_URL, "$1{operationKey}");
+  return redactPathSecrets(value);
 }
 
 function scrubEventCoordinates<

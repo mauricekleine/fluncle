@@ -57,13 +57,30 @@ const CREDENTIAL_ROUTES = [
 
 const TOKEN_IN_PATH = /(\/reset-password\/)[^/?#\s"'<>]+/gi;
 
+const RECEIPT_KEY_IN_PATH = /(\/api\/v1\/admin\/operation-receipts\/)[^/?#\s"'<>]+/gi;
+
+const RECEIPT_KEY_PLACEHOLDER = "{operationKey}";
+
+export function redactPathSecrets(path: string): string {
+  return path
+    .replace(TOKEN_IN_PATH, `$1${FILTERED}`)
+    .replace(RECEIPT_KEY_IN_PATH, `$1${RECEIPT_KEY_PLACEHOLDER}`);
+}
+
 const MAX_DECODE_ROUNDS = 6;
 
 const MAX_DEPTH = 10;
 
 const PARSE_BASE = "http://scrub.invalid";
 
-const URLISH_TOKEN = /[^\s"'<>()[\]{}|\\^`,]+/g;
+const SCRUB_PLACEHOLDER = /\[Filtered\]|\{[A-Za-z]+\}/;
+
+const URLISH_TOKEN = new RegExp(
+  `(?:${SCRUB_PLACEHOLDER.source}|[^\\s"'<>()[\\]{}|\\\\^\`,])+`,
+  "g",
+);
+
+const QUERY_LEAD = /^[?#&]+/;
 
 export function decodeFully(value: string): string {
   let current = value;
@@ -129,7 +146,11 @@ function scrubUrlish(raw: string, depth: number): string {
   const looksLikeUrl = /^(?:[a-z][a-z0-9+.-]*:\/\/|\/)/i.test(decoded);
 
   if (!looksLikeUrl) {
-    return decoded.includes("=") ? scrubParams(decoded, depth) : decoded;
+    const lead = QUERY_LEAD.exec(decoded)?.[0] ?? "";
+
+    return decoded.includes("=")
+      ? `${lead}${scrubParams(decoded.slice(lead.length), depth)}`
+      : decoded;
   }
 
   let url: URL;
@@ -137,12 +158,12 @@ function scrubUrlish(raw: string, depth: number): string {
   try {
     url = new URL(decoded, PARSE_BASE);
   } catch {
-    return decoded.replace(TOKEN_IN_PATH, `$1${FILTERED}`);
+    return redactPathSecrets(decoded);
   }
 
   const relative = url.origin === PARSE_BASE;
   const origin = relative ? "" : url.origin;
-  const pathname = url.pathname.replace(TOKEN_IN_PATH, `$1${FILTERED}`);
+  const pathname = redactPathSecrets(url.pathname);
 
   if (isCredentialRoute(url.pathname)) {
     const hadQuery = url.search.length > 0 || url.hash.length > 0;
