@@ -8,7 +8,7 @@ Every step is labelled `[operator]` (a human action behind an Apple login, a pay
 
 The app uses `apps/mobile/app.config.js`. Keep it in CommonJS because the supported Expo and TypeScript toolchain requires the synchronous `require()` path for the current config imports.
 
-Keep `expo-video`'s `supportsBackgroundPlayback` enabled alongside `expo-audio` background playback: disabling it removes the iOS audio background mode that Radio needs, while the feed's pause behavior is controlled in JavaScript. Radio requests no microphone or recording permission. The `expo-sqlite` libSQL switch affects every SQLite store in the native app; changing it requires `pod install` after prebuild because the Podfile checksum alone does not detect the engine swap. These config changes require a native rebuild rather than a JavaScript reload.
+Keep `expo-video`'s `supportsBackgroundPlayback` enabled alongside `expo-audio` background playback: disabling it removes the iOS audio background mode that Radio needs, while the feed's pause behavior is controlled in JavaScript. Radio requests no microphone or recording permission. These config changes require a native rebuild rather than a JavaScript reload.
 
 - **Bundle identifier — SET.** `com.fluncle.app` for both iOS and Android (`apps/mobile/app.config.js`). Not an open decision; do not change it once a build has shipped under it.
 - **Marketing version:** `1.1.0`; EAS owns and increments build numbers.
@@ -98,8 +98,6 @@ Feed videos are muted first-party visuals. Audible music comes only from officia
 The native feed plays the raw square master because iOS AVPlayer needs HTTP Range support that Media Transformations crops do not provide; its poster may use a transformed first frame. Radio plays only Fluncle's spoken observation, resyncs to the shared server clock after foregrounding because iOS throttles background JavaScript timers, and stops audio on tab blur. Background audio entitlements from the Expo audio plugin require a native rebuild.
 
 React Native's URL implementation differs from WHATWG parsing. The outbound-link resolver accepts only Fluncle's apex or www Spotify hop paths, follows the hop with GET, and opens the final HTTPS destination so iOS can hand it to the Spotify app. It treats other URLs as passthrough and falls back to the original hop if native fetch cannot report the final URL; the device check below verifies that behavior.
-
-The optional local catalogue replica pulls the `fluncle-device` database, which the device mirror publishes; the mirror is dormant (see [its timer README](./agents/hermes/device-mirror-timer/README.md#dormant) for why and how to revive it), so a device syncs the last published generation until it is revived. The replica is keyed to its remote database and checked against the cut's identity stamp before display. It serves only previously downloaded findings when the API feed is empty and the device is offline. Bootstrap waits until first interaction settles, and pulls are single-flight; a missing libSQL build stays quiet for the launch, while an unavailable token endpoint is retried on the next foreground transition. Keep an expired cached credential for opening an existing offline file: only sync validates it. A credential-shaped sync failure permits one fresh token and a reopened handle, while a stale file with a mismatched stamp is discarded without a retry loop. In libSQL mode, bind query parameters positionally.
 
 ## Account submission requirements
 
