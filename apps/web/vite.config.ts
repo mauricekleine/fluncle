@@ -16,7 +16,7 @@ const sentryRelease = buildCommitSha();
 const sentryAuthToken = process.env.SENTRY_AUTH_TOKEN;
 const uploadSentrySourceMaps = Boolean(sentryAuthToken);
 
-const workerOutput = ".cloudflare/output/v0/workers/default";
+const workerOutput = ".cloudflare/output/v1/workers/default";
 
 function sentryUploadPlugin(project: string, output: "assets" | "bundle"): PluginOption {
   return sentryVitePlugin({
@@ -201,7 +201,6 @@ export default defineConfig({
     mdx(docsConfig),
 
     cloudflare({
-      experimental: { newConfig: { cfBuildOutput: true } },
       inspectorPort: process.env[E2E_BLOCK_OUTBOUND_FLAG] === "1" ? false : undefined,
       viteEnvironment: { name: "ssr" },
     }),
