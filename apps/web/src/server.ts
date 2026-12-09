@@ -21,12 +21,14 @@ import {
   serverTracesSampler,
 } from "./lib/server/sentry-options";
 import { SENTRY_V10_COLLECTION_OPTIONS } from "./lib/sentry-collection";
+import { nameRequestSegment, workerRequestRoute } from "./lib/server/sentry-route-name";
 import { SENTRY_RELEASE, WORKER_SENTRY_DSN } from "./lib/sentry-config";
 import { withTransientDatabaseFailure } from "./lib/server/transient-failure";
 import { handleSentryTunnel, isSentryTunnelRequest } from "./lib/server/sentry-tunnel";
 
 const serverEntry = createServerEntry({
   fetch(request) {
+    nameRequestSegment(request.method, workerRequestRoute(request));
     const response = runWithDatabaseRequestScope(async () =>
       withSecurityHeaders(request, withPresenceRobots(request, await dispatch(request))),
     );
