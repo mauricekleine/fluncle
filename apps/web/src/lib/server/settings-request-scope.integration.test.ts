@@ -1,8 +1,9 @@
-import { type Client, type InStatement } from "@libsql/client";
+import { type Client, createClient, type InStatement } from "@libsql/client";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PRIMARY_DB_CONCURRENCY } from "../database-concurrency";
 import { createIntegrationDb } from "./integration-db";
 
 let client: Client;
@@ -52,9 +53,14 @@ async function seed(key: string, value: string): Promise<void> {
   });
 }
 
+async function primaryShapedClient(url: string): Promise<Client> {
+  (await createIntegrationDb({ url })).close();
+  return createClient({ concurrency: PRIMARY_DB_CONCURRENCY, url });
+}
+
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "fluncle-settings-scope-"));
-  client = await createIntegrationDb({ url: `file:${join(directory, "settings.db")}` });
+  client = await primaryShapedClient(`file:${join(directory, "settings.db")}`);
 });
 
 afterEach(async () => {
