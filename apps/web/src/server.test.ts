@@ -807,13 +807,29 @@ describe("impossible entity paths", () => {
   );
 });
 
+describe("impossible entity fresh-feed paths", () => {
+  it.each([
+    "/artist/some-artist.fresh.xml",
+    "/label/some-label.fresh.xml",
+    "/artist/bad%2Fslug/fresh.xml",
+    "/label/bad.slug/fresh.xml",
+    "/artist//fresh.xml",
+    "/album/some-album/fresh.xml",
+    "/track/mb_1234-abcd/fresh.xml",
+  ])("rejects %s before application dispatch", async (path) => {
+    const response = await dispatch(`https://www.fluncle.com${path}`);
+    expect(response.status).toBe(404);
+    expect(hoisted.routerFetch).not.toHaveBeenCalled();
+  });
+});
+
 describe("valid entity paths", () => {
   it.each([
     "/album/some-album",
     "/artist/4am-kru",
     "/label/1985",
-    "/artist/some-artist.fresh.xml",
-    "/label/some-label.fresh.xml",
+    "/artist/some-artist/fresh.xml",
+    "/label/some-label/fresh.xml",
     "/track/mb_1234-abcd",
     "/track/4uLU6hMCjMI75M1A2tKUQC",
   ])("preserves router dispatch for %s", async (path) => {

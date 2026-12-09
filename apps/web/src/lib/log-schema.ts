@@ -643,6 +643,18 @@ export type MusicAlbumInput = {
   upc?: string;
 };
 
+const GTIN_LENGTHS = new Set([8, 12, 13, 14]);
+
+function gtinProperty(code: string | undefined): Record<string, string> {
+  const digits = code?.trim();
+
+  if (!digits || !/^\d+$/u.test(digits) || !GTIN_LENGTHS.has(digits.length)) {
+    return {};
+  }
+
+  return { [`gtin${digits.length}`]: digits };
+}
+
 export function musicAlbumJsonLd(album: MusicAlbumInput): Record<string, unknown> {
   const pageUrl = albumPageUrl(album.slug);
   const labelUrl = album.label ? labelPageUrl(album.label.slug) : undefined;
@@ -689,7 +701,7 @@ export function musicAlbumJsonLd(album: MusicAlbumInput): Record<string, unknown
     ...(album.bio ? { description: album.bio } : {}),
     genre: "Drum and Bass",
 
-    ...(album.upc ? { gtin13: album.upc } : {}),
+    ...gtinProperty(album.upc),
     ...(album.imageUrl ? { image: album.imageUrl } : {}),
     name: album.name,
     ...(album.releaseDate ? { datePublished: album.releaseDate } : {}),
