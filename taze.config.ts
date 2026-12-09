@@ -36,6 +36,11 @@ const holds = [
       "@resvg/resvg-wasm pinned ~2.4.0 to match the copy workers-og bundles because a newer copy adds ~1 MB of Worker wasm for zero gain.",
   },
   {
+    exclude: ["@cloudflare/vite-plugin@>=1.65.0", "cf"],
+    reason:
+      "@cloudflare/vite-plugin 1.65 removes experimental.newConfig.cfBuildOutput and changes how it loads config, env files and types, and the cf CLI deploys that Build Output with cf deploy --prebuilt. Upgrade them together as one deploy-path change, then remove this hold.",
+  },
+  {
     exclude: ["drizzle-orm@>=1", "drizzle-kit@>=1"],
     reason:
       "drizzle-orm 1.0 RC is peer-blocked by better-auth (^0.45.2); take it when better-auth follows.",
