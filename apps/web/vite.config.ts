@@ -9,9 +9,12 @@ import { defineConfig, type Plugin, type PluginOption, type Rollup } from "vite"
 import { buildCommitSha } from "../../scripts/quality/build-commit.ts";
 import { clientChunkGroups } from "./scripts/client-chunk-groups";
 import { clientChunkPurityGate } from "./scripts/client-chunk-purity";
+import { devServerSecretsFromDevVars } from "./scripts/dev-vars-secrets";
 import * as docsConfig from "./source.config";
 
 const sentryRelease = buildCommitSha();
+
+const devServerSecrets = devServerSecretsFromDevVars(import.meta.dirname);
 
 const sentryAuthToken = process.env.SENTRY_AUTH_TOKEN;
 const uploadSentrySourceMaps = Boolean(sentryAuthToken);
@@ -200,7 +203,10 @@ export default defineConfig({
 
     mdx(docsConfig),
 
+    devServerSecrets.plugin,
+
     cloudflare({
+      config: devServerSecrets.config,
       inspectorPort: process.env[E2E_BLOCK_OUTBOUND_FLAG] === "1" ? false : undefined,
       viteEnvironment: { name: "ssr" },
     }),
