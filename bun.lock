@@ -357,9 +357,6 @@
     "@cloudflare/vite-plugin": {
       "ws": "8.23.0",
     },
-    "@expo/cli": {
-      "zod": "catalog:",
-    },
     "@remotion/renderer": {
       "ws": "8.23.0",
     },
