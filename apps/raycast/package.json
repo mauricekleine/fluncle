@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@fluncle/contracts": "workspace:*",
-    "@raycast/api": "~2.6.0",
+    "@raycast/api": "~2.15.1",
     "react": "catalog:"
   },
   "devDependencies": {
