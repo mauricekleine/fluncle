@@ -114,7 +114,7 @@
     "cf": "1.0.0-beta.12",
     "drizzle-kit": "catalog:",
     "fast-check": "~4.11.0",
-    "oxc-parser": "~0.146.0",
+    "oxc-parser": "~0.161.0",
     "playwright-core": "catalog:",
     "typescript": "catalog:",
     "vite": "~8.4.1",
