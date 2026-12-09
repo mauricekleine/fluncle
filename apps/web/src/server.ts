@@ -20,6 +20,7 @@ import {
   serverSentryScrubHooks,
   serverTracesSampler,
 } from "./lib/server/sentry-options";
+import { SENTRY_V10_COLLECTION_OPTIONS } from "./lib/sentry-collection";
 import { SENTRY_RELEASE, WORKER_SENTRY_DSN } from "./lib/sentry-config";
 import { withTransientDatabaseFailure } from "./lib/server/transient-failure";
 import { handleSentryTunnel, isSentryTunnelRequest } from "./lib/server/sentry-tunnel";
@@ -147,12 +148,10 @@ const cfHandler: ExportedHandler<Env> = {
 const sentryHandler = Sentry.withSentry(
   () => ({
     ...serverSentryScrubHooks,
+    ...SENTRY_V10_COLLECTION_OPTIONS,
     dsn: import.meta.env.PROD ? WORKER_SENTRY_DSN : undefined,
     integrations: serverSentryIntegrations,
     release: SENTRY_RELEASE,
-
-    sendDefaultPii: false,
-
     tracesSampler: serverTracesSampler,
   }),
   cfHandler,

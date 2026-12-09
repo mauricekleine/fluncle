@@ -1,11 +1,10 @@
 import * as Sentry from "@sentry/cloudflare";
-import { type SamplingContext } from "@sentry/core";
+import { type SamplingContext, type StreamedSpanJSON } from "@sentry/core";
 import { describe, expect, it } from "vitest";
 import {
   scrubLegacyReceiptCoordinate,
   scrubServerSentryEvent,
   scrubServerSentrySpan,
-  scrubServerSentryTransaction,
   serverSentryIntegrations,
   serverSentryScrubHooks,
   serverTracesSampler,
@@ -13,6 +12,27 @@ import {
 } from "./sentry-options";
 
 const HUMAN_UA = "Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36";
+
+function streamedSpan(
+  overrides: Partial<StreamedSpanJSON> & Pick<StreamedSpanJSON, "attributes" | "name">,
+): StreamedSpanJSON {
+  return {
+    is_segment: false,
+    span_id: "1",
+    start_timestamp: 1,
+    status: "ok",
+    trace_id: "1",
+    ...overrides,
+  };
+}
+
+function asStreamedRequestContext(context: SamplingContext): SamplingContext {
+  const [method, path] = context.name.split(" ");
+
+  return path === undefined
+    ? context
+    : { ...context, attributes: { ...context.attributes, "url.path": path }, name: method ?? "" };
+}
 
 describe("Worker trace sampling priority", () => {
   const human = { "server.address": "www.fluncle.com", "user_agent.original": HUMAN_UA };
@@ -87,7 +107,7 @@ describe("Worker trace sampling priority", () => {
     ["frontier has full sampling", { attributes: human, name: "GET /frontier" }, 1],
     ["human public pages have baseline sampling", { attributes: human, name: "GET /track/x" }, 0.2],
     ["operator HTML has baseline sampling", { attributes: human, name: "GET /admin" }, 0.2],
-    ["unknown hosts are excluded", { name: "GET /track/x" }, 0],
+    ["unknown hosts are excluded", { attributes: {}, name: "GET /track/x" }, 0],
     [
       "full URL can supply the host",
       {
@@ -115,7 +135,24 @@ describe("Worker trace sampling priority", () => {
       0,
     ],
   ])("%s", (_description, context, expected) => {
-    expect(serverTracesSampler(context)).toBe(expected);
+    expect(serverTracesSampler(asStreamedRequestContext(context))).toBe(expected);
+  });
+
+  it("reads the route from url.path because a streamed request span is named by its method alone", () => {
+    expect(
+      serverTracesSampler({
+        attributes: { ...human, "url.path": "/health" },
+        name: "GET",
+        parentSampled: true,
+      }),
+    ).toBe(0);
+    expect(
+      serverTracesSampler({ attributes: { ...human, "url.path": "/search" }, name: "GET" }),
+    ).toBe(1);
+  });
+
+  it("falls back to the span name for a root span without a request path", () => {
+    expect(serverTracesSampler({ attributes: human, name: "GET /search" })).toBe(1);
   });
 });
 
@@ -124,7 +161,7 @@ describe("Worker event environments follow the request host", () => {
     ["http://127.0.0.1:8788/track/x", "local"],
     ["https://www.fluncle.com/track/x", "production"],
     ["https://app.workers.dev/track/x", "preview"],
-  ])("labels errors and transactions from %s as %s", (url, environment) => {
+  ])("labels errors and streamed request segments from %s as %s", (url, environment) => {
     expect(
       serverSentryScrubHooks.beforeSend({
         environment: "production",
@@ -133,21 +170,48 @@ describe("Worker event environments follow the request host", () => {
       }).environment,
     ).toBe(environment);
     expect(
-      serverSentryScrubHooks.beforeSendTransaction({
-        environment: "production",
-        request: { url },
-        type: "transaction",
-      }).environment,
+      serverSentryScrubHooks.beforeSendSpan(
+        streamedSpan({
+          attributes: { "sentry.environment": "production", "url.full": url },
+          is_segment: true,
+          name: "GET",
+        }),
+      ).attributes["sentry.environment"],
     ).toBe(environment);
   });
 
-  it("preserves the environment when there is no request URL", () => {
+  it("labels a segment without url.full from its server address", () => {
+    expect(
+      serverSentryScrubHooks.beforeSendSpan(
+        streamedSpan({
+          attributes: { "sentry.environment": "production", "server.address": "127.0.0.1" },
+          is_segment: true,
+          name: "GET",
+        }),
+      ).attributes["sentry.environment"],
+    ).toBe("local");
+  });
+
+  it("preserves the environment when there is no request URL or the span is a child", () => {
     expect(
       serverSentryScrubHooks.beforeSend({ environment: "custom", type: undefined }).environment,
     ).toBe("custom");
     expect(
-      serverSentryScrubHooks.beforeSendTransaction({ environment: "custom", type: "transaction" })
-        .environment,
+      serverSentryScrubHooks.beforeSendSpan(
+        streamedSpan({
+          attributes: { "sentry.environment": "custom" },
+          is_segment: true,
+          name: "GET",
+        }),
+      ).attributes["sentry.environment"],
+    ).toBe("custom");
+    expect(
+      serverSentryScrubHooks.beforeSendSpan(
+        streamedSpan({
+          attributes: { "sentry.environment": "custom", "url.full": "http://127.0.0.1/x" },
+          name: "fetch",
+        }),
+      ).attributes["sentry.environment"],
     ).toBe("custom");
   });
 });
@@ -179,7 +243,7 @@ describe("serverSentryIntegrations", () => {
     );
 
     expect(httpIntegrations).toHaveLength(1);
-    expect(httpIntegrations[0]).toMatchObject({ maxRequestBodySize: "none" });
+    expect(httpIntegrations[0]).toMatchObject({ requestOptions: { maxRequestBodySize: "none" } });
     expect(integrations.some((integration) => integration.name === "sentinel")).toBe(true);
   });
 
@@ -192,36 +256,42 @@ describe("serverSentryIntegrations", () => {
       transaction: `GET ${keyedUrl}`,
       type: undefined,
     });
-    const span = scrubServerSentrySpan({
-      data: { "url.full": keyedUrl, "url.path": new URL(keyedUrl).pathname },
-      description: `GET ${keyedUrl}`,
-      span_id: "1",
-      start_timestamp: 1,
-      trace_id: "1",
-    });
+    const span = scrubServerSentrySpan(
+      streamedSpan({
+        attributes: {
+          "http.route": new URL(keyedUrl).pathname,
+          "sentry.segment.name": `GET ${keyedUrl}`,
+          "url.full": keyedUrl,
+          "url.path": new URL(keyedUrl).pathname,
+        },
+        name: `GET ${keyedUrl}`,
+      }),
+    );
 
     expect(event.request?.url?.endsWith(redactedPath)).toBe(true);
     expect(event.transaction?.endsWith(redactedPath)).toBe(true);
-    expect(span.data["url.full"]).toBe(`https://www.fluncle.com${redactedPath}`);
-    expect(span.data["url.path"]).toBe(redactedPath);
-    expect(span.description).not.toContain("private-key");
+    expect(span.attributes["url.full"]).toBe(`https://www.fluncle.com${redactedPath}`);
+    expect(span.attributes["url.path"]).toBe(redactedPath);
+    expect(span.attributes["http.route"]).toBe(redactedPath);
+    expect(span.attributes["sentry.segment.name"]).toBe(
+      `GET https://www.fluncle.com${redactedPath}`,
+    );
+    expect(span.name).not.toContain("private-key");
   });
 
-  it("redacts every accepted stale key and bundled transaction span", () => {
+  it("redacts every accepted stale key from a segment name and its child spans", () => {
     const legacy =
       "https://www.fluncle.com/api/v1/admin/operation-receipts/health.snapshot%3Aprivate-key";
-    const transaction = scrubServerSentryTransaction({
-      spans: [
-        {
-          data: { "url.full": legacy },
-          span_id: "1",
-          start_timestamp: 1,
-          trace_id: "1",
-        },
-      ],
-      transaction: "GET /api/v1/admin/operation-receipts/inspect",
-      type: "transaction",
-    });
+    const segment = scrubServerSentrySpan(
+      streamedSpan({
+        attributes: {},
+        is_segment: true,
+        name: "GET /api/v1/admin/operation-receipts/inspect",
+      }),
+    );
+    const child = scrubServerSentrySpan(
+      streamedSpan({ attributes: { "url.full": legacy }, name: "fetch", parent_span_id: "1" }),
+    );
 
     for (const operationKey of ["inspect", "reconcile", "resolve"]) {
       expect(
@@ -230,8 +300,8 @@ describe("serverSentryIntegrations", () => {
         ),
       ).toBe("https://www.fluncle.com/api/v1/admin/operation-receipts/{operationKey}");
     }
-    expect(transaction.transaction).toBe("GET /api/v1/admin/operation-receipts/{operationKey}");
-    expect(transaction.spans?.[0]?.data["url.full"]).not.toContain("private-key");
+    expect(segment.name).toBe("GET /api/v1/admin/operation-receipts/{operationKey}");
+    expect(child.attributes["url.full"]).not.toContain("private-key");
   });
 });
 
@@ -275,35 +345,30 @@ describe("auth tokens never leave the Worker in a Sentry payload", () => {
     expect(JSON.stringify(event)).not.toContain(MAGIC_TOKEN);
   });
 
-  it("scrubs spans and transactions", () => {
-    const span = scrubServerSentrySpan({
-      data: {
-        "http.query": `?token=${MAGIC_TOKEN}`,
-        "url.full": tokenBearingUrl(),
-        "url.query": `token=${MAGIC_TOKEN}`,
-      },
-      description: `GET ${tokenBearingUrl()}`,
-      span_id: "1",
-      start_timestamp: 1,
-      trace_id: "1",
-    });
-    const transaction = scrubServerSentryTransaction({
-      request: { url: tokenBearingUrl() },
-      spans: [
-        {
-          data: { "url.full": tokenBearingUrl() },
-          description: "GET",
-          span_id: "2",
-          start_timestamp: 1,
-          trace_id: "1",
+  it("scrubs streamed child spans and the segment span that names the trace", () => {
+    const span = scrubServerSentrySpan(
+      streamedSpan({
+        attributes: {
+          "http.query": `?token=${MAGIC_TOKEN}`,
+          "url.full": tokenBearingUrl(),
+          "url.query": `token=${MAGIC_TOKEN}`,
         },
-      ],
-      transaction: `GET ${tokenBearingUrl()}`,
-      type: "transaction",
-    });
+        name: `GET ${tokenBearingUrl()}`,
+      }),
+    );
+    const segment = scrubServerSentrySpan(
+      streamedSpan({
+        attributes: {
+          "sentry.segment.name": `GET ${tokenBearingUrl()}`,
+          "url.full": tokenBearingUrl(),
+        },
+        is_segment: true,
+        name: `GET ${tokenBearingUrl()}`,
+      }),
+    );
 
     expect(JSON.stringify(span)).not.toContain(MAGIC_TOKEN);
-    expect(JSON.stringify(transaction)).not.toContain(MAGIC_TOKEN);
+    expect(JSON.stringify(segment)).not.toContain(MAGIC_TOKEN);
   });
 });
 
@@ -315,7 +380,6 @@ describe("the Worker's Sentry hooks", () => {
       "beforeBreadcrumb",
       "beforeSend",
       "beforeSendSpan",
-      "beforeSendTransaction",
     ]);
     expect(
       JSON.stringify(
@@ -328,16 +392,15 @@ describe("the Worker's Sentry hooks", () => {
 describe("the Worker scrub sees through encodings", () => {
   it("scrubs encoded names and nested urls in spans and events", () => {
     const secret = "zzWorkerEncodedSecret77";
-    const span = scrubServerSentrySpan({
-      data: {
-        "http.query": `?%74oken=${secret}`,
-        "url.full": `https://www.fluncle.com/go?next=${encodeURIComponent(encodeURIComponent(`/x?token=${secret}`))}`,
-      },
-      description: `GET /api/auth/magic-link/verify?%2574oken=${secret}`,
-      span_id: "1",
-      start_timestamp: 1,
-      trace_id: "1",
-    });
+    const span = scrubServerSentrySpan(
+      streamedSpan({
+        attributes: {
+          "http.query": `?%74oken=${secret}`,
+          "url.full": `https://www.fluncle.com/go?next=${encodeURIComponent(encodeURIComponent(`/x?token=${secret}`))}`,
+        },
+        name: `GET /api/auth/magic-link/verify?%2574oken=${secret}`,
+      }),
+    );
     const event = scrubServerSentryEvent({
       request: {
         query_string: `%74oken=${secret}`,

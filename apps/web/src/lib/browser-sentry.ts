@@ -1,5 +1,6 @@
 import { type StartSpanOptions } from "@sentry/core";
 import { getRouterInstance } from "@tanstack/react-start";
+import { SENTRY_V10_COLLECTION_OPTIONS } from "./sentry-collection";
 import { BROWSER_SENTRY_DSN, SENTRY_RELEASE, SENTRY_TUNNEL_PATH } from "./sentry-config";
 import {
   BROWSER_TRACE_RATE,
@@ -97,11 +98,11 @@ async function loadBrowserSentry() {
     const capture = initBrowserSentry(
       {
         ...browserSentryScrubHooks,
+        ...SENTRY_V10_COLLECTION_OPTIONS,
         beforeSend: (event) => browserBeforeSend(event, shouldDropError),
         dsn: BROWSER_SENTRY_DSN,
         environment: sentryEnvironmentForHost(window.location.hostname),
         release: SENTRY_RELEASE,
-        sendDefaultPii: false,
         tracesSampler: () => browserTracesSampler(window.location.hostname, navigator.userAgent),
         tunnel: SENTRY_TUNNEL_PATH,
       },

@@ -224,5 +224,5 @@ export function scrubSensitiveValue<T>(value: T, depth = 0, inQuery = false): T 
 export const browserSentryScrubHooks = {
   beforeBreadcrumb: <T>(breadcrumb: T): T => scrubSensitiveValue(breadcrumb),
   beforeSend: <T>(event: T): T => scrubSensitiveValue(event),
-  beforeSendTransaction: <T>(event: T): T => scrubSensitiveValue(event),
+  beforeSendSpan: <T>(span: T): T => scrubSensitiveValue(span),
 };

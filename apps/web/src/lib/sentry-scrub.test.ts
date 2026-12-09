@@ -18,6 +18,28 @@ describe("browser Sentry scrub", () => {
     expect(JSON.stringify(breadcrumb)).not.toContain(TOKEN);
   });
 
+  it("scrubs streamed page-load and request spans", () => {
+    const span = browserSentryScrubHooks.beforeSendSpan({
+      attributes: {
+        "sentry.segment.name": `/follows?token=${TOKEN}`,
+        "url.full": `https://www.fluncle.com/api/v1/follow-digest/unsubscribe?token=${TOKEN}`,
+      },
+      is_segment: true,
+      name: `/follows?token=${TOKEN}`,
+      span_id: "1",
+      start_timestamp: 1,
+      status: "ok",
+      trace_id: "1",
+    });
+
+    expect(JSON.stringify(span)).not.toContain(TOKEN);
+    expect(Object.keys(browserSentryScrubHooks).sort()).toEqual([
+      "beforeBreadcrumb",
+      "beforeSend",
+      "beforeSendSpan",
+    ]);
+  });
+
   it("keeps the rest of the url readable", () => {
     expect(scrubSensitiveText(`/label/x?sort=recent&follow=${TOKEN}#top`)).toBe(
       `/label/x?sort=recent&follow=${FILTERED}#top`,
