@@ -70,6 +70,7 @@ export const mobileHolds = [
       "@expo/*",
       "react-native",
       "react-native-*",
+      "@react-native/*",
       "@react-native-async-storage/async-storage",
       "@shopify/flash-list",
       "@shopify/react-native-skia",
