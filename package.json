@@ -12,7 +12,7 @@
       "@effect/tsgo": "~0.76.0",
       "@ai-sdk/react": "4.0.196",
       "@base-ui/react": "~1.9.0",
-      "@libsql/client": "~0.17.4",
+      "@libsql/client": "~0.18.0",
       "@openrouter/ai-sdk-provider": "~3.1.0",
       "@orpc/client": "1.17.3",
       "@orpc/contract": "1.17.3",
