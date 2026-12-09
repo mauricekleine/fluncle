@@ -4,29 +4,7 @@
     "allowImportingTsExtensions": true,
     "jsx": "react-jsx",
     "lib": ["DOM", "DOM.Iterable", "ES2022"],
-    "plugins": [
-      {
-        "name": "@effect/language-service",
-        "overrides": [
-          {
-            "include": ["src/**/*.ts"],
-            "options": {
-              "diagnosticSeverity": {
-                "floatingEffect": "error"
-              }
-            }
-          },
-          {
-            "include": ["**/*.test.ts"],
-            "options": {
-              "diagnosticSeverity": {
-                "unstableApiUsage": "off"
-              }
-            }
-          }
-        ]
-      }
-    ],
+    "plugins": [{ "name": "@effect/language-service" }],
     "paths": {
       "@/*": ["./src/*"]
     },

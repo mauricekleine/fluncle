@@ -184,7 +184,6 @@
       },
       "devDependencies": {
         "@cloudflare/vite-plugin": "~1.64.0",
-        "@effect/vitest": "catalog:",
         "@fluncle/test-support": "workspace:*",
         "@huggingface/transformers": "~4.3.2",
         "@modelcontextprotocol/client": "~2.4.0",
@@ -380,7 +379,6 @@
     "@ai-sdk/react": "4.0.196",
     "@base-ui/react": "~1.9.0",
     "@effect/tsgo": "~0.47.2",
-    "@effect/vitest": "~4.2.0",
     "@libsql/client": "~0.17.4",
     "@openrouter/ai-sdk-provider": "~3.1.0",
     "@orpc/client": "1.17.3",
@@ -688,8 +686,6 @@
     "@effect/tsgo-linux-arm64": ["@effect/tsgo-linux-arm64@0.47.2", "", { "os": "linux", "cpu": "arm64" }, "sha512-hA3SoKGuLd0HNqJ34QcYEWwpE6tvit3xpKupwj1TaPtHpLLGdtSF7czBIknp6kR8fOvnuYLjB6aEkxXmJsTVWg=="],
 
     "@effect/tsgo-linux-x64": ["@effect/tsgo-linux-x64@0.47.2", "", { "os": "linux", "cpu": "x64" }, "sha512-vELwVsUQ5VlM2jbvv7zaIPOkFsxmaS0nLqq+p0RodtkQiuScg27febnLClzKAv/Tl6GrXTBz4IBh78aBF2CvbQ=="],
-
-    "@effect/vitest": ["@effect/vitest@4.2.0", "", { "peerDependencies": { "effect": "^4.2.0", "vitest": ">=5.0.0 <6.0.0" } }, "sha512-Aifs7PrGY+6tSYrUjHsnWsdA/DY3RmPiwom0kIbF4U7pf3KwVPe5OllrBhUTQabdFiS4+trc76rPbPEwQBWIfA=="],
 
     "@egjs/hammerjs": ["@egjs/hammerjs@2.0.17", "", { "dependencies": { "@types/hammerjs": "^2.0.36" } }, "sha512-XQsZgjm2EcVUiZQf11UBJQfmZeEmOW8DpI1gsFeln6w0ae0ii4dMQEQ0kjl6DspdWX1aGY1/loyXnP0JS06e/A=="],
 
