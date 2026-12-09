@@ -38,40 +38,11 @@ describe("patchedDependencies", () => {
     });
   }
 
-  it("keeps shadcn loadable while rejecting the SDK's broken root export", async () => {
-    const sdkPackage = JSON.parse(
-      readFileSync(
-        join(root, "node_modules", "@modelcontextprotocol", "sdk", "package.json"),
-        "utf8",
-      ),
-    ) as { exports?: Record<string, unknown> };
-    expect(Object.keys(sdkPackage.exports ?? {})).toEqual([
-      "./client",
-      "./server",
-      "./validation",
-      "./validation/ajv",
-      "./validation/cfworker",
-      "./experimental",
-      "./experimental/tasks",
-      "./*",
-    ]);
-
+  it("keeps the shadcn CLI bundle loadable", async () => {
     const shadcn = await Bun.build({
       entrypoints: [join(root, "node_modules", "shadcn", "dist", "index.js")],
       target: "bun",
     });
     expect(shadcn.success, shadcn.logs.map((log) => log.message).join("\n")).toBe(true);
-
-    for (const subpath of [
-      "@modelcontextprotocol/sdk/server/index.js",
-      "@modelcontextprotocol/sdk/server/stdio.js",
-      "@modelcontextprotocol/sdk/types.js",
-    ]) {
-      expect(Bun.resolveSync(subpath, root)).toContain("@modelcontextprotocol/sdk/dist/");
-    }
-
-    expect(() => Bun.resolveSync("@modelcontextprotocol/sdk", root)).toThrow(
-      "Cannot find package '@modelcontextprotocol/sdk'",
-    );
   });
 });

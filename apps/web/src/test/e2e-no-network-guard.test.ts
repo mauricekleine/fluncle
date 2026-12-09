@@ -31,7 +31,12 @@ function callTransform(plugin: Plugin, environment: string, code: string, id: st
     throw new Error("the guard has no transform hook");
   }
 
-  return transform.call({ environment: { name: environment } } as never, code, id, undefined);
+  return transform.call(
+    { environment: { name: environment } } as never,
+    code,
+    id,
+    undefined as never,
+  );
 }
 
 describe("the e2e server-side no-network guard", () => {
@@ -96,7 +101,11 @@ describe("the e2e server-side no-network guard", () => {
       throw new Error("the guard has no load hook");
     }
 
-    const source: unknown = load.call({} as never, "\0virtual:fluncle-e2e-no-network");
+    const source: unknown = load.call(
+      {} as never,
+      "\0virtual:fluncle-e2e-no-network",
+      undefined as never,
+    );
 
     if (typeof source !== "string") {
       throw new Error("the virtual module did not resolve to source text");

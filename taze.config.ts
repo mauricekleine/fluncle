@@ -21,14 +21,24 @@ const holds = [
       "The stable branch is mutable; refresh dtolnay/rust-toolchain digests explicitly after reviewing the branch changes.",
   },
   {
-    exclude: ["react@>=19.3.0", "react-dom@>=19.3.0"],
+    exclude: [
+      "react@>=19.3.0",
+      "react-dom@>=19.3.0",
+      "@types/react@>=19.3.0",
+      "@types/react-dom@>=19.3.0",
+    ],
     reason:
-      "react and react-dom stay on the 19.2 line because React Native 0.85's bundled Fabric renderer is built from React 19.2.3, so a React minor moves with the React Native / Expo SDK bump. Patches within 19.2 ride along, and scripts/react-version.test.ts keeps mobile's exact pin and the catalog on one hoisted copy.",
+      "react, react-dom and their type packages stay on the 19.2 line because React Native 0.85's bundled Fabric renderer is built from React 19.2.3, so a React minor moves with the React Native / Expo SDK bump. Patches within 19.2 ride along, and scripts/react-version.test.ts keeps mobile's exact pin and the catalog on one hoisted copy.",
   },
   {
     exclude: ["@resvg/resvg-wasm"],
     reason:
       "@resvg/resvg-wasm pinned ~2.4.0 to match the copy workers-og bundles because a newer copy adds ~1 MB of Worker wasm for zero gain.",
+  },
+  {
+    exclude: ["@cloudflare/vite-plugin@>=1.65.0", "cf"],
+    reason:
+      "@cloudflare/vite-plugin 1.65 removes experimental.newConfig.cfBuildOutput and changes how it loads config, env files and types, and the cf CLI deploys that Build Output with cf deploy --prebuilt. Upgrade them together as one deploy-path change, then remove this hold.",
   },
   {
     exclude: ["drizzle-orm@>=1", "drizzle-kit@>=1"],
@@ -39,11 +49,6 @@ const holds = [
     exclude: ["remotion", "@remotion/*"],
     reason:
       "Remotion packages share one exact version, and @remotion/bundler is patched via patchedDependencies keyed by that EXACT version because a bump moves every remotion and @remotion/* package together and re-keys patches/@remotion%2Fbundler@*.patch in the same PR (scripts/patched-dependencies.test.ts turns a detached patch into a red deploy gate). Upgrade explicitly with the coupled group.",
-  },
-  {
-    exclude: ["shadcn", "@modelcontextprotocol/sdk"],
-    reason:
-      "Shadcn currently resolves @modelcontextprotocol/sdk 1.32.0, patched because its published root export targets absent files (upstream #2273); a Shadcn or direct SDK bump must remove the patch if fixed upstream or re-key and revalidate it. Upgrade explicitly with the coupled group.",
   },
 ];
 
