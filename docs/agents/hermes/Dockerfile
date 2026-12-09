@@ -20,6 +20,7 @@ FROM oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a3
 
 FROM hermes-base AS sweep-bundles
 WORKDIR /build
+COPY apps/web/src/lib/server/db-dump.ts apps/web/src/lib/server/db-dump.ts
 COPY docs/agents/hermes/scripts/ docs/agents/hermes/scripts/
 RUN bun build --target=bun docs/agents/hermes/scripts/backup-sweep.ts --outfile=/bundles/backup-sweep.ts
 
