@@ -22,13 +22,13 @@ const holds = [
   },
   {
     exclude: [
-      "react@>=19.3.0",
-      "react-dom@>=19.3.0",
-      "@types/react@>=19.3.0",
-      "@types/react-dom@>=19.3.0",
+      "react@>=19.4.0",
+      "react-dom@>=19.4.0",
+      "@types/react@>=19.4.0",
+      "@types/react-dom@>=19.4.0",
     ],
     reason:
-      "react, react-dom and their type packages stay on the 19.2 line because React Native 0.85's bundled Fabric renderer is built from React 19.2.3, so a React minor moves with the React Native / Expo SDK bump. Patches within 19.2 ride along, and scripts/react-version.test.ts keeps mobile's exact pin and the catalog on one hoisted copy.",
+      "react, react-dom and their type packages stay on the 19.3 line because React Native 0.88's bundled Fabric renderer is built from React 19.3.0, so a React minor moves with the React Native / Expo SDK bump. Patches within 19.3 ride along, and scripts/react-version.test.ts keeps mobile's exact pin and the catalog on one hoisted copy.",
   },
   {
     exclude: ["@resvg/resvg-wasm"],

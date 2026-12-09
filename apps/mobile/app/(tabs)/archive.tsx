@@ -165,7 +165,7 @@ export default function ArchiveScreen() {
               }
             }}
             onEndReachedThreshold={0.5}
-            ListFooterComponent={isFetchingNextPage ? <FindingRowSkeleton isLast /> : null}
+            ListFooterComponent={isFetchingNextPage ? <FindingRowSkeleton isLast /> : undefined}
             ListEmptyComponent={
               <Text style={[font.body, styles.emptyText]}>
                 No findings logged yet. Quiet sector tonight.
