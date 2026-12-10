@@ -9,6 +9,9 @@ import { decodeToSamples, estimateKey } from "./analyze-track.ts";
 
 const SR = 44_100;
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status === 0;
+if (process.env.CI !== undefined && !hasFfmpeg) {
+  throw new Error("ffmpeg is required for track enrichment tests in CI");
+}
 
 const workdir = mkdtempSync(join(tmpdir(), "analyze-key-test-"));
 

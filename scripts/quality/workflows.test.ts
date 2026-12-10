@@ -255,15 +255,14 @@ describe("quality topology", () => {
 
   test("Python setup and evidence use the classifier-selected lane", () => {
     const coreSteps = at(quality, "jobs", "core_lanes", "steps") as Array<Record<string, unknown>>;
-    const setup = coreSteps.find((step) => step.name === "Setup uv for label-triage Python tests");
-    const run = coreSteps.find((step) => step.name === "Run label-triage Python tests");
-    const guard =
-      "matrix.leg == 'scripts' && (steps.classify.outputs.label_triage_python == 'true')";
+    const setup = coreSteps.find((step) => step.name === "Setup uv for Python tests");
+    const run = coreSteps.find((step) => step.name === "Run Python tests");
+    const guard = "matrix.leg == 'scripts' && (steps.classify.outputs.python == 'true')";
     expect(at(setup, "if")).toBe(guard);
     expect(at(setup, "with", "version")).toMatch(/^\d+\.\d+\.\d+$/);
     expect(at(setup, "with", "enable-cache")).toBe(false);
     expect(at(run, "if")).toBe(guard);
-    expect(at(run, "run")).toContain("--lane label-triage-python");
+    expect(at(run, "run")).toContain("--lane python");
     expect(coreSteps.indexOf(setup as Record<string, unknown>)).toBeLessThan(
       coreSteps.indexOf(run as Record<string, unknown>),
     );

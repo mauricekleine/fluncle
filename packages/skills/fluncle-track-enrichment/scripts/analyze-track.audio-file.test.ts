@@ -9,6 +9,9 @@ import { decodeToSamples, loadLocalFile } from "./analyze-track.ts";
 
 const SAMPLE_RATE = 22050;
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status === 0;
+if (process.env.CI !== undefined && !hasFfmpeg) {
+  throw new Error("ffmpeg is required for track enrichment tests in CI");
+}
 const SCRIPT = new URL("./analyze-track.ts", import.meta.url).pathname;
 
 const workdir = mkdtempSync(join(tmpdir(), "analyze-audio-file-test-"));

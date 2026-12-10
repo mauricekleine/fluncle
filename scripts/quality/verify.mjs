@@ -259,7 +259,7 @@ function focusedSteps(plan, changed) {
     }
   }
   steps.push(...native.filter((command) => command.args.includes("test")));
-  steps.push(...leafSteps(plan, "label-triage-python"));
+  steps.push(...leafSteps(plan, "python"));
   if (plan.lanes.workflows && !plan.lanes.scripts) {
     steps.push(...leafSteps(plan, "workflows"));
   }

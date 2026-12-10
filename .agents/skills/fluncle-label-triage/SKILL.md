@@ -206,7 +206,7 @@ The audit-only `update_artist_rule` PATCH carries the drift stamps: `checked_at`
 - The scripts' offline behaviour is testable without credentials:
   ```bash
   python3 <skill>/scripts/apply-rulings.py apply --dry-run   # prints the planned HTTP calls
-  bun run test:label-triage:python                           # from the repo root; pinned Python + pytest through uv
+  bun run test:python                           # from the repo root; pinned Python + pytest through uv
   bun test --cwd <skill>/scripts                             # every worker brief names this skill + the evidence command
   ```
 

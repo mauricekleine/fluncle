@@ -18,7 +18,7 @@ describe("dependency-closure classifier", () => {
         "static",
         "packages",
         "scripts",
-        "label-triage-python",
+        "python",
         "go-ssh",
         "go-dns",
         "sonar",
@@ -114,40 +114,46 @@ describe("dependency-closure classifier", () => {
     );
   });
 
-  test("label-triage scripts select Python without forcing the full matrix", () => {
+  test("Python sources and label-triage scripts select the Python lane without full validation", () => {
     for (const path of [
       "packages/skills/fluncle-label-triage/scripts/merge-round.py",
       "packages/skills/fluncle-label-triage/scripts/tests/test_merge_verify.py",
       "packages/skills/fluncle-label-triage/scripts/triage-workflow.js",
       ".agents/skills/fluncle-label-triage/scripts/merge-round.py",
+      "packages/skills/fluncle-mixtapes/scripts/rekordbox-derive-cues.py",
+      "packages/skills/fluncle-rekordbox-sync/scripts/test_sync_rules.py",
+      "packages/skills/fluncle-hetzner-ops/scripts/tests/test_reboot_status.py",
+      "packages/live/scripts/m2-sender/sender.py",
+      "packages/live/scripts/m2-sender/test_livedeck.py",
+      "scripts/discovery/style_gate.py",
+      "scripts/discovery/test_style_spike.py",
+      ".agents/skills/fluncle-rekordbox-sync/scripts/rekordbox_sync.py",
     ]) {
       const plan = classifyPaths([path]);
       expect(plan.full, path).toBe(false);
       expect(plan.unknownFiles, path).toEqual([]);
       expect(plan.lanes.e2e, path).toBe(false);
-      expect(commandsForLane(plan, "label-triage-python"), path).toEqual([
-        { args: ["run", "test:label-triage:python"], options: {}, program: "bun" },
+      expect(commandsForLane(plan, "python"), path).toEqual([
+        { args: ["run", "test:python"], options: {}, program: "bun" },
       ]);
     }
   });
 
-  test("unrelated owned paths exclude label-triage Python", () => {
+  test("unrelated owned paths exclude Python", () => {
     for (const path of [
       "docs/label-entity.md",
       "apps/cli/src/cli.ts",
       "apps/web/src/routes/index.tsx",
       "scripts/ux-capture.ts",
-      ".agents/skills/other/scripts/helper.py",
+      ".agents/skills/other/scripts/helper.ts",
     ]) {
-      expect(commandsForLane(classifyPaths([path]), "label-triage-python"), path).toEqual([]);
+      expect(commandsForLane(classifyPaths([path]), "python"), path).toEqual([]);
     }
   });
 
-  test("scheduled and explicit full backstops include label-triage Python", () => {
-    expect(
-      classifyPaths(["docs/label-entity.md"], { forceFull: true }).lanes.labelTriagePython,
-    ).toBe(true);
-    expect(classifyPaths([]).lanes.labelTriagePython).toBe(true);
+  test("scheduled and explicit full backstops include Python", () => {
+    expect(classifyPaths(["docs/label-entity.md"], { forceFull: true }).lanes.python).toBe(true);
+    expect(classifyPaths([]).lanes.python).toBe(true);
   });
 
   test("every TypeScript addition selects the inventory audit even in documentation", () => {
@@ -214,7 +220,7 @@ describe("dependency-closure classifier", () => {
       expect(plan.lanes.e2e, path).toBe(true);
       expect(plan.lanes.goDns, path).toBe(true);
       expect(plan.lanes.sonar, path).toBe(true);
-      expect(plan.lanes.labelTriagePython, path).toBe(true);
+      expect(plan.lanes.python, path).toBe(true);
     }
 
     expect(
@@ -233,8 +239,8 @@ describe("dependency-closure classifier", () => {
       e2e: false,
       goDns: false,
       goSsh: false,
-      labelTriagePython: false,
       migrations: false,
+      python: false,
       scripts: false,
       sonar: false,
       static: true,

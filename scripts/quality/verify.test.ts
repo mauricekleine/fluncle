@@ -175,12 +175,7 @@ test("an explicit web test reaches the coverage-free package runner", () => {
 for (const [label, path, content, owner] of [
   ["Go", "apps/ssh/main.go", "package main\n", "go-ssh"],
   ["Rust", "apps/sonar/src/main.rs", "fn main() {}\n", "sonar"],
-  [
-    "Python",
-    "packages/skills/fluncle-label-triage/scripts/helper.py",
-    "value = 1\n",
-    "label-triage-python",
-  ],
+  ["Python", "packages/skills/fluncle-label-triage/scripts/helper.py", "value = 1\n", "python"],
   ["Raycast", "apps/raycast/src/example.ts", "export const value = 1;\n", "typecheck:apps/raycast"],
   [
     "ignored skills",
