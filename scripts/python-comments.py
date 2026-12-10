@@ -8,18 +8,16 @@ import tokenize
 
 def violations(source):
     found = []
-    inline_metadata = False
+    metadata_lines = set()
+    for match in re.finditer(r'^# /// script\r?\n(?:#(?: .*)?\r?\n)*# ///(?:\r?$)', source, re.M):
+        start = source.count('\n', 0, match.start()) + 1
+        metadata_lines.update(range(start, start + match.group().count('\n') + 1))
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
         if token.type != tokenize.COMMENT:
             continue
         text = token.string
         line = token.start[0]
-        if token.start[1] == 0 and text == '# /// script':
-            inline_metadata = True
-            continue
-        if inline_metadata and token.start[1] == 0:
-            if text == '# ///':
-                inline_metadata = False
+        if line in metadata_lines:
             continue
         if line == 1 and text.startswith('#!'):
             continue
