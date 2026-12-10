@@ -41,6 +41,7 @@ const family = {
   repairs: { direct: count, fanout: count, total: count },
 };
 const STATUS = {
+  cutovers: { crawlDueWork: true, publicProjections: true, trackDueWork: true },
   projections: {
     artistQualification: family,
     crawlDueWork: family,
@@ -68,10 +69,7 @@ describe("projection agent authorization", () => {
     const response = await handleOrpc(req("/admin/projections/status", "GET", AGENT_TOKEN));
 
     expect(response?.status).toBe(200);
-    expect(await response?.json()).toHaveProperty(
-      "status.projections.publicAggregates.durationGenerationReady",
-      true,
-    );
+    expect(await response?.json()).toEqual({ ok: true, status: STATUS });
     expect(getProjectionStatusFor).toHaveBeenCalledOnce();
   });
 

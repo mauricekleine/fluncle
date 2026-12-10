@@ -455,6 +455,11 @@ describe("projection production operations", () => {
       execute: db.execute.bind(db),
     };
     const status = await getProjectionStatusFor(traced);
+    expect(ProjectionStatusSchema.parse(status)).toHaveProperty("cutovers", {
+      crawlDueWork: true,
+      publicProjections: true,
+      trackDueWork: true,
+    });
     expect(status.projections.trackDueWork.backlog.ready).toEqual({
       count: 100,
       truncated: true,

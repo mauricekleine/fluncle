@@ -98,6 +98,7 @@ type FamilyStatus = {
 };
 
 export type ProjectionStatus = {
+  cutovers: { crawlDueWork: true; publicProjections: true; trackDueWork: true };
   projections: {
     artistQualification: FamilyStatus;
     crawlDueWork: FamilyStatus;
@@ -676,6 +677,7 @@ export async function getProjectionStatusFor(client: ProjectionClient): Promise<
     artistAudit,
   );
   return {
+    cutovers: { crawlDueWork: true, publicProjections: true, trackDueWork: true },
     projections: {
       artistQualification,
       crawlDueWork: crawl,

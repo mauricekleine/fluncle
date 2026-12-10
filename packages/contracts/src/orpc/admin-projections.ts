@@ -66,6 +66,13 @@ const ProjectionFamilyStatusSchema = z.object({
 });
 
 export const ProjectionStatusSchema = z.object({
+  cutovers: z
+    .object({
+      crawlDueWork: z.literal(true),
+      publicProjections: z.literal(true),
+      trackDueWork: z.literal(true),
+    })
+    .describe("Always true for compatibility with deployed projection-maintenance sweeps."),
   projections: z.object({
     artistQualification: ProjectionFamilyStatusSchema,
     crawlDueWork: ProjectionFamilyStatusSchema,

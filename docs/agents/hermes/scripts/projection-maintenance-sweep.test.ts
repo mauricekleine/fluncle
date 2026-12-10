@@ -148,11 +148,20 @@ describe("the stale-definition re-projection the repair path carries", () => {
 });
 
 describe("projection maintenance status gate", () => {
-  test("idle families prove zero debt without a mutation call", () => {
+  test.each([false, true])("idle families prove zero debt with cutovers present=%s", (present) => {
     const calls: string[][] = [];
     const summary = runTick((args) => {
       calls.push(args);
-      return status();
+      const response = status();
+      return present
+        ? {
+            ...response,
+            status: {
+              ...response.status,
+              cutovers: { crawlDueWork: true, publicProjections: true, trackDueWork: true },
+            },
+          }
+        : response;
     });
 
     expect(calls).toEqual([["admin", "projections", "get"]]);
