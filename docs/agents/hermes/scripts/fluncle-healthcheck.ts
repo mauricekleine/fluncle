@@ -2264,6 +2264,14 @@ async function main(): Promise<void> {
   const checks: Check[] = [
     web,
     db,
+    {
+      latencyMs: dbWrite.outcome === "unposted" ? null : dbWrite.latencyMs,
+      message: msg(
+        dbWrite.outcome === "unposted" ? dbWrite.reason : `write probe ${dbWrite.outcome}`,
+      ),
+      service: "db-write",
+      status: dbWrite.outcome === "ok" ? "ok" : dbWrite.outcome === "slow" ? "degraded" : "down",
+    },
     r2,
     sonar,
     dns,

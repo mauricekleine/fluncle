@@ -2092,3 +2092,42 @@ describe("the primary write probe the healthcheck fires once per run", () => {
     });
   });
 });
+
+test("a failed database write probe is posted as a down service", async () => {
+  const home = mkdtempSync(join(tmpdir(), "fluncle-healthcheck-"));
+  temporaryDirectories.push(home);
+  let snapshot: { checks: { service: string; status: string }[] } | undefined;
+  const server = Bun.serve({
+    async fetch(request) {
+      const pathname = new URL(request.url).pathname;
+      if (pathname.endsWith("/write-probe")) {
+        return Response.json({ latencyMs: 42, outcome: "failed", recorded: true });
+      }
+      if (pathname === "/api/v1/admin/health") {
+        snapshot = (await request.json()) as typeof snapshot;
+        return Response.json({ ok: true });
+      }
+      return Response.json({ dbProbe: { roundTripMs: 1 } });
+    },
+    port: 0,
+  });
+  try {
+    const child = Bun.spawn(["bun", join(import.meta.dir, "fluncle-healthcheck.ts")], {
+      env: {
+        FLUNCLE_API_TOKEN: "test-token",
+        HEALTHCHECK_WORKER_URL: server.url.origin,
+        HOME: home,
+        PATH: process.env.PATH,
+      },
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+    const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+    expect(snapshot?.checks).toContainEqual(
+      expect.objectContaining({ service: "db-write", status: "down" }),
+    );
+  } finally {
+    await server.stop();
+  }
+});
