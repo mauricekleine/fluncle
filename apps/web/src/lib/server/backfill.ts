@@ -23,7 +23,11 @@ import {
 import { parseArtistsJson } from "./artists";
 import { resolveBeatportUrl } from "./beatport-resolve";
 import { getDb, typedRows } from "./db";
-import { batchDueWorkSourceMutation } from "./due-work";
+import {
+  batchDueWorkSourceMutation,
+  type DueWorkMaintenancePendingError,
+  isDueWorkMaintenancePending,
+} from "./due-work";
 import { lookupDeezerTrackByIsrc } from "./deezer";
 import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
 import { encodeDueWorkOrder } from "./due-work-order";
@@ -221,6 +225,19 @@ export async function recordNoteAttempt(trackId: string, filled: boolean): Promi
   await recordAttempt(trackId, "note", filled ? "done" : "tried");
 }
 
+async function readFindingBeforeCatalogue<T>(
+  read: Promise<T>,
+): Promise<{ pending?: DueWorkMaintenancePendingError; result?: T }> {
+  try {
+    return { result: await read };
+  } catch (error) {
+    if (isDueWorkMaintenancePending(error) && error.branch === "scheduled_promotion") {
+      return { pending: error };
+    }
+    throw error;
+  }
+}
+
 async function runPublishedFindingPass(
   workKind: "apple-finding" | "beatport-finding" | "discogs-track" | "lastfm-track",
   startCursor: string | undefined,
@@ -309,6 +326,7 @@ async function runProjectedPublishedFindingPass(
   while (handled < limit) {
     const page = await readPromotedDueWorkPage(db, workKind, {
       continuation,
+      emptyPageUnderDebt: workKind === "beatport-finding" ? "serve" : "defer",
       limit: PAGE_SIZE,
     });
     if (page.subjectIds.length === 0) {
@@ -1104,7 +1122,7 @@ export async function backfillBeatportUrls(
   const now = Date.now();
   let configured = true;
 
-  const nextCursor = await runPublishedFindingPass(
+  const findingPass = runPublishedFindingPass(
     "beatport-finding",
     startCursor,
     batchLimit(limit),
@@ -1162,10 +1180,16 @@ export async function backfillBeatportUrls(
     },
   );
 
+  const { pending, result } = await readFindingBeforeCatalogue(findingPass);
+  const nextCursor = result ?? null;
   const catalogue =
     configured && nextCursor === null
       ? await drainBeatportCatalogue(dryRun)
       : { failed: [], resolved: [], unresolved: [] };
+
+  if (pending !== undefined) {
+    throw pending;
+  }
 
   return {
     catalogueFailed: catalogue.failed,
@@ -1663,7 +1687,9 @@ const DEEZER_WORK_GATE = `t.deezer_track_id is null
   and t.isrc is not null and trim(t.isrc) <> ''
   and t.duration_ms > 0`;
 
-async function listDeezerWork(limit: number): Promise<DeezerCandidate[]> {
+async function listDeezerWork(
+  limit: number,
+): Promise<{ candidates: DeezerCandidate[]; findingPending?: DueWorkMaintenancePendingError }> {
   const db = await getDb();
 
   const toCandidates = (rows: Parameters<typeof typedRows>[0]): DeezerCandidate[] =>
@@ -1674,8 +1700,10 @@ async function listDeezerWork(limit: number): Promise<DeezerCandidate[]> {
     }));
 
   if (await isTrackWorkDueCutoverEnabled()) {
-    const findingPage = await readPromotedDueWorkPage(db, "deezer-finding", { limit });
-    const subjectIds = [...findingPage.subjectIds];
+    const { pending: findingPending, result: findingPage } = await readFindingBeforeCatalogue(
+      readPromotedDueWorkPage(db, "deezer-finding", { emptyPageUnderDebt: "serve", limit }),
+    );
+    const subjectIds = [...(findingPage?.subjectIds ?? [])];
     const remaining = limit - subjectIds.length;
     if (remaining > 0) {
       const cataloguePage = await readPromotedDueWorkPage(db, "deezer-catalogue", {
@@ -1684,7 +1712,7 @@ async function listDeezerWork(limit: number): Promise<DeezerCandidate[]> {
       subjectIds.push(...cataloguePage.subjectIds);
     }
     if (subjectIds.length === 0) {
-      return [];
+      return { candidates: [], findingPending };
     }
     const placeholders = subjectIds.map(() => "?").join(", ");
     const result = await db.execute({
@@ -1696,9 +1724,10 @@ async function listDeezerWork(limit: number): Promise<DeezerCandidate[]> {
     const byId = new Map(
       toCandidates(result.rows).map((candidate) => [candidate.trackId, candidate]),
     );
-    return subjectIds
+    const candidates = subjectIds
       .map((trackId) => byId.get(trackId))
       .filter((candidate): candidate is DeezerCandidate => candidate !== undefined);
+    return { candidates, findingPending };
   }
 
   const certified = await db.execute({
@@ -1715,7 +1744,7 @@ async function listDeezerWork(limit: number): Promise<DeezerCandidate[]> {
   const candidates = toCandidates(certified.rows);
 
   if (candidates.length >= limit) {
-    return candidates;
+    return { candidates };
   }
 
   const catalogue = await db.execute({
@@ -1729,7 +1758,7 @@ async function listDeezerWork(limit: number): Promise<DeezerCandidate[]> {
           limit ?`,
   });
 
-  return [...candidates, ...toCandidates(catalogue.rows)];
+  return { candidates: [...candidates, ...toCandidates(catalogue.rows)] };
 }
 
 async function setDeezerTrackId(trackId: string, deezerTrackId: string): Promise<void> {
@@ -1804,22 +1833,27 @@ export async function backfillDeezer(
   const unvouchable: string[] = [];
   const failed: DeezerBackfillResult["failed"] = [];
 
-  const summarize = (over: Partial<DeezerBackfillResult>): DeezerBackfillResult => ({
-    dryRun,
-    failed,
-    failedCount: failed.length,
-    rateLimited: false,
-    resolved,
-    resolvedCount: resolved.length,
-    unresolved,
-    unresolvedCount: unresolved.length,
-    unvouchable,
-    unvouchableCount: unvouchable.length,
-    ...over,
-  });
-
   const page = Math.max(1, Math.min(limit, DEEZER_MAX_BATCH));
-  const candidates = await listDeezerWork(page);
+  const { candidates, findingPending } = await listDeezerWork(page);
+
+  const summarize = (over: Partial<DeezerBackfillResult>): DeezerBackfillResult => {
+    if (findingPending !== undefined) {
+      throw findingPending;
+    }
+    return {
+      dryRun,
+      failed,
+      failedCount: failed.length,
+      rateLimited: false,
+      resolved,
+      resolvedCount: resolved.length,
+      unresolved,
+      unresolvedCount: unresolved.length,
+      unvouchable,
+      unvouchableCount: unvouchable.length,
+      ...over,
+    };
+  };
 
   if (candidates.length === 0) {
     return summarize({});

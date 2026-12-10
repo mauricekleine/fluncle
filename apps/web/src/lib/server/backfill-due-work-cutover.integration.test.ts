@@ -1,10 +1,17 @@
 import { type Client } from "@libsql/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { encodeDueWorkOrder } from "./due-work-order";
-import { upsertDueWork, type DueWorkProjection } from "./due-work";
+import {
+  markDueWorkSourceRepairsStatement,
+  MAX_DUE_WORK_CHUNK_SIZE,
+  upsertDueWork,
+  type DueWorkProjection,
+} from "./due-work";
 import { TRACK_WORK_DUE_CUTOVER_ENABLED_KEY } from "./due-work-cutover";
+import { DUE_WORK_READ_DRAIN_BUDGET, SOURCE_REPAIR_LIMIT } from "./due-work-source-repair";
 import { createIntegrationDb, seedCatalogueTrack, seedTrack } from "./integration-db";
+import { AGENT_TOKEN, readJson, req, setAdminTokenEnv, warmOrpcRouter } from "./orpc-test-kit";
 import { setSetting } from "./settings";
 
 let db: Client;
@@ -13,6 +20,22 @@ vi.mock("./db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./db")>();
   return { ...actual, getDb: () => Promise.resolve(db) };
 });
+
+const BEATPORT_URL = "https://www.beatport.com/track/test-track/123";
+const DEEZER_ID = "456";
+
+vi.mock("./beatport-resolve", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./beatport-resolve")>()),
+  resolveBeatportUrl: async () => ({ configured: true, ok: true, url: BEATPORT_URL }),
+}));
+
+vi.mock("./deezer", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./deezer")>()),
+  lookupDeezerTrackByIsrc: async () => ({ deezerTrackId: DEEZER_ID, outcome: "matched" }),
+}));
+
+beforeAll(setAdminTokenEnv);
+warmOrpcRouter();
 
 const ADDED_NEW = "2026-08-26T12:00:00.000Z";
 const ADDED_OLD = "2026-08-25T12:00:00.000Z";
@@ -203,5 +226,66 @@ describe("vendor backfill Goal C cutover", () => {
       "deezer-finding",
       "deezer-catalogue",
     ]);
+  });
+
+  describe.each([
+    {
+      count: "catalogueResolvedCount",
+      field: "beatport_url",
+      value: BEATPORT_URL,
+      vendor: "beatport",
+    },
+    { count: "resolvedCount", field: "deezer_track_id", value: DEEZER_ID, vendor: "deezer" },
+  ])("$vendor catalogue drain", ({ count, field, value, vendor }) => {
+    beforeEach(async () => {
+      await seedCatalogueTrack(db, { trackId: "catalogue-due" });
+      await withVendorFields("catalogue-due", { capturePriority: 1 });
+      await project(`${vendor}-catalogue`, "catalogue-due", catalogueOrder(1, "catalogue-due"));
+      await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
+    });
+
+    async function runBackfill() {
+      const { handleOrpc } = await import("./orpc");
+      return handleOrpc(req(`/admin/backfill/${vendor}?limit=1`, "POST", AGENT_TOKEN));
+    }
+
+    it("resolves catalogue work when the empty finding queue has outstanding source repair debt", async () => {
+      const capacity = SOURCE_REPAIR_LIMIT * DUE_WORK_READ_DRAIN_BUDGET.sourcePages;
+      const backlog = Array.from({ length: capacity + 1 }, (_, index) => ({
+        subjectId: `removed-track-${index}`,
+        subjectType: "track" as const,
+      }));
+      await db.execute(
+        markDueWorkSourceRepairsStatement(backlog, { producer: "backfill-attempt" }),
+      );
+
+      const response = await runBackfill();
+
+      expect({ body: await readJson(response), status: response?.status }).toMatchObject({
+        body: { [count]: 1 },
+        status: 200,
+      });
+    });
+
+    it("resolves catalogue work before reporting a finding promotion deferral", async () => {
+      for (let index = 0; index <= MAX_DUE_WORK_CHUNK_SIZE; index += 1) {
+        const trackId = `scheduled-finding-${index}`;
+        await project(`${vendor}-finding`, trackId, findingOrder(ADDED_NEW, trackId));
+      }
+
+      const response = await runBackfill();
+
+      expect({ body: await readJson(response), status: response?.status }).toMatchObject({
+        body: {
+          code: "due_work_maintenance_pending",
+          dueWork: { branch: "scheduled_promotion", workKind: `${vendor}-finding` },
+        },
+        status: 503,
+      });
+      const stored = await db.execute(
+        "select beatport_url, deezer_track_id from tracks where track_id = 'catalogue-due'",
+      );
+      expect(stored.rows[0]?.[field]).toBe(value);
+    });
   });
 });
