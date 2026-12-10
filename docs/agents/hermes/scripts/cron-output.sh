@@ -46,9 +46,56 @@ _run_event_json_string() {
 	printf '%s' "$s" | tr -d '\000-\037'
 }
 
+_run_event_post() {
+	local body="$1" status result=0
+	status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time "$RUN_EVENT_TIMEOUT_SECS" \
+		-X POST -H 'Content-Type: application/json' \
+		--config - <<<"$(curl_config header "Authorization: Bearer ${token}")" \
+		--data-binary "$body" "${base}${RUN_EVENT_PATH}" 2>/dev/null)" || result=$?
+	if [ "$result" -eq 0 ] && [[ "$status" == 2?? ]]; then
+		return 0
+	fi
+	if [[ "$status" == 4?? ]]; then
+		RUN_EVENT_FAILURE_REASON="http-${status}"
+		return 2
+	fi
+	RUN_EVENT_FAILURE_REASON="post-failed"
+	return 1
+}
+
+_run_event_spool() (
+	umask 077
+	local spool="$1" body="$2" file old
+	mkdir -p "$spool" && chmod 700 "$spool" || return 1
+	exec 9>"${spool}/.lock"
+	flock 9 || return 1
+	file="$(mktemp "${spool}/$(date -u +%Y%m%d%H%M%S)-XXXXXXXX.json")" || return 1
+	printf '%s' "$body" >"$file" || return 1
+	while IFS= read -r old; do
+		[ -n "$old" ] && rm -f -- "$old"
+	done < <(find "$spool" -maxdepth 1 -name '*.json' -type f -printf '%T@ %p\n' | sort -rn | tail -n +201 | cut -d' ' -f2-)
+)
+
+_run_event_replay() (
+	local spool="$1" file count=0
+	[ -d "$spool" ] || return 0
+	exec 9>"${spool}/.lock"
+	flock -n 9 || return 0
+	for file in "$spool"/*.json; do
+		[ -f "$file" ] || continue
+		[ "$count" -lt 20 ] || break
+		count=$((count + 1))
+		if _run_event_post "$(cat "$file")"; then
+			rm -f -- "$file"
+		else
+			break
+		fi
+	done
+)
+
 record_run_event() {
 	local unit="$1" started_at="$2" ended_at="$3" exit_code="$4" summary_raw="$5"
-	local base token body
+	local base token body spool result=0
 	RUN_EVENT_FAILURE_REASON=""
 
 	base="${FLUNCLE_API_BASE_URL-https://www.fluncle.com}"
@@ -66,6 +113,8 @@ record_run_event() {
 		RUN_EVENT_FAILURE_REASON="curl-unavailable"
 		return 1
 	fi
+	spool="$(dirname -- "${HOME:-/opt/data/home}")/cron/run-event-spool"
+	_run_event_replay "$spool"
 	case "$exit_code" in '' | *[!0-9]*) exit_code=0 ;; esac
 	body="$(printf '{"unit":"%s","started_at":"%s","ended_at":"%s","exit_code":%s,"summary_raw":"%s"}' \
 		"$(_run_event_json_string "$unit")" \
@@ -73,14 +122,16 @@ record_run_event() {
 		"$(_run_event_json_string "$ended_at")" \
 		"$exit_code" \
 		"$(_run_event_json_string "$summary_raw")")"
-	if ! curl -fsS -o /dev/null --max-time "$RUN_EVENT_TIMEOUT_SECS" \
-		-X POST -H 'Content-Type: application/json' \
-		--config - <<<"$(curl_config header "Authorization: Bearer ${token}")" \
-		--data-binary "$body" "${base}${RUN_EVENT_PATH}" >/dev/null 2>&1; then
-		RUN_EVENT_FAILURE_REASON="post-failed"
-		return 1
+	_run_event_post "$body" || result=$?
+	if [ "$result" -eq 1 ]; then
+		sleep 1
+		result=0
+		_run_event_post "$body" || result=$?
 	fi
-	return 0
+	if [ "$result" -eq 1 ]; then
+		_run_event_spool "$spool" "$body" || RUN_EVENT_FAILURE_REASON="post-failed-spool-failed"
+	fi
+	[ "$result" -eq 0 ]
 }
 
 run_event_now() {
@@ -154,7 +205,10 @@ emit_cron_output() {
 
 	summary_raw="$(grep -v '^[[:space:]]*$' "$tmp" 2>/dev/null | tail -n 1 || true)"
 	rm -f "$tmp" "$tmp_err" "$tmp_rc" 2>/dev/null || true
-	record_run_event "fluncle-${job}" "$started_at" "$ended_at" "$rc" "$summary_raw" || true
+	if ! record_run_event "fluncle-${job}" "$started_at" "$ended_at" "$rc" "$summary_raw"; then
+		printf 'run ledger: %s\n' "$RUN_EVENT_FAILURE_REASON" >&2
+		printf '> run ledger: %s\n' "$RUN_EVENT_FAILURE_REASON" >>"$marker" 2>/dev/null || true
+	fi
 
 	# shellcheck disable=SC2012
 	{ ls -1t "${base}"/*.md 2>/dev/null | tail -n +21 | while IFS= read -r old; do
