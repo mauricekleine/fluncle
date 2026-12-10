@@ -332,8 +332,7 @@ export function createPublicAuthOptions(
     ...(googleProvider ? { socialProviders: { google: googleProvider } } : {}),
 
     trustedOrigins: [
-      "http://localhost:3000",
-      "http://127.0.0.1:3000",
+      ...(import.meta.env.DEV ? ["http://localhost:3000", "http://127.0.0.1:3000"] : []),
       "https://fluncle.com",
       "https://www.fluncle.com",
       "fluncle://",

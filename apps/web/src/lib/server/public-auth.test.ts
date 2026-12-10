@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createPublicAuthOptions,
   createCsrfToken,
@@ -26,6 +26,7 @@ const user: PublicUser = {
 };
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   delete process.env.BETTER_AUTH_SECRET;
   delete process.env.GOOGLE_CLIENT_ID;
   delete process.env.GOOGLE_CLIENT_SECRET;
@@ -129,6 +130,18 @@ describe("public auth hardening", () => {
     expect(options.trustedOrigins).toEqual([
       "http://localhost:3000",
       "http://127.0.0.1:3000",
+      "https://fluncle.com",
+      "https://www.fluncle.com",
+      "fluncle://",
+    ]);
+  });
+
+  it("trusts only production web and app origins outside development", () => {
+    vi.stubEnv("DEV", false);
+    vi.stubEnv("BETTER_AUTH_SECRET", "test-secret");
+    vi.stubEnv("BETTER_AUTH_URL", "https://www.fluncle.com");
+
+    expect(createPublicAuthOptions(stubDb).trustedOrigins).toEqual([
       "https://fluncle.com",
       "https://www.fluncle.com",
       "fluncle://",
