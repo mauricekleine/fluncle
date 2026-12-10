@@ -53,7 +53,7 @@
       "sourceType": "local"
     },
     "fluncle-ledger": {
-      "computedHash": "23aa817d2c8cd6ed72a7ca457fcaa2614a0a58e78482b2cb1b2fd14ff2fb8cbe",
+      "computedHash": "f22be52ceeb8580bfdbc5a1df4ce27403e3a963c9863abe8634c24cb1ecfb36e",
       "source": "./packages/skills/fluncle-ledger",
       "sourceType": "local"
     },

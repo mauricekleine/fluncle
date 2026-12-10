@@ -350,7 +350,7 @@ describe("daily and weekly retry", () => {
       errors: 1,
       gateState: "paused",
       ok: false,
-      partial: true,
+      partial: false,
       produced: 0,
       reason: "database_admission",
       windows: 0,
@@ -408,7 +408,7 @@ describe("daily and weekly retry", () => {
     const paused = join(setup.root, "paused.md");
     writeFileSync(
       paused,
-      '# Cron Job\n\n{"admissionOutcome":"phase-yielded","checked":0,"errors":1,"gateState":"paused","ok":false,"partial":true,"produced":0,"reason":"database_admission","windows":0}\n',
+      '# Cron Job\n\n{"admissionOutcome":"phase-yielded","checked":0,"errors":1,"gateState":"paused","ok":false,"partial":false,"produced":0,"reason":"database_admission","windows":0}\n',
     );
 
     const intermediate = run(setup, "reconcile-hub-counts", "13:00", {

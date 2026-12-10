@@ -356,7 +356,7 @@ export async function runReconcileHubCountsTick(
       ...summary,
       ...databaseAdmissionYieldSummary({
         checked: summary.checked,
-        partial: true,
+        partial: walk.windows > 0,
         produced: written,
       }),
     } as ReconcileHubCountsSummary;
@@ -376,8 +376,7 @@ export function dailyRetryReconcileSummary(
     summary.reason === "database_admission" &&
     summary.windows === 0 &&
     summary.checked === 0 &&
-    summary.produced === 0 &&
-    summary.partial === true
+    summary.produced === 0
   ) {
     return { ...summary, errors: 1, ok: false };
   }

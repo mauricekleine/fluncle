@@ -490,7 +490,7 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
     "apple-catalogue": {
       albumFacts: 0,
       breakerTripped: false,
-      configured: false,
+      configured: null as boolean | null,
       error: null as string | null,
       failed: 0,
       resolved: 0,
@@ -498,7 +498,7 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
       unresolved: 0,
     },
     "apple-music": {
-      configured: false,
+      configured: null as boolean | null,
       error: null as string | null,
       failed: 0,
       resolved: 0,
@@ -510,7 +510,7 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
       catalogueFailed: 0,
       catalogueResolved: 0,
       catalogueUnresolved: 0,
-      configured: false,
+      configured: null as boolean | null,
       error: null as string | null,
       failed: 0,
       resolved: 0,
@@ -534,7 +534,7 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
       unresolved: 0,
     },
     "discogs-facts": {
-      configured: false,
+      configured: null as boolean | null,
       error: null as string | null,
       failed: 0,
       none: 0,
@@ -548,8 +548,13 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
     ok: true,
     produced: 0,
   };
-  const cliJson = async <T>(args: string[]): Promise<T> =>
-    parseFluncleResult<T>(args, await windows.cli(args));
+  let workObserved = false;
+
+  const cliJson = async <T>(args: string[]): Promise<T> => {
+    const payload = parseFluncleResult<T & { configured?: boolean }>(args, await windows.cli(args));
+    workObserved ||= payload.configured !== false;
+    return payload;
+  };
 
   const workerPass = async (
     leg: PagedLegSpec["leg"],
@@ -582,7 +587,7 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
 
   const pagedLeg = async (spec: PagedLegSpec): Promise<PagedLegResult> => {
     const totals: Record<string, number> = {};
-    let configured = true;
+    let configured: boolean | null = null;
     let rateLimited = false;
     let breakerTripped = false;
     let handled = 0;
@@ -617,13 +622,16 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
         }
       }
 
-      configured = pass.configured !== false;
+      if (typeof pass.configured === "boolean") {
+        configured = pass.configured;
+      }
+      workObserved ||= configured !== false;
       rateLimited ||= pass.rateLimited === true;
       breakerTripped ||= pass.breakerTripped === true;
       const passHandled = spec.handled(counts);
       handled += passHandled;
 
-      if (!configured || rateLimited || breakerTripped) {
+      if (configured === false || rateLimited || breakerTripped) {
         break;
       }
 
@@ -690,8 +698,13 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
   const runDiscogs = async (): Promise<void> => {
     try {
       const addDiscogsPass = (pass: DiscogsSummary): void => {
-        summary.discogs.resolved += pass.resolvedCount ?? 0;
-        summary.discogs.unresolved += pass.unresolvedCount ?? 0;
+        const resolved = pass.resolvedCount ?? 0;
+        const unresolved = pass.unresolvedCount ?? 0;
+        workObserved = true;
+        summary.checked += resolved + unresolved;
+        summary.produced += resolved;
+        summary.discogs.resolved += resolved;
+        summary.discogs.unresolved += unresolved;
         summary.discogs.skipped += pass.skippedCount ?? 0;
         summary.discogs.throttled ||= pass.rateLimited === true && pass.rateLimitedBy === "discogs";
         summary.musicbrainz.throttled ||=
@@ -733,9 +746,6 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
           addDiscogsPass(decided);
         }
       }
-
-      summary.checked += summary.discogs.resolved + summary.discogs.unresolved;
-      summary.produced += summary.discogs.resolved;
     } catch (error) {
       if (deferredLeg("discogs", error)) {
         return;
@@ -801,7 +811,7 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
           limit: BATCH_LIMIT,
         },
       );
-      summary["apple-music"].configured = apple.configured ?? false;
+      summary["apple-music"].configured = apple.configured ?? null;
       summary["apple-music"].resolved = apple.resolvedCount ?? 0;
       summary["apple-music"].unresolved = apple.unresolvedCount ?? 0;
       summary["apple-music"].failed = apple.failedCount ?? 0;
@@ -849,7 +859,7 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
           limit: CATALOGUE_BATCH_LIMIT,
         },
       );
-      summary["apple-catalogue"].configured = catalogue.configured ?? false;
+      summary["apple-catalogue"].configured = catalogue.configured ?? null;
       summary["apple-catalogue"].resolved = catalogue.resolvedCount ?? 0;
       summary["apple-catalogue"].unresolved = catalogue.unresolvedCount ?? 0;
       summary["apple-catalogue"].failed = catalogue.failedCount ?? 0;
@@ -902,7 +912,7 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
           limit: BEATPORT_BATCH_LIMIT,
         },
       );
-      summary.beatport.configured = beatport.configured ?? false;
+      summary.beatport.configured = beatport.configured ?? null;
       summary.beatport.resolved = beatport.resolvedCount ?? 0;
       summary.beatport.unresolved = beatport.unresolvedCount ?? 0;
       summary.beatport.failed = beatport.failedCount ?? 0;
@@ -949,7 +959,9 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
         const none = pass.noneCount ?? 0;
         const failed = pass.failedCount ?? 0;
 
-        summary["discogs-facts"].configured ||= pass.configured ?? false;
+        workObserved ||= pass.configured !== false;
+        summary["discogs-facts"].configured ||=
+          pass.configured ?? summary["discogs-facts"].configured;
         summary["discogs-facts"].resolved += resolved;
         summary["discogs-facts"].none += none;
         summary["discogs-facts"].failed += failed;
@@ -1119,6 +1131,7 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
     if (outcome === "deadline") {
       deadlineHit = true;
       const snapshot = structuredClone(summary);
+      const partial = workObserved;
       const deferredSnapshot = [...deferredLegs];
       const unfinished = legs.slice(nextLeg).map(([leg]) => leg);
       deadlineController.abort();
@@ -1130,6 +1143,7 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
         admissionMode: windows.mode,
         deferredLegs: [...deferredSnapshot, ...unfinished],
         gateState: "paused",
+        partial,
         reason: "deadline",
         throttled: true,
       };
@@ -1145,7 +1159,13 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
   const gated =
     repairPendingLegs.length === 0
       ? { ...summary, ...admission }
-      : { ...summary, ...admission, ...dueWorkRepairPendingGate(summary), repairPendingLegs };
+      : {
+          ...summary,
+          ...admission,
+          ...dueWorkRepairPendingGate(summary),
+          partial: workObserved,
+          repairPendingLegs,
+        };
 
   if (yielded !== undefined) {
     return {
@@ -1155,12 +1175,19 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
       ),
       errors: gated.errors,
       ok: gated.ok,
+      partial: workObserved,
       produced: gated.produced,
     };
   }
 
   if (wallBudgetSpent) {
-    return { ...gated, gateState: "paused", reason: "phase_budget", throttled: true };
+    return {
+      ...gated,
+      gateState: "paused",
+      partial: workObserved,
+      reason: "phase_budget",
+      throttled: true,
+    };
   }
 
   return gated;

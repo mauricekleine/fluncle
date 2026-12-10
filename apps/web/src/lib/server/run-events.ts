@@ -125,6 +125,7 @@ const RECOGNISED_KEYS = new Set<string>([
   "converged",
   "oldestDebtAgeMs",
   "outcome",
+  "partial",
   "payloadStarted",
 ]);
 
@@ -345,7 +346,7 @@ export function normalizeRunSummary(summaryRaw: null | string | undefined): Norm
   const { selfAssertedOk, unreadableKey } = readSelfAssertedOk(summary);
   const gateState = readGateState(summary);
   validateAdmissionSkip(summary, gateState);
-  const gated = GATE_STATES_THAT_NEVER_LOOKED.has(gateState ?? "");
+  const gated = GATE_STATES_THAT_NEVER_LOOKED.has(gateState ?? "") && summary.partial !== true;
 
   const values = new Map<string, null | number>();
   const missingFields: string[] = [];

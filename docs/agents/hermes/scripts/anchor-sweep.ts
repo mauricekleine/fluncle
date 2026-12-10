@@ -482,12 +482,12 @@ function recordRunError(summary: AnchorSummary, message?: string): void {
   }
 }
 
-function pauseAnchorAdmission(summary: AnchorSummary, error: AnchorAdmissionYieldError): void {
+function pauseAnchorAdmission(summary: AnchorSummary, yieldReason: string | null): void {
   const blockedReason = summary.blockedReason ?? "database_admission";
   Object.assign(
     summary,
     databaseAdmissionYieldSummary({
-      admissionYieldReason: error.yieldReason ?? undefined,
+      admissionYieldReason: yieldReason ?? undefined,
       blockedReason,
       checked: summary.checked,
       error: summary.error,
@@ -800,7 +800,7 @@ async function fetchAnchorWorkRows(
     return queue;
   } catch (error) {
     if (error instanceof AnchorAdmissionYieldError) {
-      pauseAnchorAdmission(summary, error);
+      pauseAnchorAdmission(summary, error.yieldReason);
       return undefined;
     }
     if (isDueWorkRepairPending(error)) {
@@ -1349,7 +1349,7 @@ async function runAnchorTickBatched(input: {
       });
     } catch (error) {
       if (error instanceof AnchorAdmissionYieldError) {
-        pauseAnchorAdmission(summary, error);
+        pauseAnchorAdmission(summary, error.yieldReason);
         return summary;
       }
       summary.ok = false;
@@ -1428,7 +1428,7 @@ async function runAnchorTickBatched(input: {
       }
     } catch (error) {
       if (error instanceof AnchorAdmissionYieldError) {
-        pauseAnchorAdmission(summary, error);
+        pauseAnchorAdmission(summary, error.yieldReason);
         return summary;
       }
       throw error;
@@ -1439,7 +1439,7 @@ async function runAnchorTickBatched(input: {
       await flushAnchorStrikes(deps, strikes, summary);
     } catch (error) {
       if (error instanceof AnchorAdmissionYieldError) {
-        pauseAnchorAdmission(summary, error);
+        pauseAnchorAdmission(summary, error.yieldReason);
       } else {
         throw error;
       }
@@ -1637,7 +1637,7 @@ export async function runAnchorTick(
       }
     } catch (error) {
       if (error instanceof AnchorAdmissionYieldError) {
-        pauseAnchorAdmission(summary, error);
+        pauseAnchorAdmission(summary, error.yieldReason);
         return summary;
       }
       deps.log(
@@ -1671,7 +1671,7 @@ export async function runAnchorTick(
     });
   } catch (error) {
     if (error instanceof AnchorAdmissionYieldError) {
-      pauseAnchorAdmission(summary, error);
+      pauseAnchorAdmission(summary, error.yieldReason);
     } else {
       throw error;
     }
@@ -2734,7 +2734,7 @@ async function finalizeAnchorSweep(
     strikeResult = await flushAnchorStrikes(deps, strikes, merged);
   } catch (error) {
     if (error instanceof AnchorAdmissionYieldError) {
-      pauseAnchorAdmission(merged, error);
+      pauseAnchorAdmission(merged, error.yieldReason);
       return merged;
     }
     throw error;
@@ -2758,7 +2758,7 @@ async function finalizeAnchorSweep(
     dueProbe = await measureAnchorIsrcDue(merged.ok, preflight, askState, merged.queueDepth, deps);
   } catch (error) {
     if (error instanceof AnchorAdmissionYieldError) {
-      pauseAnchorAdmission(merged, error);
+      pauseAnchorAdmission(merged, error.yieldReason);
       return merged;
     }
     throw error;
@@ -2872,7 +2872,7 @@ export async function runAnchorSweep(
     firing = await classifyAnchorFiring(deps, askState);
   } catch (error) {
     if (error instanceof AnchorAdmissionYieldError) {
-      pauseAnchorAdmission(merged, error);
+      pauseAnchorAdmission(merged, error.yieldReason);
       return merged;
     }
     throw error;
@@ -2935,7 +2935,8 @@ export async function runAnchorSweep(
       paidDisabled = true;
     }
 
-    merged.queueDepth = page.gateState === "paused" ? merged.queueDepth : page.queueDepth;
+    merged.queueDepth =
+      page.gateState === "paused" ? (page.queueDepth ?? merged.queueDepth) : page.queueDepth;
     merged.apifyActorErrors += page.apifyActorErrors;
     merged.apifyResults += page.apifyResults;
     merged.apifyRowsSent += page.apifyRowsSent;
@@ -2999,14 +3000,8 @@ export async function runAnchorSweep(
       merged.error ??= page.error;
       await flushPausedAnchorStrikes(merged, deps, strikes);
       if (page.reason === "database_admission") {
-        Object.assign(merged, {
-          admissionOutcome: page.admissionOutcome,
-          ...(page.admissionYieldReason ? { admissionYieldReason: page.admissionYieldReason } : {}),
-          blockedReason: page.blockedReason ?? "database_admission",
-          gateState: "paused",
-          reason: "database_admission",
-          throttled: true,
-        });
+        merged.blockedReason = page.blockedReason ?? "database_admission";
+        pauseAnchorAdmission(merged, page.admissionYieldReason ?? null);
       } else {
         Object.assign(merged, dueWorkRepairPendingGate(merged));
       }
@@ -3355,7 +3350,7 @@ async function recoverAnchorPaidWork(
       blockedPaid ||= hasAnchorCheckpoint(checkpoint.trackId);
     } catch (error) {
       if (error instanceof AnchorAdmissionYieldError) {
-        pauseAnchorAdmission(summary, error);
+        pauseAnchorAdmission(summary, error.yieldReason);
         return false;
       }
       recoveryFailed = true;
@@ -3378,7 +3373,7 @@ async function recoverAnchorPaidWork(
       }
     } catch (error) {
       if (error instanceof AnchorAdmissionYieldError) {
-        pauseAnchorAdmission(summary, error);
+        pauseAnchorAdmission(summary, error.yieldReason);
         return false;
       }
       recoveryFailed = true;
@@ -3489,7 +3484,7 @@ async function main(): Promise<void> {
     apifyEnabledForRecovery = (await readAnchorPreflight()).apifyEnabled;
   } catch (error) {
     if (error instanceof AnchorAdmissionYieldError) {
-      pauseAnchorAdmission(recovered, error);
+      pauseAnchorAdmission(recovered, error.yieldReason);
       console.log(JSON.stringify({ ...recovered, elapsedMs: Date.now() - started }));
       return;
     }

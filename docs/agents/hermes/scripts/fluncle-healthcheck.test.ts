@@ -508,7 +508,7 @@ describe("judgeCron — the marker's body", () => {
     expect(cronCheck(cron, judgeCron(cron, dir)).status).toBe("degraded");
   });
 
-  test("a reconcile phase yield before the first window is incomplete, but partial work started", () => {
+  test("a reconcile phase yield before the first window leaves the daily run incomplete", () => {
     const cron = {
       cadenceMs: CRON.cadenceMs,
       match: "reconcile-hub-counts",
@@ -520,7 +520,7 @@ describe("judgeCron — the marker's body", () => {
       errors: 1,
       gateState: "paused",
       ok: false,
-      partial: true,
+      partial: false,
       produced: 0,
       reason: "database_admission",
       windows: 0,
@@ -1335,7 +1335,7 @@ describe("the summary half — the sweeps' own counters", () => {
       errors: 1,
       gateState: "paused",
       ok: false,
-      partial: true,
+      partial: false,
       produced: 0,
       reason: "database_admission",
       throttled: true,

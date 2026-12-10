@@ -201,8 +201,7 @@ function noPayloadAdmissionPause(job: string, summary: Record<string, unknown>):
     summary.reason === "database_admission" &&
     summary.windows === 0 &&
     summary.checked === 0 &&
-    summary.produced === 0 &&
-    summary.partial === true
+    summary.produced === 0
   );
 }
 

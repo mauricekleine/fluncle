@@ -345,7 +345,7 @@ describe("runReconcileHubCountsTick — windows", () => {
       errors: 0,
       gateState: "paused",
       ok: true,
-      partial: true,
+      partial: false,
       produced: 0,
       windows: 0,
     });

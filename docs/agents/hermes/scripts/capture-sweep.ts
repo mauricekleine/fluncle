@@ -4326,6 +4326,7 @@ async function main(): Promise<void> {
       JSON.stringify(
         databaseAdmissionYieldSummary({
           checked: 0,
+          partial: recoveredConfirmed + recoveredRejected > 0,
           writesConfirmed: recoveredConfirmed,
           writesFailed: recoveredRejected,
           writesPending: recoveredPending,
