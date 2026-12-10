@@ -23,7 +23,7 @@
       "sourceType": "local"
     },
     "fluncle-catalogue-prune": {
-      "computedHash": "5082d1a303257587823fdb0dd8f456ab00de512046579e8983f18bdce2a34b27",
+      "computedHash": "d9eed7cab0f07486d60e5cf401c76b54394f87a7df1103d90d456a57486d8a66",
       "source": "./packages/skills/fluncle-catalogue-prune",
       "sourceType": "local"
     },

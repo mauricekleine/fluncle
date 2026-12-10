@@ -3,7 +3,7 @@ import { createClient } from "@libsql/client";
 import { loadCatalogue, safePurgeArtists } from "./lib";
 
 test("enabled label identity protects artists from purge", async () => {
-  const db = createClient({ url: ":memory:" });
+  const db = createClient({ concurrency: 1, url: ":memory:" });
   await db.batch([
     "create table labels (id text, slug text, name text, seed_state text)",
     "create table tracks (track_id text, label text, label_id text, title text, album_id text)",
