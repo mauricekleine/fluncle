@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { type ComponentPropsWithoutRef, type ReactNode, useState } from "react";
 import { type ChatFinding, FindingCard } from "@/components/chat/finding-card";
 import { type KeyNotation } from "@/lib/key-notation";
-import { isLogId, isMixtapeLogId } from "@/lib/log-id";
+import { isLogId, isMixtapeLogId } from "@fluncle/contracts/log-id";
 import { cn } from "@/lib/utils";
 
 const OPEN_DELAY_MS = 450;

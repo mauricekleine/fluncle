@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isLogId, isMixtapeLogId } from "./log-id";
+import { isLogId, isMixtapeLogId } from "@fluncle/contracts/log-id";
 import { isLogPageParam } from "./log-page-param";
 
 describe("isLogPageParam (the /log param guard)", () => {

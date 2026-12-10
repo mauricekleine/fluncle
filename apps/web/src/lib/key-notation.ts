@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { csrfJsonHeaders, fetchCsrfToken } from "./authed-fetch";
-import { keyToCamelotCode } from "./key-camelot";
+import { keyToCamelotCode } from "@fluncle/contracts/util/key-camelot";
 
 const KEY_NOTATIONS = ["scales", "camelot"] as const;
 export type KeyNotation = (typeof KEY_NOTATIONS)[number];

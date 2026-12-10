@@ -17,7 +17,7 @@ export function isYoutubeVerification(value: unknown): value is YoutubeVerificat
   return YOUTUBE_VERIFICATION_VALUES.some((candidate) => candidate === value);
 }
 
-import { isLogId } from "../log-id";
+import { isLogId } from "@fluncle/contracts/log-id";
 import { parseArtistsJson } from "./artists";
 import {
   insertCurrentSonarTrackArtifactChangeInTransaction,

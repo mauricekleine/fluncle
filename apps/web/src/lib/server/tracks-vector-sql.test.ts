@@ -25,7 +25,7 @@ function metadataOf(statement: Record<string | symbol, unknown> | undefined): un
 
   return symbol ? statement?.[symbol] : undefined;
 }
-import { parseKey, toCamelot } from "../key-camelot";
+import { parseKey, toCamelot } from "@fluncle/contracts/util/key-camelot";
 import {
   applyTaste,
   isNamedMove,
