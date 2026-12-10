@@ -14,7 +14,6 @@ import {
   rebuildDefaultTrackHubAnchors,
   rebuildPublicProjection,
   repairPublicProjectionChunk,
-  shadowPublicProjections,
   type PublicProjectionClient,
 } from "../src/lib/server/public-projections";
 
@@ -43,7 +42,6 @@ export async function backfillShadowProjections(
   rebuilt: number;
   repaired: number;
   scheduled: number;
-  shadowMatched: boolean;
 }> {
   const limit = options.limit ?? 100;
   let rebuilt = 0;
@@ -82,20 +80,13 @@ export async function backfillShadowProjections(
   }
   const crawl = repairLimit > 0 ? await auditCrawlDueWork(client) : crawlAudit;
   const finalPublicAudit = repairLimit > 0 ? await auditPublicProjections(client) : publicAudit;
-  const publicShadow = await shadowPublicProjections(client);
   return {
-    artistMatched: finalPublicAudit.artistMatched && publicShadow.qualifiedArtistsMatched,
+    artistMatched: finalPublicAudit.artistMatched,
     crawlMatched: crawl.matched,
-    publicAggregatesMatched:
-      finalPublicAudit.aggregatesMatched &&
-      publicShadow.aggregateBucketsMatched &&
-      publicShadow.defaultTotalMatched &&
-      publicShadow.anchorOrderMatched &&
-      publicShadow.anchorEpochMatched,
+    publicAggregatesMatched: finalPublicAudit.aggregatesMatched,
     rebuilt,
     repaired,
     scheduled,
-    shadowMatched: publicShadow.matched,
   };
 }
 

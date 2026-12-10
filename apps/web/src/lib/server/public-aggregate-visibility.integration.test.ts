@@ -8,7 +8,6 @@ import {
   PUBLIC_AGGREGATE_VISIBILITY_CURSOR_KEY,
   PUBLIC_AGGREGATE_VISIBILITY_VERSION,
   PUBLIC_AGGREGATE_VISIBILITY_VERSION_KEY,
-  PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY,
   readProjectedAggregateBuckets,
   readProjectedDefaultTrackTotal,
 } from "./public-projection-cutover";
@@ -93,11 +92,6 @@ beforeEach(async () => {
   await rebuildPublicProjection(db, "public_aggregates", { generation: "aggregate-a", limit: 2 });
   await rebuildPublicProjection(db, "artist_qualification", { generation: "artists-a", limit: 2 });
   await rebuildDefaultTrackHubAnchors(db, { generation: "aggregate-a", now: () => NOW });
-  await db.execute({
-    args: [PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY, "true"],
-    sql: `insert into settings (key, value) values (?, ?)
-      on conflict(key) do update set value = excluded.value`,
-  });
 });
 
 afterEach(() => db.close());

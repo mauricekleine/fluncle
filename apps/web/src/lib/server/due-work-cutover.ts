@@ -26,8 +26,6 @@ async function maintainDueWork(
   return drainDueWorkBeforeRead(client, workKind);
 }
 
-export const TRACK_WORK_DUE_CUTOVER_ENABLED_KEY = "track_work_due_cutover_enabled";
-
 export type TrackWorkDueScope = "all" | DueWorkScope;
 
 export type DueWorkContinuation = { sortKey: string; subjectId: string };

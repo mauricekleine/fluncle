@@ -137,8 +137,8 @@ assert.match(
 );
 assert.match(
   projectionMaintenance.operatorNotes ?? "",
-  /track, crawl, and public cutovers gate their own families independently/,
-  "projection maintenance keeps independent cutover gates",
+  /all four projection families are checked for debt/,
+  "projection maintenance checks every family",
 );
 assert.match(
   projectionMaintenance.operatorNotes ?? "",

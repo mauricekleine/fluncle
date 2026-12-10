@@ -11,8 +11,6 @@ import {
 import { DueWorkMaintenancePendingError } from "./due-work";
 import { getSetting } from "./settings";
 
-export const CRAWL_DUE_CUTOVER_ENABLED_KEY = "crawl_due_cutover_enabled";
-
 export const CRAWL_BOX_FETCH_ENABLED_KEY = "crawl_box_fetch_enabled";
 
 export async function isCrawlBoxFetchEnabled(): Promise<boolean> {

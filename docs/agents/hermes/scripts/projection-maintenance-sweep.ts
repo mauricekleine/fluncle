@@ -54,11 +54,6 @@ type FamilyStatus = {
 type ProjectionStatusResponse = {
   ok: true;
   status: {
-    cutovers: {
-      crawlDueWork: boolean;
-      publicProjections: boolean;
-      trackDueWork: boolean;
-    };
     projections: {
       artistQualification: FamilyStatus;
       crawlDueWork: FamilyStatus;
@@ -121,7 +116,7 @@ export type ProjectionMaintenanceSummary = {
   converged: boolean | null;
   crawlDueWork: FamilySummary;
   errors: number;
-  gateState: "active" | "disabled" | null;
+  gateState: "active" | null;
   ok: boolean;
   oldestDebtAgeMs: number | null;
   outcome: ProjectionMaintenanceOutcome | null;
@@ -186,13 +181,8 @@ function parseStatus(value: unknown): ProjectionStatusResponse {
   if (!isObject(value) || value["ok"] !== true || !isObject(value["status"])) {
     throw new Error("projection status response is malformed");
   }
-  const cutovers = value["status"]["cutovers"];
   const projections = value["status"]["projections"];
   if (
-    !isObject(cutovers) ||
-    typeof cutovers["crawlDueWork"] !== "boolean" ||
-    typeof cutovers["publicProjections"] !== "boolean" ||
-    typeof cutovers["trackDueWork"] !== "boolean" ||
     !isObject(projections) ||
     !isFamilyStatus(projections["artistQualification"]) ||
     !isFamilyStatus(projections["crawlDueWork"]) ||
@@ -434,30 +424,6 @@ function advanceFamily(
   }
 }
 
-function maintainFamily(
-  run: RunCommand,
-  target: FamilyName,
-  enabled: boolean,
-  repairNeeded: boolean,
-  maxSteps: number,
-  wallMs: number | null,
-  oldestOutstandingMarkerAge: OldestOutstandingMarkerAge,
-  now: () => number,
-): FamilySummary {
-  if (!enabled) {
-    return { ...emptyFamily(), oldestOutstandingMarkerAge };
-  }
-  if (!repairNeeded) {
-    return {
-      ...emptyFamily(),
-      complete: true,
-      oldestOutstandingMarkerAge,
-      outcome: "no_debt",
-    };
-  }
-  return advanceFamily(run, target, maxSteps, wallMs, oldestOutstandingMarkerAge, now);
-}
-
 function worstOutcome(families: readonly FamilySummary[]): ProjectionMaintenanceOutcome | null {
   const severity: Record<ProjectionMaintenanceOutcome, number> = {
     no_debt: 0,
@@ -517,20 +483,6 @@ export function runProjectionMaintenanceTick(
     return summary;
   }
 
-  const cutovers = status.status.cutovers;
-  const activeFamilies =
-    Number(cutovers.trackDueWork) +
-    Number(cutovers.crawlDueWork) +
-    (cutovers.publicProjections ? 2 : 0);
-  if (activeFamilies === 0) {
-    summary.checked = 0;
-    summary.gateState = "disabled";
-    summary.produced = 0;
-    summary.reason = "projection_cutovers_disabled";
-    return summary;
-  }
-
-  summary.checked = activeFamilies;
   summary.gateState = "active";
 
   const projections = status.status.projections;
@@ -539,7 +491,6 @@ export function runProjectionMaintenanceTick(
   const artists = projections.artistQualification;
   const plans = [
     {
-      enabled: cutovers.trackDueWork,
       minSteps: 1,
       repairNeeded: dueWorkNeedsAdvance(projections.trackDueWork),
       status: projections.trackDueWork,
@@ -547,7 +498,6 @@ export function runProjectionMaintenanceTick(
       target: "track_due_work",
     },
     {
-      enabled: cutovers.crawlDueWork,
       minSteps: 1,
       repairNeeded: dueWorkNeedsAdvance(projections.crawlDueWork),
       status: projections.crawlDueWork,
@@ -555,7 +505,6 @@ export function runProjectionMaintenanceTick(
       target: "crawl_due_work",
     },
     {
-      enabled: cutovers.publicProjections,
       minSteps: PUBLIC_MIN_STEPS,
       repairNeeded:
         needsRepair(aggregates) || !aggregates.anchorsReady || !aggregates.durationGenerationReady,
@@ -564,7 +513,6 @@ export function runProjectionMaintenanceTick(
       target: "public_aggregates",
     },
     {
-      enabled: cutovers.publicProjections,
       minSteps: PUBLIC_MIN_STEPS,
       repairNeeded: needsRepair(artists),
       status: artists,
@@ -572,7 +520,6 @@ export function runProjectionMaintenanceTick(
       target: "artist_qualification",
     },
   ] as const satisfies readonly {
-    enabled: boolean;
     minSteps: number;
     repairNeeded: boolean;
     status: FamilyStatus;
@@ -580,16 +527,19 @@ export function runProjectionMaintenanceTick(
     target: FamilyName;
   }[];
 
+  summary.checked = plans.length;
   const results = new Map<FamilyName, FamilySummary>();
   for (const plan of oldestDebtFirst(
     plans.map((plan) => ({ ...plan, ageMs: markerAge(plan.status).ageMs })),
   )) {
     const age = markerAge(plan.status);
-    if (!plan.enabled || !plan.repairNeeded) {
-      results.set(
-        plan.target,
-        maintainFamily(run, plan.target, plan.enabled, false, 1, null, age, now),
-      );
+    if (!plan.repairNeeded) {
+      results.set(plan.target, {
+        ...emptyFamily(),
+        complete: true,
+        oldestOutstandingMarkerAge: age,
+        outcome: "no_debt",
+      });
       continue;
     }
     const budget = familyWallBudgetMs(RUN_WALL_BUDGET_MS - (now() - startedAt));
@@ -606,7 +556,7 @@ export function runProjectionMaintenanceTick(
       wallMs === null ? LEGACY_SAFE_MAX_STEPS : PROJECTION_MAX_STEPS,
       plan.minSteps,
     );
-    results.set(plan.target, maintainFamily(run, plan.target, true, true, steps, wallMs, age, now));
+    results.set(plan.target, advanceFamily(run, plan.target, steps, wallMs, age, now));
   }
 
   const targetedFamilies: readonly (readonly [FamilyName, FamilySummary])[] = plans.map((plan) => [

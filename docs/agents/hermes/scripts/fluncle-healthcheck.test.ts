@@ -673,21 +673,11 @@ describe("judgeCron — the marker's body", () => {
     }
   });
 
-  test("an admission-skipped newest marker over a converged or dark judgement stays fresh", () => {
+  test("an admission-skipped newest marker over a converged judgement stays fresh", () => {
     const judgements = [
       {
         message: "fresh; useful_completion",
         summary: { converged: true, oldestDebtAgeMs: null, outcome: "useful_completion" },
-      },
-      {
-        message: "fresh",
-        summary: {
-          converged: null,
-          gateState: "disabled",
-          oldestDebtAgeMs: null,
-          outcome: null,
-          reason: "projection_cutovers_disabled",
-        },
       },
     ];
     for (const { message, summary } of judgements) {

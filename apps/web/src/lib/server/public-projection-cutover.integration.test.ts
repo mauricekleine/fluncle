@@ -16,7 +16,6 @@ import { readKeyHistogram } from "./key-histogram";
 import {
   PUBLIC_AGGREGATE_DURATION_GENERATION_KEY,
   PUBLIC_AGGREGATE_VISIBILITY_VERSION_KEY,
-  PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY,
   readProjectedAggregateBuckets,
   readProjectedDefaultTrackTotal,
   readProjectedTrackHubPageStart,
@@ -133,10 +132,6 @@ beforeEach(async () => {
     projection: "public_aggregates",
   });
   await rebuildDefaultTrackHubAnchors(db, { generation: "exact-aggregate", now: () => NOW });
-  await db.execute({
-    args: [PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY, "true"],
-    sql: `insert into settings (key, value) values (?, ?)`,
-  });
 });
 
 afterEach(() => db.close());
@@ -312,10 +307,6 @@ describe("exact projected aggregates under bounded repair debt", () => {
     [
       "a stale duration marker",
       `update settings set value = 'stale' where key = '${PUBLIC_AGGREGATE_DURATION_GENERATION_KEY}'`,
-    ],
-    [
-      "disabled cutover",
-      `update settings set value = 'false' where key = '${PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY}'`,
     ],
   ])("uses live reads with %s", async (_name, sql) => {
     await db.execute(sql);

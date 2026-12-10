@@ -13,7 +13,6 @@ import {
   PUBLIC_AGGREGATE_DURATION_GENERATION_KEY,
   PUBLIC_AGGREGATE_VISIBILITY_VERSION,
   PUBLIC_AGGREGATE_VISIBILITY_VERSION_KEY,
-  PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY,
   publicAnchorOrderChangeKey,
   readProjectedAnchorLeafForPageStart,
   readProjectedTrackHubPageStart,
@@ -74,10 +73,7 @@ describe("page-local public anchor maintenance", () => {
         (scope, state, scanned_count, projected_qualified_count, source_digest, projected_digest,
          source_epoch, projection_epoch) values ('artists', 'complete', 0, 0, ?, ?, 0, 0)`,
     });
-    await db.execute({
-      args: [PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY, "true"],
-      sql: `insert into settings (key, value) values (?, ?)`,
-    });
+
     await db.execute({
       args: [PUBLIC_AGGREGATE_DURATION_GENERATION_KEY, "leaf:2026-01-01T00:00:00.000Z"],
       sql: `insert into settings (key, value) values (?, ?)`,
@@ -744,10 +740,6 @@ describe("page-local public anchor maintenance", () => {
       await expectServedPagesExact();
     }
 
-    await db.execute({
-      args: [PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY],
-      sql: `update settings set value = 'false' where key = ?`,
-    });
     await db.execute({
       args: [PROJECTION_AUDIT_SETTING_KEYS.public_aggregates],
       sql: `delete from settings where key = ?`,

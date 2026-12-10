@@ -1,5 +1,5 @@
 [Unit]
-Description=fluncle-projection-maintenance — bounded runtime projection repair after cutover
+Description=fluncle-projection-maintenance — bounded runtime projection repair
 Documentation=https://github.com/mauricekleine/fluncle/blob/main/docs/agents/hermes/projection-maintenance-timer/README.md
 Wants=network-online.target docker.service
 After=network-online.target docker.service

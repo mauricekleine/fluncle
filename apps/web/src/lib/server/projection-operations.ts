@@ -8,7 +8,6 @@ import {
   repairCrawlDueNodes,
   runCrawlDueRebuildChunk,
 } from "./crawl-due-work";
-import { CRAWL_DUE_CUTOVER_ENABLED_KEY } from "./crawl-cutover";
 import { logEvent } from "./log";
 import { markPublicProjectionSourceChangedStatements } from "./public-projection-source-maintenance";
 import {
@@ -23,7 +22,6 @@ import {
   PENDING_TRACK_SOURCE_MARKERS_SQL,
   PHYSICAL_REPAIR_LIMIT,
 } from "./due-work-source-repair";
-import { TRACK_WORK_DUE_CUTOVER_ENABLED_KEY } from "./due-work-cutover";
 import {
   PUBLIC_ANCHOR_FORMAT_VERSION,
   readTrackAnchorSourcePage,
@@ -35,18 +33,11 @@ import {
 import {
   advanceProjectionAudit,
   clearProjectionAuditEvidence,
-  PROJECTION_AUDIT_SETTING_KEYS,
-  PROJECTION_AUDIT_VERSIONS,
   readProjectionAuditEvidence,
   type ProjectionAuditEvidence,
-  type ProjectionAuditTarget,
 } from "./projection-audit";
 import {
-  ANCHOR_LEAF_META_VALID_SQL,
-  ANCHOR_LEAF_ROWS_SQL,
-  ANCHOR_SHARD_RANGE_SQL,
   isCurrentProjectedTrackHubAnchorDocumentUsable,
-  PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY,
   PUBLIC_AGGREGATE_DURATION_GENERATION_KEY,
   PUBLIC_AGGREGATE_VISIBILITY_VERSION,
   PUBLIC_AGGREGATE_VISIBILITY_VERSION_KEY,
@@ -68,7 +59,7 @@ export type ProjectionTarget =
   | "crawl_due_work"
   | "public_aggregates"
   | "track_due_work";
-export type ProjectionCutover = "crawl_due_work" | "public_projections" | "track_due_work";
+
 export type ProjectionStepAction = "audit" | "rebuild" | "repair";
 
 type ProjectionClient = Pick<Client, "batch" | "execute">;
@@ -107,21 +98,11 @@ type FamilyStatus = {
 };
 
 export type ProjectionStatus = {
-  cutovers: {
-    crawlDueWork: boolean;
-    publicProjections: boolean;
-    trackDueWork: boolean;
-  };
   projections: {
     artistQualification: FamilyStatus;
     crawlDueWork: FamilyStatus;
     publicAggregates: FamilyStatus & { anchorsReady: boolean; durationGenerationReady: boolean };
     trackDueWork: FamilyStatus & { catalogueRankMarkerAgeMs: number | null };
-  };
-  readyToOpen: {
-    crawlDueWork: boolean;
-    publicProjections: boolean;
-    trackDueWork: boolean;
   };
 };
 
@@ -200,11 +181,6 @@ function emptyRebuild(total = 1): RebuildStatus {
 
 function digest(value: unknown): null | string {
   return typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? value : null;
-}
-
-function boolSetting(rows: readonly unknown[], key: string): boolean {
-  const row = (rows as { key: string; value: string }[]).find((candidate) => candidate.key === key);
-  return row?.value === "true";
 }
 
 function integerSetting(rows: readonly unknown[], key: string): number {
@@ -317,18 +293,7 @@ async function assertProjectionAuditReady(
   client: ProjectionClient,
   target: ProjectionTarget,
 ): Promise<void> {
-  const cutoverKey =
-    target === "track_due_work"
-      ? TRACK_WORK_DUE_CUTOVER_ENABLED_KEY
-      : target === "crawl_due_work"
-        ? CRAWL_DUE_CUTOVER_ENABLED_KEY
-        : PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY;
-  const statements: InStatement[] = [
-    {
-      args: [cutoverKey],
-      sql: `select value from settings where key = ? limit 1`,
-    },
-  ];
+  const statements: InStatement[] = [];
   if (target === "track_due_work") {
     statements.push(
       {
@@ -376,8 +341,7 @@ async function assertProjectionAuditReady(
     );
   }
   const results = await client.batch(statements);
-  const cutoverOpen = results[0]?.rows[0]?.value === "true";
-  const rebuildRows = results[1]?.rows ?? [];
+  const rebuildRows = results[0]?.rows ?? [];
 
   const rebuildComplete =
     target === "track_due_work"
@@ -389,9 +353,9 @@ async function assertProjectionAuditReady(
         ? rebuildRows[0]?.state === "complete" &&
           rebuildRows[0]?.definition_version === crawlDueDefinitionVersion()
         : rebuildRows[0]?.state === "complete";
-  const repairDebt = results.slice(2).some((result) => result.rows.length > 0);
-  if (cutoverOpen || !rebuildComplete || repairDebt) {
-    throw new Error("projection audit requires a dark, rebuilt target with no repair debt");
+  const repairDebt = results.slice(1).some((result) => result.rows.length > 0);
+  if (!rebuildComplete || repairDebt) {
+    throw new Error("projection audit requires a rebuilt target with no repair debt");
   }
 }
 
@@ -548,15 +512,12 @@ export async function getProjectionStatusFor(client: ProjectionClient): Promise<
   const results = await client.batch([
     {
       args: [
-        CRAWL_DUE_CUTOVER_ENABLED_KEY,
         CRAWL_DUE_AUDIT_FENCE_KEY,
-        PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY,
         TRACK_DUE_AUDIT_FENCE_KEY,
-        TRACK_WORK_DUE_CUTOVER_ENABLED_KEY,
         PUBLIC_AGGREGATE_DURATION_GENERATION_KEY,
         PUBLIC_AGGREGATE_VISIBILITY_VERSION_KEY,
       ],
-      sql: `select key, value from settings where key in (?, ?, ?, ?, ?, ?, ?)`,
+      sql: `select key, value from settings where key in (?, ?, ?, ?)`,
     },
     {
       args: [PROJECTION_STATUS_COUNT_LIMIT + 1],
@@ -714,23 +675,12 @@ export async function getProjectionStatusFor(client: ProjectionClient): Promise<
     "projection_epoch",
     artistAudit,
   );
-  const publicReady = publicAggregates.ready && artistQualification.ready;
   return {
-    cutovers: {
-      crawlDueWork: boolSetting(settingRows, CRAWL_DUE_CUTOVER_ENABLED_KEY),
-      publicProjections: boolSetting(settingRows, PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY),
-      trackDueWork: boolSetting(settingRows, TRACK_WORK_DUE_CUTOVER_ENABLED_KEY),
-    },
     projections: {
       artistQualification,
       crawlDueWork: crawl,
       publicAggregates,
       trackDueWork: track,
-    },
-    readyToOpen: {
-      crawlDueWork: crawl.ready,
-      publicProjections: publicReady,
-      trackDueWork: track.ready,
     },
   };
 }
@@ -2570,217 +2520,4 @@ export async function advanceProjectionFor(
     ...outcome,
     status: includeStatus ? await getProjectionStatusFor(client) : undefined,
   };
-}
-
-const CUTOVER_KEYS: Record<ProjectionCutover, string> = {
-  crawl_due_work: CRAWL_DUE_CUTOVER_ENABLED_KEY,
-  public_projections: PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY,
-  track_due_work: TRACK_WORK_DUE_CUTOVER_ENABLED_KEY,
-};
-
-function matchingAuditSql(alias: string, target: ProjectionAuditTarget): string {
-  const auditVersion = PROJECTION_AUDIT_VERSIONS[target];
-  const sourceFence =
-    target === "track_due_work" || target === "crawl_due_work"
-      ? `and json_extract(${alias}.value, '$.sourceFence') = coalesce((select cast(fence.value as integer)
-          from settings fence where fence.key = '${target === "track_due_work" ? TRACK_DUE_AUDIT_FENCE_KEY : CRAWL_DUE_AUDIT_FENCE_KEY}'
-            and fence.value <> '' and fence.value not glob '*[^0-9]*'), 0)`
-      : "";
-  return `json_valid(${alias}.value)
-    and json_extract(${alias}.value, '$.version') = ${auditVersion}
-    and json_extract(${alias}.value, '$.target') = '${target}'
-    and json_extract(${alias}.value, '$.complete') = 1
-    and json_extract(${alias}.value, '$.matched') = 1
-    and typeof(json_extract(${alias}.value, '$.sourceDigest')) = 'text'
-    and length(json_extract(${alias}.value, '$.sourceDigest')) = 64
-    and json_extract(${alias}.value, '$.sourceDigest') not glob '*[^0-9a-f]*'
-    and typeof(json_extract(${alias}.value, '$.projectedDigest')) = 'text'
-    and length(json_extract(${alias}.value, '$.projectedDigest')) = 64
-    and json_extract(${alias}.value, '$.projectedDigest') not glob '*[^0-9a-f]*'
-    and json_extract(${alias}.value, '$.sourceDigest') =
-        json_extract(${alias}.value, '$.projectedDigest')
-    ${sourceFence}`;
-}
-
-function openCutoverStatement(target: ProjectionCutover) {
-  const key = CUTOVER_KEYS[target];
-  if (target === "track_due_work") {
-    const rebuildProof = DUE_WORK_BACKFILLS.map(
-      () =>
-        `exists (select 1 from due_work_rebuilds
-          where work_kind = ? and subject_type = ? and state = 'complete'
-            and definition_version = ?)`,
-    ).join(" and ");
-    return {
-      args: [
-        key,
-        PROJECTION_AUDIT_SETTING_KEYS.track_due_work,
-        ...DUE_WORK_BACKFILLS.flatMap((definition) => [
-          definition.workKind,
-          definition.subjectType,
-          definition.definitionVersion,
-        ]),
-      ],
-      sql: `insert into settings (key, value)
-        select ?, 'true' where
-          exists (select 1 from settings audit where audit.key = ?
-            and ${matchingAuditSql("audit", "track_due_work")})
-          and not exists (select 1 from due_work indexed by due_work_repair_idx
-            where state = 'repair')
-          and ${rebuildProof}
-          and (select count(*) from due_work_rebuilds) = ${DUE_WORK_BACKFILLS.length}
-        on conflict(key) do update set value = excluded.value`,
-    };
-  }
-  if (target === "crawl_due_work") {
-    return {
-      args: [key, PROJECTION_AUDIT_SETTING_KEYS.crawl_due_work, crawlDueDefinitionVersion()],
-      sql: `insert into settings (key, value)
-        select ?, 'true' where
-          exists (select 1 from settings audit where audit.key = ?
-            and ${matchingAuditSql("audit", "crawl_due_work")})
-          and exists (select 1 from crawl_due_work_rebuilds
-            where scope = 'frontier' and state = 'complete' and definition_version = ?)
-          and not exists (select 1 from crawl_due_work indexed by crawl_due_work_repair_idx
-            where state = 'repair')
-          and not exists (select 1 from crawl_projection_repairs
-            indexed by crawl_projection_repairs_order_idx)
-        on conflict(key) do update set value = excluded.value`,
-    };
-  }
-  return {
-    args: [
-      key,
-      PROJECTION_AUDIT_SETTING_KEYS.public_aggregates,
-      PROJECTION_AUDIT_SETTING_KEYS.artist_qualification,
-      TRACKS_HUB_ANCHOR_ADDRESS.hub,
-      TRACKS_HUB_ANCHOR_ADDRESS.clauseHash,
-      PUBLIC_ANCHOR_FORMAT_VERSION,
-      TRACKS_HUB_PAGE_SIZE,
-      TRACKS_HUB_PAGE_SIZE,
-      TRACKS_HUB_PAGE_SIZE,
-      TRACKS_HUB_PAGE_SIZE,
-      TRACKS_HUB_PAGE_SIZE,
-    ],
-    sql: `insert into settings (key, value)
-      select ?, 'true' where
-        exists (select 1 from public_aggregate_state aggregate
-          where aggregate.scope = 'tracks' and aggregate.state = 'complete'
-            and aggregate.aggregate_epoch = aggregate.source_epoch
-            and not exists (select 1 from projection_repairs
-              indexed by projection_repairs_order_idx
-              where projection = 'public_aggregates')
-            and exists (select 1 from settings audit where audit.key = ?
-              and ${matchingAuditSql("audit", "public_aggregates")}
-              and json_extract(audit.value, '$.sourceEpoch') = aggregate.source_epoch
-              and json_extract(audit.value, '$.sourceFence') = aggregate.source_epoch
-              and json_extract(audit.value, '$.anchorGeneration') = aggregate.generation
-              and json_extract(audit.value, '$.anchorOrderEpoch') =
-                aggregate.release_hub_order_epoch))
-        and exists (select 1 from artist_qualification_state artist
-          where artist.scope = 'artists' and artist.state = 'complete'
-            and artist.projection_epoch = artist.source_epoch
-            and not exists (select 1 from projection_repairs
-              indexed by projection_repairs_order_idx
-              where projection = 'artist_qualification')
-            and exists (select 1 from settings audit where audit.key = ?
-              and ${matchingAuditSql("audit", "artist_qualification")}
-              and json_extract(audit.value, '$.sourceEpoch') = artist.source_epoch
-              and json_extract(audit.value, '$.sourceFence') = artist.source_epoch))
-        and exists (select 1 from public_aggregate_state aggregate
-          join hub_page_anchor_validity validity
-            on validity.hub = ? and validity.clause_hash = ?
-           and validity.anchor_format_version = ?
-           and validity.order_epoch = aggregate.release_hub_order_epoch
-           and validity.generation = aggregate.generation
-          where aggregate.scope = 'tracks' and aggregate.state = 'complete'
-            and aggregate.aggregate_epoch = aggregate.source_epoch
-            and exists (select 1 from hub_page_anchors shard
-              where shard.hub = validity.hub
-                and shard.clause_hash >= validity.clause_hash || ':' || validity.generation || ':'
-                and shard.clause_hash < validity.clause_hash || ':' || validity.generation || ':\uffff')
-            and ((
-              -- A leaf document proves itself from run metadata: every shard is a valid run and
-              -- the runs cover exactly the projected total.
-              not exists (select 1 from hub_page_anchors shard
-                where ${ANCHOR_SHARD_RANGE_SQL} and not ${ANCHOR_LEAF_META_VALID_SQL})
-              and (select coalesce(sum(${ANCHOR_LEAF_ROWS_SQL}), 0) from hub_page_anchors shard
-                where ${ANCHOR_SHARD_RANGE_SQL}) = aggregate.default_track_total
-            ) or (
-            not exists (select 1 from hub_page_anchors shard
-              where ${ANCHOR_SHARD_RANGE_SQL} and ${ANCHOR_LEAF_META_VALID_SQL})
-            and not exists (select 1 from hub_page_anchors shard
-              where shard.hub = validity.hub
-                and shard.clause_hash >= validity.clause_hash || ':' || validity.generation || ':'
-                and shard.clause_hash < validity.clause_hash || ':' || validity.generation || ':\uffff'
-                and (not json_valid(shard.anchors_json)
-                  or json_type(case when json_valid(shard.anchors_json)
-                    then shard.anchors_json else 'null' end) <> 'array'))
-            and (select count(*) from hub_page_anchors shard,
-              json_each(case when json_valid(shard.anchors_json) then shard.anchors_json else '[]' end) item
-              where shard.hub = validity.hub
-                and shard.clause_hash >= validity.clause_hash || ':' || validity.generation || ':'
-                and shard.clause_hash < validity.clause_hash || ':' || validity.generation || ':\uffff')
-              = cast(aggregate.default_track_total / ? as integer)
-            and not exists (select 1 from hub_page_anchors shard,
-              json_each(case when json_valid(shard.anchors_json) then shard.anchors_json else '[]' end) item
-              where shard.hub = validity.hub
-                and shard.clause_hash >= validity.clause_hash || ':' || validity.generation || ':'
-                and shard.clause_hash < validity.clause_hash || ':' || validity.generation || ':\uffff'
-                and (json_type(item.value) <> 'object'
-                  or typeof(json_extract(item.value, '$.id')) <> 'text'
-                  or json_extract(item.value, '$.id') = ''
-                  or json_type(item.value, '$.key') is null
-                  or json_type(item.value, '$.key') not in ('null', 'text')
-                  or typeof(json_extract(item.value, '$.page')) <> 'integer'))
-            and coalesce((select count(distinct json_extract(item.value, '$.id'))
-              from hub_page_anchors shard,
-              json_each(case when json_valid(shard.anchors_json) then shard.anchors_json else '[]' end) item
-              where shard.hub = validity.hub
-                and shard.clause_hash >= validity.clause_hash || ':' || validity.generation || ':'
-                and shard.clause_hash < validity.clause_hash || ':' || validity.generation || ':\uffff'), 0)
-              = cast(aggregate.default_track_total / ? as integer)
-            and coalesce((select count(distinct json_extract(item.value, '$.page'))
-              from hub_page_anchors shard,
-              json_each(case when json_valid(shard.anchors_json) then shard.anchors_json else '[]' end) item
-              where shard.hub = validity.hub
-                and shard.clause_hash >= validity.clause_hash || ':' || validity.generation || ':'
-                and shard.clause_hash < validity.clause_hash || ':' || validity.generation || ':\uffff'), 0)
-              = cast(aggregate.default_track_total / ? as integer)
-            and (aggregate.default_track_total < ? or
-              ((select min(json_extract(item.value, '$.page')) from hub_page_anchors shard,
-                json_each(case when json_valid(shard.anchors_json) then shard.anchors_json else '[]' end) item
-                where shard.hub = validity.hub
-                  and shard.clause_hash >= validity.clause_hash || ':' || validity.generation || ':'
-                  and shard.clause_hash < validity.clause_hash || ':' || validity.generation || ':\uffff') = 2
-               and (select max(json_extract(item.value, '$.page')) from hub_page_anchors shard,
-                json_each(case when json_valid(shard.anchors_json) then shard.anchors_json else '[]' end) item
-                where shard.hub = validity.hub
-                  and shard.clause_hash >= validity.clause_hash || ':' || validity.generation || ':'
-                  and shard.clause_hash < validity.clause_hash || ':' || validity.generation || ':\uffff')
-                 = cast(aggregate.default_track_total / ? as integer) + 1)))))
-      on conflict(key) do update set value = excluded.value`,
-  };
-}
-
-export async function setProjectionCutoverFor(
-  client: ProjectionClient,
-  input: { enabled: boolean; target: ProjectionCutover },
-): Promise<ProjectionStatus> {
-  if (!input.enabled) {
-    await client.execute({
-      args: [CUTOVER_KEYS[input.target], "false"],
-      sql: `insert into settings (key, value) values (?, ?)
-        on conflict(key) do update set value = excluded.value`,
-    });
-    return getProjectionStatusFor(client);
-  }
-  if (input.target === "public_projections" && !(await anchorsReady(client))) {
-    throw new Error(`${input.target} is not converged and cannot be opened`);
-  }
-  const results = await client.batch([openCutoverStatement(input.target)], "write");
-  if ((results[0]?.rowsAffected ?? 0) !== 1) {
-    throw new Error(`${input.target} is not converged and cannot be opened`);
-  }
-  return getProjectionStatusFor(client);
 }

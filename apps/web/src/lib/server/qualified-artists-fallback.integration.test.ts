@@ -10,7 +10,6 @@ import { getDb } from "./db";
 import { runWithDatabaseRequestScope } from "./database-request-scope";
 import { createIntegrationDb, seedCatalogueTrack } from "./integration-db";
 import {
-  PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY,
   type PublicProjectionReadClient,
   readQualifiedArtistIds,
 } from "./public-projection-cutover";
@@ -71,10 +70,7 @@ beforeEach(async () => {
     });
   }
   await ensurePublicProjectionState(db);
-  await db.execute({
-    args: [PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY],
-    sql: `insert into settings (key, value) values (?, 'true')`,
-  });
+
   await db.execute(`insert into projection_repairs
     (projection, subject_type, subject_id, source_epoch, source_version, created_at, updated_at)
     values ('artist_qualification', 'artist', 'weighted', 0, 'pending', '${OLD}', '${OLD}')`);

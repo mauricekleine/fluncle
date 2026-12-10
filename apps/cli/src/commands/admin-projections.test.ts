@@ -4,14 +4,12 @@ import * as realApi from "../api";
 const calls: { body?: unknown; method: string; path: string }[] = [];
 const postResponses: unknown[] = [];
 const status = {
-  cutovers: { crawlDueWork: false, publicProjections: false, trackDueWork: false },
   projections: {
     artistQualification: family(true),
     crawlDueWork: family(false),
     publicAggregates: { ...family(true), anchorsReady: true },
     trackDueWork: family(true),
   },
-  readyToOpen: { crawlDueWork: false, publicProjections: true, trackDueWork: true },
 };
 
 function family(ready: boolean) {
@@ -85,14 +83,13 @@ beforeEach(() => {
 });
 
 describe("projection operator commands", () => {
-  test("keeps status, bounded steps, and cutover writes on fixed transports", async () => {
+  test("keeps status and bounded steps on fixed transports", async () => {
     await projections.getProjectionStatusCommand();
     await projections.advanceProjectionCommand({
       action: "repair",
       limit: 25,
       target: "crawl_due_work",
     });
-    await projections.setProjectionCutoverCommand({ enabled: false, target: "public_projections" });
 
     expect(calls).toEqual([
       { method: "GET", path: "/api/v1/admin/projections/status" },
@@ -100,11 +97,6 @@ describe("projection operator commands", () => {
         body: { action: "repair", limit: 25 },
         method: "POST",
         path: "/api/v1/admin/projections/crawl_due_work/advance",
-      },
-      {
-        body: { enabled: false },
-        method: "PUT",
-        path: "/api/v1/admin/projections/public_projections/cutover",
       },
     ]);
   });
@@ -493,8 +485,6 @@ describe("projection operator commands", () => {
     expect(() => projections.parseProjectionMaxSteps("9007199254740992")).toThrow(/whole number/);
     expect(() => projections.parseProjectionTarget("tracks")).toThrow(/must be/);
     expect(() => projections.parseProjectionAction("sql")).toThrow(/audit, rebuild, or repair/);
-    expect(() => projections.parseProjectionCutover("public_aggregates")).toThrow(/must be/);
-    expect(() => projections.parseProjectionEnabled("yes")).toThrow(/true or false/);
   });
 
   test("walks re-key pages only while applying, and resumes from the server's cursor", async () => {
@@ -563,7 +553,7 @@ describe("projection operator commands", () => {
   test("prints readiness without leaking digests or raw source coordinates", () => {
     const lines = projections.projectionStatusLines(status);
     expect(lines).toHaveLength(4);
-    expect(lines.join("\n")).toContain("Track due-work: ready; cutover dark");
+    expect(lines.join("\n")).toContain("Track due-work: ready");
     expect(lines.join("\n")).not.toContain("bbbbbbbb");
   });
 });

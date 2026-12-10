@@ -14,7 +14,7 @@ export type ProjectionTarget =
   | "crawl_due_work"
   | "public_aggregates"
   | "track_due_work";
-export type ProjectionCutover = "crawl_due_work" | "public_projections" | "track_due_work";
+
 export type ProjectionAction = "audit" | "rebuild" | "repair";
 
 type ContractProjectionStatus = AdminContractResponse<"get_projection_status">["status"];
@@ -23,7 +23,7 @@ type FamilyStatus = Pick<
   ProjectionFamilies["artistQualification"],
   "ready" | "rebuild" | "repairs"
 >;
-type ProjectionStatus = Pick<ContractProjectionStatus, "cutovers"> & {
+type ProjectionStatus = {
   projections: Record<keyof ProjectionFamilies, FamilyStatus>;
 };
 type ProjectionStepResponse = AdminContractResponse<"advance_projection">;
@@ -138,14 +138,6 @@ export async function advanceProjectionCommand(
   return { ...response, ...rebuild, processed, scheduled, status, steps, wallStopped };
 }
 
-export async function setProjectionCutoverCommand(input: {
-  enabled: boolean;
-  target: ProjectionCutover;
-}) {
-  const { enabled, target } = input;
-  return adminContractRequest("set_projection_cutover", { enabled, target });
-}
-
 export type DueWorkRekeyResponse = AdminContractResponse<"rekey_due_work_queue"> & {
   pages: number;
 };
@@ -210,13 +202,6 @@ export function dueWorkRekeyLine(result: DueWorkRekeyResponse): string {
   return `${result.workKind} re-key — ${verb} over ${result.pages} page(s); ${remaining} still on the old key; cursor ${result.cursor ?? "start"}; definition ${result.definitionVersion}.`;
 }
 
-export function parseProjectionEnabled(value: string): boolean {
-  if (value !== "true" && value !== "false") {
-    throw new Error("--enabled must be true or false");
-  }
-  return value === "true";
-}
-
 export function parseProjectionLimit(value: string): number {
   const limit = Number(value);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > PROJECTION_STEP_LIMIT_MAX) {
@@ -261,13 +246,6 @@ export function parseProjectionTarget(value: string): ProjectionTarget {
   return value;
 }
 
-export function parseProjectionCutover(value: string): ProjectionCutover {
-  if (value !== "crawl_due_work" && value !== "public_projections" && value !== "track_due_work") {
-    throw new Error("--target must be crawl_due_work, public_projections, or track_due_work");
-  }
-  return value;
-}
-
 export function parseProjectionAction(value: string): ProjectionAction {
   if (value !== "audit" && value !== "rebuild" && value !== "repair") {
     throw new Error("--action must be audit, rebuild, or repair");
@@ -276,20 +254,12 @@ export function parseProjectionAction(value: string): ProjectionAction {
 }
 
 export function projectionStatusLines(status: ProjectionStatus): string[] {
-  const row = (name: string, family: FamilyStatus, enabled: boolean) =>
-    `${name}: ${family.ready ? "ready" : "not ready"}; cutover ${enabled ? "open" : "dark"}; rebuild ${family.rebuild.completed}/${family.rebuild.total}; repairs ${family.repairs.total.count}${family.repairs.total.truncated ? "+" : ""}.`;
+  const row = (name: string, family: FamilyStatus) =>
+    `${name}: ${family.ready ? "ready" : "not ready"}; rebuild ${family.rebuild.completed}/${family.rebuild.total}; repairs ${family.repairs.total.count}${family.repairs.total.truncated ? "+" : ""}.`;
   return [
-    row("Track due-work", status.projections.trackDueWork, status.cutovers.trackDueWork),
-    row("Crawl due-work", status.projections.crawlDueWork, status.cutovers.crawlDueWork),
-    row(
-      "Public aggregates",
-      status.projections.publicAggregates,
-      status.cutovers.publicProjections,
-    ),
-    row(
-      "Artist qualification",
-      status.projections.artistQualification,
-      status.cutovers.publicProjections,
-    ),
+    row("Track due-work", status.projections.trackDueWork),
+    row("Crawl due-work", status.projections.crawlDueWork),
+    row("Public aggregates", status.projections.publicAggregates),
+    row("Artist qualification", status.projections.artistQualification),
   ];
 }

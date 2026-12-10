@@ -3,7 +3,6 @@ import { ProjectionStatusSchema } from "@fluncle/contracts/orpc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LOCAL_DB_CONCURRENCY } from "../database-concurrency";
-import { CATALOGUE_RANK_STATE_KEY } from "./catalogue-rank-state";
 import { crawlDueDefinitionVersion } from "./crawl-due-work";
 import { DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID } from "./due-work";
 import { DUE_WORK_BACKFILLS } from "./due-work-registry";
@@ -38,7 +37,6 @@ import {
   advancePublicAnchors,
   getProjectionStatusFor,
   PublicAnchorRebuildCountMismatchError,
-  setProjectionCutoverFor,
 } from "./projection-operations";
 import { TRACKS_HUB_ANCHOR_ADDRESS, TRACKS_HUB_PAGE_SIZE } from "./tracks-hub";
 
@@ -364,8 +362,6 @@ describe("projection production operations", () => {
           sql: "select value from settings where key = ?",
         });
         expect(marker.rows[0]?.value).toBe(`${generation}:${completedAt}`);
-        await db.execute(`insert into settings (key, value)
-          values ('public_projection_cutover_enabled', 'true')`);
         expect(await readProjectedDefaultTrackTotal(db)).toBe(3);
         for (let repairStep = 0; repairStep < 10; repairStep += 1) {
           await advanceProjectionFor(db, {
@@ -400,35 +396,6 @@ describe("projection production operations", () => {
     throw new Error("duration generation did not finish within 20 bounded steps");
   });
 
-  it("reports dark readiness and opens only fixed setting keys", async () => {
-    const before = await getProjectionStatusFor(db);
-    expect(before.cutovers).toEqual({
-      crawlDueWork: false,
-      publicProjections: false,
-      trackDueWork: false,
-    });
-    expect(before.readyToOpen).toEqual({
-      crawlDueWork: true,
-      publicProjections: true,
-      trackDueWork: true,
-    });
-
-    const after = await setProjectionCutoverFor(db, {
-      enabled: true,
-      target: "track_due_work",
-    });
-    expect(after.cutovers.trackDueWork).toBe(true);
-    expect(
-      (await db.execute(`select key, value from settings`)).rows.map((row) => [row.key, row.value]),
-    ).toContainEqual(["track_work_due_cutover_enabled", "true"]);
-
-    const publicStatus = await setProjectionCutoverFor(db, {
-      enabled: true,
-      target: "public_projections",
-    });
-    expect(publicStatus.cutovers.publicProjections).toBe(true);
-  });
-
   it("invalidates track audit evidence from the prior tuple definition", async () => {
     await db.execute({
       args: [PROJECTION_AUDIT_SETTING_KEYS.track_due_work],
@@ -436,10 +403,7 @@ describe("projection production operations", () => {
     });
 
     expect(await readProjectionAuditEvidence(db, "track_due_work")).toBeUndefined();
-    expect((await getProjectionStatusFor(db)).readyToOpen.trackDueWork).toBe(false);
-    await expect(
-      setProjectionCutoverFor(db, { enabled: true, target: "track_due_work" }),
-    ).rejects.toThrow(/not converged/);
+    expect((await getProjectionStatusFor(db)).projections.trackDueWork.ready).toBe(false);
 
     const auditClient = {
       batch: db.batch.bind(db),
@@ -865,121 +829,6 @@ describe("projection production operations", () => {
   );
 
   it.each([
-    ["track_due_work", "track_work_due_cutover_enabled", "track_due_work"],
-    ["crawl_due_work", "crawl_due_cutover_enabled", "crawl_due_work"],
-    ["public_aggregates", "public_projection_cutover_enabled", "public_projections"],
-    ["artist_qualification", "public_projection_cutover_enabled", "public_projections"],
-  ] as const)(
-    "blocks the %s cutover after atomically beginning an audit",
-    async (target, _cutoverKey, cutover) => {
-      await db.execute({
-        args: [PROJECTION_AUDIT_SETTING_KEYS[target]],
-        sql: `delete from settings where key = ?`,
-      });
-      if (target === "track_due_work") {
-        await db.execute({
-          args: [
-            CATALOGUE_RANK_STATE_KEY,
-            JSON.stringify({ corpus: "v5:stale", embeddedFindings: 0, findings: 0 }),
-          ],
-          sql: `insert into settings (key, value) values (?, ?)
-            on conflict(key) do update set value = excluded.value`,
-        });
-      }
-
-      const auditClient = {
-        batch: db.batch.bind(db),
-        execute: async (statement: InStatement | string) => {
-          const sql = typeof statement === "string" ? statement : statement.sql;
-          if (
-            (target === "track_due_work" && sql.includes("from tracks t")) ||
-            (target === "crawl_due_work" && sql.includes("from crawl_frontier cf"))
-          ) {
-            return db.execute(`select 1 where 0`);
-          }
-          return typeof statement === "string" ? db.execute(statement) : db.execute(statement);
-        },
-      };
-      const audit = await advanceProjectionAudit(auditClient, target, 1);
-      expect(audit.complete).toBe(false);
-      const saved = await db.execute({
-        args: [PROJECTION_AUDIT_SETTING_KEYS[target]],
-        sql: `select value from settings where key = ?`,
-      });
-      const savedValue = saved.rows[0]?.value;
-      expect(typeof savedValue).toBe("string");
-      if (typeof savedValue !== "string") {
-        throw new Error("projection audit state was not stored as JSON text");
-      }
-      expect(JSON.parse(savedValue)).toMatchObject({ complete: false, target });
-      if (target === "track_due_work") {
-        const rankState = await db.execute({
-          args: [CATALOGUE_RANK_STATE_KEY],
-          sql: `select value from settings where key = ?`,
-        });
-        expect(rankState.rows[0]?.value).not.toBe(
-          JSON.stringify({ corpus: "v5:stale", embeddedFindings: 0, findings: 0 }),
-        );
-      }
-      await expect(setProjectionCutoverFor(db, { enabled: true, target: cutover })).rejects.toThrow(
-        /not converged/,
-      );
-    },
-  );
-
-  it.each([
-    ["track_due_work", "track_work_due_cutover_enabled"],
-    ["crawl_due_work", "crawl_due_cutover_enabled"],
-    ["public_aggregates", "public_projection_cutover_enabled"],
-    ["artist_qualification", "public_projection_cutover_enabled"],
-  ] as const)(
-    "does not read a %s audit page when the cutover opens before initialization",
-    async (target, cutoverKey) => {
-      await db.execute({
-        args: [PROJECTION_AUDIT_SETTING_KEYS[target]],
-        sql: `delete from settings where key = ?`,
-      });
-      await db.execute({
-        args: [cutoverKey],
-        sql: `insert into settings (key, value) values (?, 'true')`,
-      });
-      let conditionalSeen = false;
-      let callsAfterConditional = 0;
-      const traced = {
-        batch: db.batch.bind(db),
-        execute: async (statement: InStatement | string) => {
-          if (conditionalSeen) {
-            callsAfterConditional += 1;
-          }
-          const sql = typeof statement === "string" ? statement : statement.sql;
-          const result =
-            typeof statement === "string"
-              ? await db.execute(statement)
-              : await db.execute(statement);
-          if (sql.includes("select ?, ? where not exists")) {
-            conditionalSeen = true;
-          }
-          return result;
-        },
-      };
-
-      await expect(advanceProjectionAudit(traced, target, 1)).rejects.toThrow(
-        /projection audit requires a dark target/,
-      );
-      expect(conditionalSeen).toBe(true);
-      expect(callsAfterConditional).toBe(0);
-      expect(
-        (
-          await db.execute({
-            args: [PROJECTION_AUDIT_SETTING_KEYS[target]],
-            sql: `select value from settings where key = ?`,
-          })
-        ).rows,
-      ).toHaveLength(0);
-    },
-  );
-
-  it.each([
     "track_due_work",
     "crawl_due_work",
     "public_aggregates",
@@ -1008,7 +857,7 @@ describe("projection production operations", () => {
           limit: 10,
           target,
         }),
-      ).rejects.toThrow(/dark, rebuilt target with no repair debt/);
+      ).rejects.toThrow(/rebuilt target with no repair debt/);
     },
   );
 
@@ -1051,20 +900,6 @@ describe("projection production operations", () => {
       expect(result).toMatchObject({ complete: false, status: undefined });
     },
   );
-
-  it("refuses an open with repair debt but always permits the rollback close", async () => {
-    await db.execute(`insert into due_work (work_kind, subject_type, state)
-      values ('finding.note', 'track', 'repair')`);
-    await expect(
-      setProjectionCutoverFor(db, { enabled: true, target: "track_due_work" }),
-    ).rejects.toThrow(/not converged/);
-
-    const closed = await setProjectionCutoverFor(db, {
-      enabled: false,
-      target: "track_due_work",
-    });
-    expect(closed.cutovers.trackDueWork).toBe(false);
-  });
 
   it("reports artist repair completion from remaining debt after zero-expansion fanout", async () => {
     await db.execute(`insert into projection_repairs
@@ -1345,32 +1180,6 @@ describe("projection production operations", () => {
     ]);
   });
 
-  it("atomically rejects an open when readiness changes before the conditional write", async () => {
-    let raced = false;
-    const racingClient = {
-      batch: async (statements: InStatement[], mode?: Parameters<Client["batch"]>[1]) => {
-        const first = statements[0];
-        const firstSql = typeof first === "string" ? first : first?.sql;
-        if (!raced && firstSql?.includes("select ?, 'true'")) {
-          raced = true;
-          await db.execute(`insert into due_work
-            (work_kind, subject_type, subject_id, state)
-            values ('source-repair', 'track', 'raced', 'repair')`);
-        }
-        return db.batch(statements, mode);
-      },
-      execute: db.execute.bind(db),
-    };
-
-    await expect(
-      setProjectionCutoverFor(racingClient, { enabled: true, target: "track_due_work" }),
-    ).rejects.toThrow(/not converged/);
-    expect(
-      (await db.execute(`select value from settings where key = 'track_work_due_cutover_enabled'`))
-        .rows,
-    ).toHaveLength(0);
-  });
-
   it("rejects track and crawl audit evidence after mutation debt is drained", async () => {
     await db.execute(`insert into due_work
       (work_kind, subject_type, subject_id, state)
@@ -1388,10 +1197,7 @@ describe("projection production operations", () => {
     );
     const trackStatus = await getProjectionStatusFor(db);
     expect(trackStatus.projections.trackDueWork.repairs.total.count).toBe(0);
-    expect(trackStatus.readyToOpen.trackDueWork).toBe(false);
-    await expect(
-      setProjectionCutoverFor(db, { enabled: true, target: "track_due_work" }),
-    ).rejects.toThrow(/not converged/);
+    expect(trackStatus.projections.trackDueWork.ready).toBe(false);
 
     await db.execute(
       `insert into crawl_due_work (node_id, state) values ('after-audit', 'repair')`,
@@ -1405,10 +1211,7 @@ describe("projection production operations", () => {
     );
     const crawlStatus = await getProjectionStatusFor(db);
     expect(crawlStatus.projections.crawlDueWork.repairs.total.count).toBe(0);
-    expect(crawlStatus.readyToOpen.crawlDueWork).toBe(false);
-    await expect(
-      setProjectionCutoverFor(db, { enabled: true, target: "crawl_due_work" }),
-    ).rejects.toThrow(/not converged/);
+    expect(crawlStatus.projections.crawlDueWork.ready).toBe(false);
   });
 
   it("rejects structurally valid JSON that fails the runtime anchor completeness rules", async () => {
@@ -1426,44 +1229,7 @@ describe("projection production operations", () => {
 
     const status = await getProjectionStatusFor(db);
     expect(status.projections.publicAggregates.anchorsReady).toBe(false);
-    expect(status.readyToOpen.publicProjections).toBe(false);
-    await expect(
-      setProjectionCutoverFor(db, { enabled: true, target: "public_projections" }),
-    ).rejects.toThrow(/not converged/);
-  });
-
-  it("atomically revalidates published anchors after the public preflight read", async () => {
-    let raced = false;
-    const racingClient = {
-      batch: async (statements: InStatement[], mode?: Parameters<Client["batch"]>[1]) => {
-        const first = statements[0];
-        const firstSql = typeof first === "string" ? first : first?.sql;
-        if (!raced && firstSql?.includes("select ?, 'true'")) {
-          raced = true;
-          await db.execute({
-            args: [TRACKS_HUB_ANCHOR_ADDRESS.hub],
-            sql: `update hub_page_anchors set anchors_json = '{}'
-              where hub = ?`,
-          });
-        }
-        return db.batch(statements, mode);
-      },
-      execute: db.execute.bind(db),
-    };
-
-    await expect(
-      setProjectionCutoverFor(racingClient, {
-        enabled: true,
-        target: "public_projections",
-      }),
-    ).rejects.toThrow(/not converged/);
-    expect(
-      (
-        await db.execute(
-          `select value from settings where key = 'public_projection_cutover_enabled'`,
-        )
-      ).rows,
-    ).toHaveLength(0);
+    expect(status.projections.publicAggregates.ready).toBe(false);
   });
 
   it("produces exact public aggregate proof one row per audit call", async () => {
@@ -2019,10 +1785,7 @@ describe("projection production operations", () => {
     const status = await getProjectionStatusFor(db);
     expect(status.projections.publicAggregates.convergence.epochMatched).toBe(true);
     expect(status.projections.publicAggregates.convergence.digestMatched).toBe(false);
-    expect(status.readyToOpen.publicProjections).toBe(false);
-    await expect(
-      setProjectionCutoverFor(db, { enabled: true, target: "public_projections" }),
-    ).rejects.toThrow(/not converged/);
+    expect(status.projections.publicAggregates.ready).toBe(false);
   });
 
   it("does not start anchors while aggregate epoch or repair debt is outstanding", async () => {

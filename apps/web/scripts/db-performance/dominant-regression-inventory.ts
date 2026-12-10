@@ -130,15 +130,14 @@ export const DOMINANT_REGRESSION_INVENTORY = freezeInventory([
   {
     compatibility: {
       description:
-        "The public-projection flag is default-off and falls back to the caller's legacy qualified-set SQL.",
+        "The caller reads live qualification when the projection is stale or unavailable.",
       source: {
         file: "apps/web/src/lib/server/public-projection-cutover.ts",
-        marker: "PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY",
+        marker: "readQualifiedArtistIds",
       },
       test: {
         file: "apps/web/src/lib/server/public-projections.integration.test.ts",
-        marker:
-          "keeps absent, false, malformed, and unreadable flags closed and opens only literal true",
+        marker: "gates aggregates, artists, and anchors independently on exact readiness",
       },
     },
     finalImplementation: [
@@ -156,15 +155,14 @@ export const DOMINANT_REGRESSION_INVENTORY = freezeInventory([
     runtimeTests: [
       {
         file: "apps/web/src/lib/server/public-projections.integration.test.ts",
-        marker:
-          "rebuilds literal buckets, exact weighted qualification, totals, anchors, and shadow equivalence",
+        marker: "rebuilds literal buckets, exact weighted qualification, totals, and anchors",
       },
     ],
   },
   {
     compatibility: {
       description:
-        "The default-off public projection retains source aggregates and the release-year expression query for filtered or unusable state.",
+        "The release-year expression query serves filtered lanes and requests with unusable projection state.",
       source: {
         file: "apps/web/src/lib/server/tracks-hub.ts",
         marker: "tracksHubYearLaneQuery",

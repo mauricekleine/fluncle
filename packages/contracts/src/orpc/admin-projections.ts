@@ -7,10 +7,6 @@ export const ProjectionTargetSchema = z
   .enum(["artist_qualification", "crawl_due_work", "public_aggregates", "track_due_work"])
   .meta({ id: "ProjectionTarget" });
 
-export const ProjectionCutoverSchema = z
-  .enum(["crawl_due_work", "public_projections", "track_due_work"])
-  .meta({ id: "ProjectionCutover" });
-
 export const ProjectionStepActionSchema = z
   .enum(["audit", "rebuild", "repair"])
   .meta({ id: "ProjectionStepAction" });
@@ -70,11 +66,6 @@ const ProjectionFamilyStatusSchema = z.object({
 });
 
 export const ProjectionStatusSchema = z.object({
-  cutovers: z.object({
-    crawlDueWork: z.boolean(),
-    publicProjections: z.boolean(),
-    trackDueWork: z.boolean(),
-  }),
   projections: z.object({
     artistQualification: ProjectionFamilyStatusSchema,
     crawlDueWork: ProjectionFamilyStatusSchema,
@@ -85,11 +76,6 @@ export const ProjectionStatusSchema = z.object({
     trackDueWork: ProjectionFamilyStatusSchema.extend({
       catalogueRankMarkerAgeMs: CountSchema.nullable().optional(),
     }),
-  }),
-  readyToOpen: z.object({
-    crawlDueWork: z.boolean(),
-    publicProjections: z.boolean(),
-    trackDueWork: z.boolean(),
   }),
 });
 
@@ -143,24 +129,6 @@ export const advanceProjection = oc
     }),
   );
 
-export const setProjectionCutover = oc
-  .route({
-    method: "PUT",
-    operationId: "setProjectionCutover",
-    path: "/admin/projections/{target}/cutover",
-    summary: "Open or close one readiness-gated projection cutover",
-    tags: ["Admin"],
-  })
-  .input(z.object({ enabled: z.boolean(), target: ProjectionCutoverSchema }))
-  .output(
-    z.object({
-      enabled: z.boolean(),
-      ok: z.literal(true),
-      status: ProjectionStatusSchema,
-      target: ProjectionCutoverSchema,
-    }),
-  );
-
 export const DUE_WORK_REKEY_LIMIT_MAX = 500;
 
 export const rekeyDueWorkQueue = oc
@@ -203,5 +171,4 @@ export const adminProjectionsContract = {
   advance_projection: advanceProjection,
   get_projection_status: getProjectionStatus,
   rekey_due_work_queue: rekeyDueWorkQueue,
-  set_projection_cutover: setProjectionCutover,
 };
