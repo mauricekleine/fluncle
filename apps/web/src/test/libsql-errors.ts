@@ -2,6 +2,7 @@ import { createClient, LibsqlBatchError, LibsqlError } from "@libsql/client/http
 
 async function libsqlErrorFromResponse(response: Response): Promise<LibsqlError> {
   const client = createClient({
+    concurrency: 1,
     fetch: async () => response,
     url: "https://example.invalid",
   });
