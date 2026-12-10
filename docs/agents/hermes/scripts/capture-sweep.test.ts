@@ -2611,6 +2611,18 @@ describe("the metadata gate — artist, title and length, and nothing else", () 
     ).toBe("channel");
   });
 
+  test.each([
+    ["Foo (Original Version)", "Foo"],
+    ["Foo (Bar Rmx)", "Foo (Bar Remix)"],
+  ])("matches the Topic title %s to the stored title %s", (title, storedTitle) => {
+    expect(
+      metadataIdentityMatch(
+        { channel: "Netsky - Topic", durationSec: 217, id: "topic", title },
+        { ...row, title: storedTitle },
+      ),
+    ).toBe("channel");
+  });
+
   test("A REMIX IS A DIFFERENT RECORDING — the descriptor must appear on both sides", () => {
     expect(
       metadataIdentityMatch(

@@ -19,6 +19,11 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
+  fold,
+  normalizeArtists,
+  splitTitle,
+} from "../../../../apps/web/src/lib/server/track-match";
+import {
   databaseAdmissionYieldSummary,
   runDatabaseAdmissionPhase,
 } from "./database-admission-phase";
@@ -32,17 +37,14 @@ import {
 import {
   appendRejectedSource,
   fetchPreviewFingerprint,
-  fold,
   fpcalcFingerprint,
   maxBer,
   mutualWindowMatch,
-  normalizeArtists,
   parseRejectedSources,
   type RejectedSource,
   rejectedShas,
   rejectedVideoIds,
   slidingWindowMatch,
-  splitTitle,
 } from "./fingerprint-match";
 
 const API_BASE_URL = process.env.FLUNCLE_API_BASE_URL ?? "https://www.fluncle.com";

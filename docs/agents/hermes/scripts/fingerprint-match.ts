@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { matchKey } from "../../../../apps/web/src/lib/server/track-match";
 
 export const DEFAULT_MAX_BER = 0.2;
 
@@ -204,111 +205,6 @@ export function durationAgrees(
   const allowed = Math.max(options.toleranceSec, targetSec * options.tolerancePct);
 
   return Math.abs(candidateSec - targetSec) <= allowed;
-}
-
-const VERSION_WORDS = new Set([
-  "bootleg",
-  "dub",
-  "edit",
-  "extended",
-  "flip",
-  "instrumental",
-  "mix",
-  "refix",
-  "remaster",
-  "remix",
-  "rework",
-  "rmx",
-  "version",
-  "vip",
-]);
-const NEUTRAL_DESCRIPTORS = new Set(["original mix", "original", "extended mix"]);
-const ARTIST_SPLIT = /\s*(?:,|&|\/|\band\b|\bx\b|\bvs\b|\bversus\b|\bwith\b)\s*/;
-const FEAT_INLINE = /\b(?:feat|ft|featuring)\b\.?.*$/i;
-const PUNCT = /[^a-z0-9 ]+/g;
-const WS = /\s+/g;
-
-function stripAccents(text: string): string {
-  return text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
-}
-
-export function fold(text: string): string {
-  const folded = stripAccents(text).toLowerCase().replaceAll("&", " and ");
-
-  return folded.replace(PUNCT, " ").replace(WS, " ").trim();
-}
-
-export function normalizeArtists(artists: string[] | string): Set<string> {
-  const raw = (Array.isArray(artists) ? artists.join(", ") : artists).replace(FEAT_INLINE, "");
-  const names = new Set<string>();
-
-  for (const part of raw.split(ARTIST_SPLIT)) {
-    const name = fold(part);
-
-    if (name) {
-      names.add(name);
-    }
-  }
-
-  return names;
-}
-
-export function splitTitle(title: string): { base: string; descriptor: string } {
-  let working = title;
-  let descriptor = "";
-
-  const groups = [...working.matchAll(/[([]([^)\]]*)[)\]]/g)];
-
-  for (const match of groups.reverse()) {
-    const start = match.index;
-    const end = start + match[0].length;
-    const foldedInner = fold(match[1] ?? "");
-
-    if (!foldedInner) {
-      working = working.slice(0, start) + working.slice(end);
-      continue;
-    }
-
-    if (/^(?:feat|ft|featuring)\b/.test(foldedInner)) {
-      working = working.slice(0, start) + working.slice(end);
-      continue;
-    }
-
-    const tokens = new Set(foldedInner.split(" "));
-    const isVersion = [...tokens].some((token) => VERSION_WORDS.has(token));
-
-    if (isVersion && !NEUTRAL_DESCRIPTORS.has(foldedInner)) {
-      descriptor = foldedInner;
-    }
-
-    working = working.slice(0, start) + working.slice(end);
-  }
-
-  const dash = working.match(/\s[-–—]\s(.+)$/);
-
-  if (dash && dash.index !== undefined) {
-    const foldedSuffix = fold(dash[1] ?? "");
-    const suffixTokens = new Set(foldedSuffix.split(" "));
-
-    if ([...suffixTokens].some((token) => VERSION_WORDS.has(token))) {
-      if (!NEUTRAL_DESCRIPTORS.has(foldedSuffix) && !descriptor) {
-        descriptor = foldedSuffix;
-      }
-
-      working = working.slice(0, dash.index);
-    }
-  }
-
-  working = working.replace(FEAT_INLINE, "");
-
-  return { base: fold(working), descriptor };
-}
-
-export function matchKey(artists: string[] | string, title: string): string {
-  const { base, descriptor } = splitTitle(title);
-  const names = [...normalizeArtists(artists)].sort();
-
-  return JSON.stringify([names, base, descriptor]);
 }
 
 export type ItunesReference = {

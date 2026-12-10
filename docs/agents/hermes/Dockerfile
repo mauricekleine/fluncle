@@ -21,8 +21,12 @@ FROM oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a3
 FROM hermes-base AS sweep-bundles
 WORKDIR /build
 COPY apps/web/src/lib/server/db-dump.ts apps/web/src/lib/server/db-dump.ts
+COPY apps/web/src/lib/server/track-match.ts apps/web/src/lib/server/track-match.ts
 COPY docs/agents/hermes/scripts/ docs/agents/hermes/scripts/
-RUN bun build --target=bun docs/agents/hermes/scripts/backup-sweep.ts --outfile=/bundles/backup-sweep.ts
+RUN bun build --target=bun --outdir=/bundles --entry-naming='[name].ts' \
+      docs/agents/hermes/scripts/backup-sweep.ts \
+      docs/agents/hermes/scripts/capture-sweep.ts \
+      docs/agents/hermes/scripts/verify-captures.ts
 
 FROM hermes-base
 
@@ -272,7 +276,7 @@ RUN arch="$(uname -m)" \
 # baked here too.
 # World-readable + exec so the non-root hermes user runs them.
 COPY docs/agents/hermes/scripts/ /opt/hermes-scripts/
-COPY --from=sweep-bundles /bundles/backup-sweep.ts /opt/hermes-scripts/
+COPY --from=sweep-bundles /bundles/ /opt/hermes-scripts/
 RUN rm -f /opt/hermes-scripts/*.test.ts \
           /opt/hermes-scripts/bunfig.toml \
           /opt/hermes-scripts/clip-drip-sweep.sh \
