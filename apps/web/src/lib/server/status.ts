@@ -8,7 +8,6 @@ import {
 import {
   cronSurfaces,
   type CronSchedule,
-  dormantSurfaces,
   operatorOnlySurfaces,
   publicStatusCronSurfaces,
 } from "@fluncle/registry";
@@ -200,7 +199,6 @@ const RETIRED_SERVICE_IDS = new Set([
   "cron.clip-drip",
   "cron.device-mirror",
   "cron.label-releases",
-  ...dormantSurfaces().map((surface) => surface.name),
 ]);
 
 const NO_RUNS_GRACE_MS = 24 * 60 * 60 * 1000;

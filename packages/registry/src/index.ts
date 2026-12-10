@@ -72,8 +72,6 @@ export type Surface = {
 
   pending?: boolean;
 
-  dormant?: string;
-
   operatorOnly?: string;
 
   operatorNotes?: string;
@@ -1981,11 +1979,7 @@ const WEIGHT_ORDER: Record<SurfaceWeight, number> = {
 };
 
 export function liveSurfaces(): Surface[] {
-  return SURFACES.filter((surface) => surface.pending !== true && surface.dormant === undefined);
-}
-
-export function dormantSurfaces(): Surface[] {
-  return SURFACES.filter((surface) => surface.dormant !== undefined);
+  return SURFACES.filter((surface) => surface.pending !== true);
 }
 
 export function operatorOnlySurfaces(): Surface[] {
