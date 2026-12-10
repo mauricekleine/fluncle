@@ -487,8 +487,6 @@ const ADMIN_ROUTE_OPS: Record<string, string> = {
 
   "PUT /admin/mixtapes/{mixtapeId}/cues": "set_mixtape_cues",
 
-  "PUT /admin/projections/{target}/cutover": "set_projection_cutover",
-
   "PUT /admin/recordings/{recordingId}/cues": "replace_recording_cues",
 
   "PUT /admin/social/publish/advance/state": "set_publish_advance",

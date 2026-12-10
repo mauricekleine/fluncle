@@ -19,7 +19,6 @@ import {
 } from "./hub-page-anchors";
 import { parseTracksHubPayload } from "../tracks-search";
 import { readKeyHistogram, resetKeyHistogramCache } from "./key-histogram";
-import { PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY } from "./public-projection-cutover";
 import { publicTrackWhere } from "../../db/public-track-visibility";
 import { LONG_FORM_MS } from "../catalogue-eligibility";
 import {
@@ -631,10 +630,6 @@ describe("countAllTracks", () => {
       limit: 2,
     });
     await rebuildDefaultTrackHubAnchors(db, { generation: "cutover-aggregate" });
-    await db.execute({
-      args: [PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY, "true"],
-      sql: `insert into settings (key, value) values (?, ?)`,
-    });
 
     const statements: string[] = [];
     const projectedOnly = {
@@ -689,10 +684,6 @@ describe("countAllTracks", () => {
       limit: 50,
     });
     await rebuildDefaultTrackHubAnchors(db, { generation: "future-aggregate" });
-    await db.execute({
-      args: [PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY, "true"],
-      sql: `insert into settings (key, value) values (?, ?)`,
-    });
 
     const projectedOnly = {
       ...db,

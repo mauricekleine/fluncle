@@ -2,11 +2,9 @@ import { type Client, type InValue } from "@libsql/client";
 import { createHash } from "node:crypto";
 import { publicTrackWhere } from "../../db/public-track-visibility";
 
-import { QUALIFIED_ARTISTS_SQL } from "./catalogue-rank-state";
 import {
   compareHubOrderKeys,
   type HubOrderKey,
-  type HubPageAnchor,
   hubCorpusFingerprint,
   hubPageAnchorsFromRows,
   parseHubAnchorLeafMeta,
@@ -22,7 +20,6 @@ import {
   PUBLIC_ANCHOR_ORDER_CHANGE_EPOCH_WIDTH,
   PUBLIC_ANCHOR_ORDER_CHANGE_PREFIX,
   type PublicAnchorOrderChange,
-  readStoredTrackHubAnchorsForAudit,
 } from "./public-projection-cutover";
 import {
   TRACKS_HUB_ANCHOR_ADDRESS,
@@ -3496,106 +3493,4 @@ export function auditPublicProjections(
   options: { now?: () => Date; repairLimit?: number } = {},
 ): Promise<PublicProjectionAudit> {
   return auditPublicProjectionState(client, options.repairLimit ?? 0, nowIso(options.now));
-}
-
-export async function shadowPublicProjections(client: PublicProjectionClient): Promise<{
-  aggregateBucketsMatched: boolean;
-  anchorEpochMatched: boolean;
-  anchorOrderMatched: boolean;
-  defaultTotalMatched: boolean;
-  legacyQualifiedArtistIds: string[];
-  matched: boolean;
-  projectedQualifiedArtistIds: string[];
-  qualifiedArtistsMatched: boolean;
-}> {
-  const [
-    legacyTotal,
-    projectedTotal,
-    legacyBuckets,
-    projectedBuckets,
-    legacyQualified,
-    projectedQualified,
-    expectedAnchors,
-    storedAnchors,
-    aggregateState,
-    anchorValidity,
-  ] = await Promise.all([
-    client.execute(`select count(*) as total from tracks where ${publicTrackWhere("tracks")}`),
-    client.execute(`select default_track_total as total from public_aggregate_state
-        where scope = 'tracks'`),
-    client.execute(`select aggregate_kind, bucket, count(*) as track_count from (
-          select 'release_date_bucket' as aggregate_kind,
-                 substr(release_date, 1, 4) as bucket from tracks
-                 where release_date is not null and ${publicTrackWhere("tracks")}
-          union all select 'key', key from tracks
-            where key is not null and ${publicTrackWhere("tracks")}
-        ) group by aggregate_kind, bucket order by aggregate_kind, bucket`),
-    client.execute(`select aggregate_kind, bucket, track_count from public_aggregate_counts
-        order by aggregate_kind, bucket`),
-    client.execute(`select artist_id from (${QUALIFIED_ARTISTS_SQL}) order by artist_id`),
-    client.execute(`select artist_id from artist_qualification
-        where is_qualified = 1 order by artist_id`),
-    client.execute(tracksHubAnchorExtractionQuery({})),
-    readStoredTrackHubAnchorsForAudit(client, TRACKS_HUB_ANCHOR_ADDRESS, TRACKS_HUB_PAGE_SIZE),
-    client.execute(`select release_hub_order_epoch as order_epoch
-      from public_aggregate_state where scope = 'tracks'`),
-    client.execute({
-      args: [TRACKS_HUB_ANCHOR_ADDRESS.hub, TRACKS_HUB_ANCHOR_ADDRESS.clauseHash],
-      sql: `select order_epoch from hub_page_anchor_validity where hub = ? and clause_hash = ?`,
-    }),
-  ]);
-  const defaultTotalMatched =
-    Number(legacyTotal.rows[0]?.total ?? 0) === Number(projectedTotal.rows[0]?.total ?? -1);
-  const bucketRows = (rows: typeof legacyBuckets.rows) =>
-    rows.map((row) => [row.aggregate_kind, row.bucket, Number(row.track_count)]);
-  const aggregateBucketsMatched =
-    JSON.stringify(bucketRows(legacyBuckets.rows)) ===
-    JSON.stringify(bucketRows(projectedBuckets.rows));
-  const legacyQualifiedArtistIds = (legacyQualified.rows as unknown as { artist_id: string }[]).map(
-    (row) => row.artist_id,
-  );
-  const projectedQualifiedArtistIds = (
-    projectedQualified.rows as unknown as { artist_id: string }[]
-  ).map((row) => row.artist_id);
-  const expectedAnchorRows = hubPageAnchorsFromRows(
-    expectedAnchors.rows as unknown as Record<string, unknown>[],
-    "rd",
-    TRACKS_HUB_PAGE_SIZE,
-  );
-
-  const storedAnchorRows =
-    storedAnchors === undefined
-      ? null
-      : storedAnchors.leaf
-        ? await readVerifiedProjectedAnchorLeaves(
-            client,
-            (await readCurrentLeafDocumentIdentity(client))?.generation ?? "",
-            storedAnchors.total,
-          ).then((verified) =>
-            verified?.map(([id, key, page]) => ({ id, key, page }) satisfies HubPageAnchor),
-          )
-        : storedAnchors.anchors;
-  const anchorOrderMatched =
-    storedAnchorRows !== undefined &&
-    JSON.stringify(expectedAnchorRows) === JSON.stringify(storedAnchorRows);
-  const anchorEpochMatched =
-    Number(aggregateState.rows[0]?.order_epoch ?? -1) ===
-    Number(anchorValidity.rows[0]?.order_epoch ?? -2);
-  const qualifiedArtistsMatched =
-    JSON.stringify(legacyQualifiedArtistIds) === JSON.stringify(projectedQualifiedArtistIds);
-  return {
-    aggregateBucketsMatched,
-    anchorEpochMatched,
-    anchorOrderMatched,
-    defaultTotalMatched,
-    legacyQualifiedArtistIds,
-    matched:
-      defaultTotalMatched &&
-      aggregateBucketsMatched &&
-      qualifiedArtistsMatched &&
-      anchorOrderMatched &&
-      anchorEpochMatched,
-    projectedQualifiedArtistIds,
-    qualifiedArtistsMatched,
-  };
 }

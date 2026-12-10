@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const execute = vi.fn();
+function seedProjectedWorklist<Row extends { id: string }>(rows: Row[]): void {
+  readPromotedDueWorkPage.mockResolvedValueOnce({ subjectIds: rows.map((row) => row.id) });
+  if (rows.length > 0) {
+    execute.mockResolvedValueOnce({ rows });
+  }
+}
+
+const readPromotedDueWorkPage = vi.fn();
 const fetchArtistImages = vi.fn();
 const projectionMaintenance = (sql: string) =>
   sql.includes("insert into due_work") ||
@@ -27,7 +35,7 @@ vi.mock("./db", async () => {
   };
 });
 
-vi.mock("./due-work-cutover", () => ({ isTrackWorkDueCutoverEnabled: async () => false }));
+vi.mock("./due-work-cutover", () => ({ readPromotedDueWorkPage }));
 
 vi.mock("./artist-images", () => ({ fetchArtistImages }));
 
@@ -35,17 +43,16 @@ const { backfillArtistImages } = await import("./backfill-artist-images");
 
 beforeEach(() => {
   execute.mockReset();
+  readPromotedDueWorkPage.mockReset().mockResolvedValue({ subjectIds: [] });
   fetchArtistImages.mockReset();
 });
 
 describe("backfillArtistImages", () => {
   it("fills images, terminally stamps genuine misses, and reports exact post-pass depth", async () => {
-    execute.mockResolvedValueOnce({
-      rows: [
-        { id: "a1", spotify_artist_id: "s1" },
-        { id: "a2", spotify_artist_id: "s2" },
-      ],
-    });
+    seedProjectedWorklist([
+      { id: "a1", spotify_artist_id: "s1" },
+      { id: "a2", spotify_artist_id: "s2" },
+    ]);
     execute.mockResolvedValueOnce({ rows: [] });
     execute.mockResolvedValueOnce({ rows: [] });
     execute.mockResolvedValueOnce({ rows: [{ queue_depth: 0 }] });
@@ -74,12 +81,12 @@ describe("backfillArtistImages", () => {
   });
 
   it("stops the cursor drain on budget deferral and leaves unchecked rows pending", async () => {
-    execute.mockResolvedValueOnce({
-      rows: Array.from({ length: 50 }, (_, i) => ({
+    seedProjectedWorklist(
+      Array.from({ length: 50 }, (_, i) => ({
         id: `a${i}`,
         spotify_artist_id: `s${i}`,
       })),
-    });
+    );
     execute.mockResolvedValueOnce({ rows: [{ queue_depth: 50 }] });
     fetchArtistImages.mockResolvedValue({
       budgetLimited: true,
@@ -103,12 +110,10 @@ describe("backfillArtistImages", () => {
   });
 
   it("does not classify an exhausted 429 as a genuine missing image", async () => {
-    execute.mockResolvedValueOnce({
-      rows: [
-        { id: "a1", spotify_artist_id: "s1" },
-        { id: "a2", spotify_artist_id: "s2" },
-      ],
-    });
+    seedProjectedWorklist([
+      { id: "a1", spotify_artist_id: "s1" },
+      { id: "a2", spotify_artist_id: "s2" },
+    ]);
     execute.mockResolvedValueOnce({ rows: [{ queue_depth: 2 }] });
     fetchArtistImages.mockResolvedValue({
       budgetLimited: false,
@@ -133,7 +138,7 @@ describe("backfillArtistImages", () => {
   });
 
   it("touches no image data and skips the Spotify call on a dry run", async () => {
-    execute.mockResolvedValueOnce({ rows: [{ id: "a1", spotify_artist_id: "s1" }] });
+    seedProjectedWorklist([{ id: "a1", spotify_artist_id: "s1" }]);
     execute.mockResolvedValueOnce({ rows: [{ queue_depth: 1 }] });
 
     const result = await backfillArtistImages(50, true);

@@ -13,8 +13,7 @@ vi.mock("./db", async (importOriginal) => {
 
 vi.mock("./log", () => ({ logEvent: vi.fn() }));
 
-const { ARTIST_EDGES_QUEUE_DEPTH_SQL, resolveArtistEdges } =
-  await import("./backfill-artist-edges");
+const { resolveArtistEdges } = await import("./backfill-artist-edges");
 
 const NOW = "2026-07-20T00:00:00.000Z";
 
@@ -46,7 +45,7 @@ async function edges(
 }
 
 beforeEach(async () => {
-  db = await createIntegrationDb();
+  db = await createIntegrationDb({ projectSeedWork: true });
 });
 
 describe("resolveArtistEdges (integration)", () => {
@@ -84,7 +83,7 @@ describe("resolveArtistEdges (integration)", () => {
 
     expect(result.unmatchedNames).toBe(2);
     expect(result.scanned).toBe(4);
-    expect(result.queueDepth).toBe(0);
+    expect(result.queueDepth).toBe(4);
 
     expect(await edges(db)).toEqual([
       { artist_id: "art-logi", position: 1, track_id: "tFinding" },
@@ -133,18 +132,5 @@ describe("resolveArtistEdges (integration)", () => {
     expect(result.scanned).toBe(0);
     expect(result.queueDepth).toBe(0);
     expect((await edges(db)).length).toBe(1);
-  });
-
-  it("counts the post-pass queue through the candidate and anti-join indexes", async () => {
-    await seedCatalogueTrack(db, { artists: ["Nobody"], title: "Queued", trackId: "tQueued" });
-
-    const plan = await db.execute(`explain query plan ${ARTIST_EDGES_QUEUE_DEPTH_SQL}`);
-    const details = plan.rows
-      .map((row) => (typeof row.detail === "string" ? row.detail : ""))
-      .join("\n");
-
-    expect(details).toContain("tracks_artist_edges_backfill_queue_idx");
-    expect(details).toContain("track_artists_track_id_idx");
-    expect((await resolveArtistEdges(200, true)).queueDepth).toBe(1);
   });
 });

@@ -89,11 +89,6 @@ type AdminProjectionStepOptions = JsonOptions & {
   wallMs?: string;
 };
 
-type AdminProjectionCutoverOptions = JsonOptions & {
-  enabled: string;
-  target: string;
-};
-
 type AdminProjectionRekeyOptions = JsonOptions & {
   apply: boolean;
   cursor?: string;
@@ -992,7 +987,7 @@ JSON field reference:
     });
 
   const adminProjections = configureCommand(
-    admin.command("projections").description("Projection convergence and cutover controls"),
+    admin.command("projections").description("Projection status and maintenance"),
   );
 
   adminProjections.action(() => {
@@ -1001,7 +996,7 @@ JSON field reference:
 
   adminProjections
     .command("get")
-    .description("Read bounded projection convergence and cutover readiness")
+    .description("Read bounded projection convergence and readiness")
     .option("--json", "Print the complete machine-readable readiness contract", false)
     .action(async (options: JsonOptions) => {
       const projections = await import("./commands/admin-projections");
@@ -1084,25 +1079,6 @@ JSON field reference:
         return;
       }
       console.log(projections.dueWorkRekeyLine(result));
-    });
-
-  adminProjections
-    .command("set")
-    .description("Open or close one readiness-gated projection cutover")
-    .requiredOption("--target <target>", "track_due_work, crawl_due_work, or public_projections")
-    .requiredOption("--enabled <boolean>", "true opens; false closes unconditionally")
-    .option("--json", "Print the stored flag and current readiness as JSON", false)
-    .action(async (options: AdminProjectionCutoverOptions) => {
-      const projections = await import("./commands/admin-projections");
-      const result = await projections.setProjectionCutoverCommand({
-        enabled: projections.parseProjectionEnabled(options.enabled),
-        target: projections.parseProjectionCutover(options.target),
-      });
-      if (options.json) {
-        printJson(result);
-        return;
-      }
-      console.log(`${result.target}: cutover ${result.enabled ? "open" : "dark"}.`);
     });
 
   const adminVectors = configureCommand(

@@ -749,12 +749,13 @@ export const INCIDENT_MUTATION_POLICIES = {
       "Resolved MBID uses non-clobbering coalesce; only the attempt timestamp may refresh.",
     reconciliation: "Read the recording MBID before repeating the resolution stamp.",
   },
-  rearmStaleAllowedArtists: {
+  promoteCrawlDueWork: {
     kind: "replay-safe-idempotent",
-    rationale: "Only allowed rows without the current rearm stamp are changed.",
-    reconciliation: "Read the artist's rearm stamp before repeating the bounded rearm.",
+    rationale:
+      "Promotion changes only scheduled rows due at the cutoff and verifies current source state.",
+    reconciliation: "Read the due row state before repeating the bounded promotion.",
   },
-  stripCrawlerPrefixes: {
+  stripProjectedCrawlerPrefixes: {
     kind: "replay-safe-idempotent",
     rationale: "Only crawler-prefixed rows with null MBID are filled from stable identity.",
     reconciliation: "Read the recording MBID before repeating the prefix fill.",
@@ -1735,10 +1736,10 @@ export const DATABASE_OPERATION_REGISTRY: readonly RecurringDatabaseOperation[] 
     heavy: true,
     incidents: [
       incident(
-        "rearmStaleAllowedArtists",
+        "promoteCrawlDueWork",
         "catalogue.crawl",
         "write",
-        "apps/web/src/lib/server/crawl.ts",
+        "apps/web/src/lib/server/crawl-due-work.ts",
       ),
     ],
     mutationTarget: "primary",
@@ -2605,7 +2606,7 @@ export const DATABASE_OPERATION_REGISTRY: readonly RecurringDatabaseOperation[] 
     heavy: false,
     incidents: [
       incident(
-        "stripCrawlerPrefixes",
+        "stripProjectedCrawlerPrefixes",
         "backfill.recording-mbids",
         "write",
         "apps/web/src/lib/server/recording-mbids.ts",

@@ -5,7 +5,6 @@ import { resolveArtistCredits } from "./backfill-artist-credits";
 import { resolveArtistEdges } from "./backfill-artist-edges";
 import { countUnverifiedCaptures, listUnverifiedCaptures, rankCatalogue } from "./catalogue";
 import { CATALOGUE_RANK_STATE_KEY, catalogueRankCorpusForTrack } from "./catalogue-rank-state";
-import { TRACK_WORK_DUE_CUTOVER_ENABLED_KEY } from "./due-work-cutover";
 import { encodeDueWorkOrder } from "./due-work-order";
 import {
   DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID,
@@ -44,13 +43,6 @@ vi.mock("./musicbrainz", () => ({
 
 const PAST = "2020-01-01T00:00:00.000Z";
 
-async function enableCutover(): Promise<void> {
-  await db.execute({
-    args: [TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true"],
-    sql: `insert into settings (key, value) values (?, ?)`,
-  });
-}
-
 async function schedule(workKind: string, subjectId: string, sortKey?: string): Promise<void> {
   await upsertDueWork(db, {
     nextDueAt: PAST,
@@ -73,7 +65,7 @@ afterEach(() => {
 });
 
 describe("Goal C core vendor selector cutovers", () => {
-  it("keeps capture verification legacy-compatible while unset and hydrates only promoted IDs", async () => {
+  it("hydrates capture verification only from promoted IDs", async () => {
     for (const trackId of ["cap_a", "cap_b", "cap_c"]) {
       await seedCatalogueTrack(db, { trackId });
       await db.execute({
@@ -82,9 +74,8 @@ describe("Goal C core vendor selector cutovers", () => {
       });
     }
 
-    expect((await listUnverifiedCaptures(2)).map((row) => row.trackId)).toEqual(["cap_a", "cap_b"]);
+    expect(await listUnverifiedCaptures(2)).toEqual([]);
 
-    await enableCutover();
     await schedule("capture-verification", "cap_a");
     await schedule("capture-verification", "cap_b");
     expect(await countUnverifiedCaptures()).toBe(2);
@@ -115,7 +106,6 @@ describe("Goal C core vendor selector cutovers", () => {
       args: ["recording-a", "refresh_a"],
       sql: `update tracks set mb_recording_id = ? where track_id = ?`,
     });
-    await enableCutover();
     await schedule("mbid-prefix-strip", "mb_prefix");
     await schedule("mbid-isrc-lookup", "lookup_a");
     await schedule("mbid-isrc-lookup", "lookup_b");
@@ -146,7 +136,6 @@ describe("Goal C core vendor selector cutovers", () => {
       args: ["already-resolved", "mb_stale"],
       sql: `update tracks set mb_recording_id = ? where track_id = ?`,
     });
-    await enableCutover();
     await schedule("mbid-prefix-strip", "mb_stale");
 
     expect((await resolveRecordingMbids(1, true, undefined, 0)).prefixStripped).toBe(0);
@@ -161,7 +150,6 @@ describe("Goal C core vendor selector cutovers", () => {
 
   it("removes projected prefix work after converging the source mutation", async () => {
     await seedCatalogueTrack(db, { trackId: "mb_live" });
-    await enableCutover();
     await schedule("mbid-prefix-strip", "mb_live");
 
     expect((await resolveRecordingMbids(1, false, undefined, 0)).prefixStripped).toBe(1);
@@ -183,7 +171,6 @@ describe("Goal C core vendor selector cutovers", () => {
       args: [PAST, "credit_a"],
       sql: `update tracks set artist_edges_backfilled_at = ? where track_id = ?`,
     });
-    await enableCutover();
     await schedule("artist-edges", "edge_a");
     await schedule("artist-edges", "edge_b");
     await schedule("artist-credits", "credit_a");
@@ -204,7 +191,6 @@ describe("Goal C core vendor selector cutovers", () => {
     for (const trackId of ["edge_a", "edge_b", "edge_unscheduled"]) {
       await seedCatalogueTrack(db, { artists: ["Logistics"], trackId });
     }
-    await enableCutover();
     await schedule("artist-edges", "edge_a");
     await schedule("artist-edges", "edge_b");
     const execute = vi.spyOn(db, "execute");
@@ -225,7 +211,6 @@ describe("Goal C core vendor selector cutovers", () => {
   it("ranks only promoted catalogue subjects and uses the projection has-more sentinel", async () => {
     await seedCatalogueTrack(db, { trackId: "rank_a" });
     await seedCatalogueTrack(db, { trackId: "rank_b" });
-    await enableCutover();
     await schedule("catalogue-rank", "rank_a");
     await schedule("catalogue-rank", "rank_b");
 
@@ -253,7 +238,6 @@ describe("Goal C core vendor selector cutovers", () => {
     for (const trackId of trackIds) {
       await seedCatalogueTrack(db, { trackId });
     }
-    await enableCutover();
     for (const trackId of trackIds) {
       await schedule("catalogue-rank", trackId);
     }
@@ -283,7 +267,6 @@ describe("Goal C core vendor selector cutovers", () => {
     for (const trackId of trackIds) {
       await seedCatalogueTrack(db, { trackId });
     }
-    await enableCutover();
     for (const trackId of trackIds) {
       await schedule("catalogue-rank", trackId);
     }
@@ -321,7 +304,6 @@ describe("Goal C core vendor selector cutovers", () => {
     for (const trackId of trackIds) {
       await seedCatalogueTrack(db, { trackId });
     }
-    await enableCutover();
     for (const trackId of trackIds) {
       await schedule("catalogue-rank", trackId);
     }
@@ -367,7 +349,6 @@ describe("Goal C core vendor selector cutovers", () => {
 
   it("proves an empty projected rank tick never reads the growing source corpus", async () => {
     const state = { corpus: "v5:0:0:0:cached", embeddedFindings: 0, findings: 0 };
-    await enableCutover();
     await db.execute({
       args: [CATALOGUE_RANK_STATE_KEY, JSON.stringify(state)],
       sql: `insert into settings (key, value) values (?, ?)`,
@@ -388,7 +369,6 @@ describe("Goal C core vendor selector cutovers", () => {
   it.each([undefined, "not-json"])(
     "refuses an empty projected rank tick with an unready cache (%s) without scanning sources",
     async (cache) => {
-      await enableCutover();
       if (cache !== undefined) {
         await db.execute({
           args: [CATALOGUE_RANK_STATE_KEY, cache],

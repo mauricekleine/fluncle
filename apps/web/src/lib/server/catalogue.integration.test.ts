@@ -4,6 +4,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import {
+  DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID,
+  runDueWorkRebuildToCompletion,
+} from "./due-work";
+import { DUE_WORK_BACKFILLS } from "./due-work-registry";
+import { fanOutDueWorkSourceRepairs } from "./due-work-source-repair";
+import { markSeedWork } from "./integration-db";
 import { qualifiedArtistsDigest } from "./catalogue-rank-state";
 import { LONG_FORM_MS } from "../catalogue-eligibility";
 import {
@@ -70,6 +77,10 @@ async function seedFinding(trackId: string, options: SeedOptions = {}): Promise<
   });
 
   await applySeedOptions(trackId, options);
+}
+
+async function markRankingCorpus(): Promise<void> {
+  await markSeedWork(db, "track", DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID);
 }
 
 async function seedCatalogue(trackId: string, options: SeedOptions = {}): Promise<void> {
@@ -182,7 +193,12 @@ async function rankingOf(trackId: string): Promise<{
 
 beforeEach(async () => {
   fixtureDirectory = await mkdtemp(join(tmpdir(), "fluncle-catalogue-"));
-  db = await createIntegrationDb({ url: `file:${join(fixtureDirectory, "fixture.db")}` });
+  db = await createIntegrationDb({
+    projectSeedWork: true,
+    url: `file:${join(fixtureDirectory, "fixture.db")}`,
+  });
+  const { refreshCatalogueRankStateCache } = await import("./catalogue");
+  await refreshCatalogueRankStateCache();
 });
 
 afterEach(async () => {
@@ -304,6 +320,7 @@ describe("the sweep — batching, staleness, and self-healing", () => {
     expect(second.remaining).toBe(0);
 
     await seedFinding("finding-b", { vector: blend(axis(0), axis(1), 0.4) });
+    await markRankingCorpus();
 
     const third = await rankCatalogue();
     expect(third.corpus).toMatch(new RegExp(`^v6:2:2:0:${EMPTY_DIGEST}:[0-9a-f]{16}$`));
@@ -359,11 +376,19 @@ describe("the sweep — batching, staleness, and self-healing", () => {
       transaction.close();
     }
 
+    const definition = DUE_WORK_BACKFILLS.find(
+      (definition) => definition.workKind === "catalogue-rank",
+    );
+    if (definition === undefined) {
+      throw new Error("Missing catalogue-rank definition");
+    }
+    await runDueWorkRebuildToCompletion(db, definition, { limit: 500 });
+
     const batchSpy = vi.spyOn(db, "batch");
     const summary = await rankCatalogue(batchSize);
 
     expect(summary.prioritized).toBe(batchSize);
-    expect(summary.remaining).toBeGreaterThan(0);
+    expect(summary.remaining).toBe(0);
 
     const rankBatch = batchSpy.mock.calls.find(([statements]) =>
       statements.some((statement) =>
@@ -401,10 +426,6 @@ describe("the sweep — batching, staleness, and self-healing", () => {
       ),
     ).toBe(true);
     batchSpy.mockRestore();
-
-    const retry = await rankCatalogue(batchSize);
-    expect(retry.prioritized).toBe(0);
-    expect(retry.scored).toBe(0);
 
     const sourceRepairs = await db.execute(`select count(*) as n from due_work
       where work_kind = 'source-repair' and subject_type = 'track'
@@ -445,7 +466,7 @@ describe("the sweep — batching, staleness, and self-healing", () => {
     expect(remaining).toBe(0);
     expect(calls).toBeLessThan(MAX_CALLS);
 
-    expect(calls).toBe(3);
+    expect(calls).toBe(2);
     expect(scored).toBe(4);
     for (let index = 0; index < 4; index += 1) {
       expect((await rankingOf(`cat-${index}`)).nearest_finding_track_id).toBe("finding-a");
@@ -458,6 +479,7 @@ describe("the sweep — batching, staleness, and self-healing", () => {
     await seedFinding("finding-a", { vector: axis(0) });
     await seedCatalogue("cat-a", { vector: blend(axis(0), axis(1), 0.2) });
 
+    await fanOutDueWorkSourceRepairs(db);
     const summary = await rankCatalogue(0);
 
     expect(summary.scored).toBe(0);
@@ -956,7 +978,7 @@ describe("the read — the ranked page, and the WHY on every row", () => {
     expect(cache.rows).toHaveLength(1);
   });
 
-  it("reads the qualified-artist set ONCE when a batch finds nothing to rank", async () => {
+  it("uses the cached corpus when a batch finds nothing to rank", async () => {
     const { rankCatalogue } = await import("./catalogue");
 
     await seedFinding("finding-a", { vector: axis(0) });
@@ -965,7 +987,7 @@ describe("the read — the ranked page, and the WHY on every row", () => {
 
     const reads = await qualifiedArtistReadsDuring(() => rankCatalogue());
 
-    expect(reads).toHaveLength(1);
+    expect(reads).toEqual([]);
   });
 
   it("the pure bucket classifier agrees with the SQL aggregate, bucket-for-bucket (the delta drift guard)", async () => {
@@ -1154,6 +1176,7 @@ describe("duplicates — a crawled copy of a finding is flagged, never bought", 
     expect(second.remaining).toBe(0);
 
     await db.execute({ args: ["finding-owned"], sql: `delete from findings where track_id = ?` });
+    await markRankingCorpus();
 
     await rankCatalogue();
     const cleared = await rankingOf("cat-dupe");
@@ -2172,6 +2195,7 @@ describe("the dupe-veto escape hatch — force_capture", () => {
       args: ["2000-01-01T00:00:00.000Z", "cat-want"],
       sql: `update tracks set source_audio_attempted_at = ? where track_id = ?`,
     });
+    await markSeedWork(db, "track", "cat-want");
     const cooled = await listTrackWork({ kind: "capture", scope: "catalogue" });
     expect(cooled.map((w) => w.trackId)).toContain("cat-want");
   });
@@ -2484,6 +2508,7 @@ describe("the staleness fingerprint — v5 targeted re-staling", () => {
     await seedCatalogue("rise-2", { artists: ["On The Rise"], label: "Enabled Imprint" });
     await linkLabel("rise-2", "lbl-enabled");
     await edge("rise-2", "art-rise");
+    await markRankingCorpus();
 
     await rankCatalogue();
     expect((await rankingOf("cat-major")).capture_priority).toBe(3);
@@ -2519,6 +2544,7 @@ describe("the rank tick's repair markers — minted by real change", () => {
     await clearSourceMarkers();
 
     await seedFinding("find-fr2", { vector: axis(7) });
+    await markRankingCorpus();
 
     const restamp = await rankCatalogue();
     expect(restamp.scored).toBe(1);
@@ -2538,6 +2564,7 @@ describe("the rank tick's repair markers — minted by real change", () => {
     await clearSourceMarkers();
 
     await seedFinding("find-nr3", { vector: unit([1, 0.4, ...axis(2).slice(2)]) });
+    await markRankingCorpus();
 
     await rankCatalogue();
     expect((await rankingOf("cat-moved")).nearest_finding_track_id).toBe("find-nr3");
@@ -2548,6 +2575,7 @@ describe("the rank tick's repair markers — minted by real change", () => {
     const { rankCatalogue } = await import("./catalogue");
 
     await seedCatalogue("cat-raced");
+    await db.execute("delete from due_work where subject_id = 'cat-raced'");
 
     await db.execute(`insert into due_work
       (work_kind, subject_type, subject_id, state, sort_key, next_due_at,
@@ -2568,6 +2596,7 @@ describe("the rank tick's repair markers — minted by real change", () => {
     const { rankCatalogue } = await import("./catalogue");
 
     await seedCatalogue("cat-flipped");
+    await fanOutDueWorkSourceRepairs(db);
     await clearSourceMarkers();
 
     const batchSpy = vi.spyOn(db, "batch").mockImplementation(async (statements, mode) => {

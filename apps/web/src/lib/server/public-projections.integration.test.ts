@@ -5,11 +5,9 @@ import { createIntegrationDb, seedCatalogueTrack, seedTrack } from "./integratio
 import { batchDueWorkSourceMutation } from "./due-work";
 import { markPublicProjectionSourceChangedStatements } from "./public-projection-source-maintenance";
 import {
-  PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY,
   readProjectedAggregateBuckets,
   readProjectedDefaultTrackTotal,
   readProjectedTrackHubPageStart,
-  readStoredTrackHubAnchorsForAudit,
   readQualifiedArtistIds,
   type PublicProjectionReadClient,
 } from "./public-projection-cutover";
@@ -25,7 +23,6 @@ import {
   rebuildPublicProjection,
   repairPublicProjectionChunk,
   runPublicProjectionRebuildChunk,
-  shadowPublicProjections,
   type PublicProjectionClient,
 } from "./public-projections";
 import {
@@ -254,14 +251,6 @@ async function rebuildAll(): Promise<void> {
   await rebuildDefaultTrackHubAnchors(db, { generation: "aggregate-a", now: () => NOW });
 }
 
-async function setCutover(value: string): Promise<void> {
-  await db.execute({
-    args: [PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY, value],
-    sql: `insert into settings (key, value) values (?, ?)
-      on conflict(key) do update set value = excluded.value`,
-  });
-}
-
 async function drainRepairs(limit = 2): Promise<void> {
   for (let pass = 0; pass < 100; pass += 1) {
     const pending = Number(
@@ -291,7 +280,6 @@ describe("public shadow projections", () => {
     });
 
     await rebuildAll();
-    await setCutover("true");
 
     expect(await readProjectedDefaultTrackTotal(db)).toBe(2);
     expect(await readProjectedAggregateBuckets(db, "key")).toEqual([
@@ -302,13 +290,11 @@ describe("public shadow projections", () => {
       `select track_id from public_aggregate_membership order by track_id`,
     );
     expect(members.rows.map((row) => row.track_id)).toEqual(["long-finding", "short"]);
-    expect((await shadowPublicProjections(db)).aggregateBucketsMatched).toBe(true);
   });
 
   it("uses live reads until a duration-aware aggregate rebuild is complete", async () => {
     await seedProjectedTrack({ key: "Am", releaseDate: "2024-01-01", trackId: "short" });
     await rebuildAll();
-    await setCutover("true");
     expect(await readProjectedDefaultTrackTotal(db)).toBe(1);
 
     await db.execute({
@@ -339,7 +325,6 @@ describe("public shadow projections", () => {
       sql: `update tracks set duration_ms = ? where track_id like 'long-%'`,
     });
     await rebuildAll();
-    await setCutover("true");
 
     expect(await readQualifiedArtistIds(db, QUALIFIED_ARTISTS_SQL)).toEqual(["long-only"]);
     expect(
@@ -444,43 +429,15 @@ describe("public shadow projections", () => {
     expect(details).not.toContain("USE TEMP B-TREE");
   });
 
-  it("keeps absent, false, malformed, and unreadable flags closed and opens only literal true", async () => {
-    await seedProjectionWorld();
-    await rebuildAll();
-
-    expect(await readProjectedDefaultTrackTotal(db)).toBeUndefined();
-    await setCutover("false");
-    expect(await readProjectedDefaultTrackTotal(db)).toBeUndefined();
-    await setCutover("TRUE");
-    expect(await readProjectedDefaultTrackTotal(db)).toBeUndefined();
-    await setCutover("true");
-    expect(await readProjectedDefaultTrackTotal(db)).toBe(4);
-
-    const unreadable: PublicProjectionReadClient = {
-      execute: async (statement) => {
-        const sql = typeof statement === "string" ? statement : statement.sql;
-        if (sql.includes("from settings")) {
-          throw new Error("settings unavailable");
-        }
-        return db.execute(statement);
-      },
-    };
-    expect(await readProjectedDefaultTrackTotal(unreadable)).toBeUndefined();
-  });
-
   it("gates aggregates, artists, and anchors independently on exact readiness", async () => {
     await seedProjectionWorld();
     await rebuildAll();
-    await setCutover("true");
 
     expect(await readProjectedDefaultTrackTotal(db)).toBe(4);
     expect(await readQualifiedArtistIds(db, QUALIFIED_ARTISTS_SQL)).toEqual([
       "certified",
       "primary",
     ]);
-    expect(
-      await readStoredTrackHubAnchorsForAudit(db, TRACKS_HUB_ANCHOR_ADDRESS, TRACKS_HUB_PAGE_SIZE),
-    ).toMatchObject({ anchors: [], total: 4 });
     expect(
       (await readProjectedTrackHubPageStart(db, TRACKS_HUB_ANCHOR_ADDRESS, TRACKS_HUB_PAGE_SIZE, 1))
         ?.total,
@@ -521,7 +478,6 @@ describe("public shadow projections", () => {
   it("serves one legacy qualified-artist scan per source epoch while the projection is not ready", async () => {
     await seedProjectionWorld();
     await rebuildAll();
-    await setCutover("true");
     await db.execute(`insert into projection_repairs
       (projection, subject_type, subject_id, source_epoch, source_version, created_at, updated_at)
       values ('artist_qualification', 'artist', 'primary', 1, 'repair', '${OLD}', '${OLD}')`);
@@ -575,7 +531,6 @@ describe("public shadow projections", () => {
   it("never memoizes a legacy scan that raced a source-epoch advance", async () => {
     await seedProjectionWorld();
     await rebuildAll();
-    await setCutover("true");
     await db.execute(`update artist_qualification_state
       set state = 'running', completed_at = null, source_digest = null, projected_digest = null
       where scope = 'artists'`);
@@ -599,26 +554,9 @@ describe("public shadow projections", () => {
     expect(legacyScans).toBe(2);
   });
 
-  it("keeps the legacy qualified-artist scan uncached while the projection cutover is dark", async () => {
-    await seedProjectionWorld();
-    let legacyScans = 0;
-    const traced: PublicProjectionReadClient = {
-      execute: async (statement) => {
-        const sql = typeof statement === "string" ? statement : statement.sql;
-        legacyScans += sql.includes("select artist_id from (") ? 1 : 0;
-        return db.execute(statement);
-      },
-    };
-
-    await readQualifiedArtistIds(traced, QUALIFIED_ARTISTS_SQL);
-    await readQualifiedArtistIds(traced, QUALIFIED_ARTISTS_SQL);
-    expect(legacyScans).toBe(2);
-  });
-
   it("falls back on running, epoch-stale, repair-marked, and malformed-anchor states", async () => {
     await seedProjectionWorld();
     await rebuildAll();
-    await setCutover("true");
     const completed = (
       await db.execute(`select completed_at, source_digest
       from public_aggregate_state where scope = 'tracks'`)
@@ -707,7 +645,6 @@ describe("public shadow projections", () => {
   it("serves literal key buckets ascending and release-year buckets newest-first", async () => {
     await seedProjectionWorld();
     await rebuildAll();
-    await setCutover("true");
 
     expect(await readProjectedAggregateBuckets(db, "release_date_bucket")).toEqual([
       { bucket: "20x?", count: 1 },
@@ -724,7 +661,6 @@ describe("public shadow projections", () => {
   it("reads projected buckets and served hub pages without a source scan or temp sort", async () => {
     await seedBulkProjectionWorld(TRACKS_HUB_PAGE_SIZE + 1);
     await rebuildAll();
-    await setCutover("true");
 
     const statements: Array<{ args: InValue[]; sql: string }> = [];
     const traced: PublicProjectionReadClient = {
@@ -778,7 +714,7 @@ describe("public shadow projections", () => {
     );
   });
 
-  it("rebuilds literal buckets, exact weighted qualification, totals, anchors, and shadow equivalence", async () => {
+  it("rebuilds literal buckets, exact weighted qualification, totals, and anchors", async () => {
     await seedProjectionWorld();
     await rebuildAll();
 
@@ -832,14 +768,6 @@ describe("public shadow projections", () => {
         is_qualified: 0,
       },
     ]);
-    const shadow = await shadowPublicProjections(db);
-    expect(shadow).toMatchObject({
-      aggregateBucketsMatched: true,
-      anchorEpochMatched: true,
-      anchorOrderMatched: true,
-      defaultTotalMatched: true,
-      matched: true,
-    });
   });
 
   it("applies exact old-to-new track deltas and preserves a newer concurrent marker", async () => {
@@ -879,11 +807,6 @@ describe("public shadow projections", () => {
           where hub = 'tracks'`)
       ).rows[0]?.order_epoch,
     ).toBe(initialOrderEpoch);
-    expect(await shadowPublicProjections(db)).toMatchObject({
-      anchorEpochMatched: false,
-      anchorOrderMatched: true,
-      matched: false,
-    });
     expect(
       (
         await db.execute(`select aggregate_kind, bucket, track_count
@@ -1023,7 +946,6 @@ describe("public shadow projections", () => {
 
     await drainRepairs(1);
     await rebuildDefaultTrackHubAnchors(db, { generation: "anchors-b", now: () => NOW });
-    expect(await shadowPublicProjections(db)).toMatchObject({ matched: true });
   });
 
   it("resumes sorted generations, preserves live rows, detects drift, and converges in bounded passes", async () => {

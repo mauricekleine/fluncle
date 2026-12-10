@@ -108,8 +108,8 @@ const EXPECTED_INCIDENT_FUNCTION_NAMES = [
   "fillEmptyAlbumBio",
   "listDeezerWork",
   "markResolved",
-  "rearmStaleAllowedArtists",
-  "stripCrawlerPrefixes",
+  "promoteCrawlDueWork",
+  "stripProjectedCrawlerPrefixes",
 ] as const;
 const EXPECTED_RECEIPT_BACKED_OPERATION_IDS = ["health.snapshot", "track.capture"] as const;
 const EXPECTED_CONTROL_PLANE_ADMISSION_EXEMPTIONS = [
@@ -144,8 +144,8 @@ const EXPECTED_INCIDENT_ACCESS = {
   fillEmptyAlbumBio: "write",
   listDeezerWork: "read",
   markResolved: "write",
-  rearmStaleAllowedArtists: "write",
-  stripCrawlerPrefixes: "write",
+  promoteCrawlDueWork: "write",
+  stripProjectedCrawlerPrefixes: "write",
 } as const satisfies Record<(typeof EXPECTED_INCIDENT_FUNCTION_NAMES)[number], DatabaseAccessClass>;
 
 function sorted(values: readonly string[]): string[] {

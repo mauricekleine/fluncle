@@ -7,9 +7,7 @@ import {
 } from "../../../../../docs/agents/hermes/scripts/pipeline-watch-evaluate";
 import { createIntegrationDb, seedCatalogueTrack, seedTrack } from "./integration-db";
 import { upsertDueWork, type DueWorkProjection } from "./due-work";
-import { TRACK_WORK_DUE_CUTOVER_ENABLED_KEY } from "./due-work-cutover";
 import { PIPELINE_WATCH_LIMITS, readPipelineWatch } from "./pipeline-watch-read";
-import { setSetting } from "./settings";
 
 let db: Client;
 
@@ -82,7 +80,6 @@ describe("pipeline watchdog bounded reads", () => {
     await seedTrack(db, { logId: "001.1.1A", trackId: "finding-one" });
     await dueWork("capture-findings", "finding-one");
     await dueWork("capture-catalogue", "catalogue-one");
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
     await setCatalogueCapturePaused(false);
 
     const full = await getCrawlPipelineSummary();
@@ -98,7 +95,6 @@ describe("pipeline watchdog bounded reads", () => {
   });
 
   it("preserves a definite capture lower bound while source repairs are pending", async () => {
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
     await dueWork("capture-findings", "finding-one");
     await dueWork("capture-findings", "finding-two");
     await dueWork("capture-findings", "finding-three");
@@ -116,7 +112,6 @@ describe("pipeline watchdog bounded reads", () => {
   });
 
   it("obeys the capture budget and includes due scheduled work", async () => {
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
     await dueWork("capture-findings", "finding-one", "scheduled");
     await dueWork("capture-catalogue", "catalogue-one");
 
@@ -132,7 +127,6 @@ describe("pipeline watchdog bounded reads", () => {
   });
 
   it("keeps unrelated repair saturation out of the capture count", async () => {
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
     await dueWork("capture-findings", "finding-one");
     await db.execute(`with recursive ids(n) as (
       select 1 union all select n + 1 from ids where n < 1000
@@ -146,7 +140,6 @@ describe("pipeline watchdog bounded reads", () => {
   });
 
   it("labels the ready count as a lower bound when capture repairs saturate the probe", async () => {
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
     await dueWork("capture-findings", "finding-one");
     await db.execute(`with recursive ids(n) as (
       select 1 union all select n + 1 from ids where n < 1000
@@ -160,7 +153,6 @@ describe("pipeline watchdog bounded reads", () => {
   });
 
   it("replays capture repair debt as a stalled watchdog verdict", async () => {
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
     await dueWork("capture-findings", "finding-one");
     await dueWork("capture-findings", "finding-two");
     await dueWork("capture-findings", "finding-three");
@@ -227,7 +219,6 @@ describe("pipeline watchdog bounded reads", () => {
   });
 
   it("uses the existing queue indexes for every bounded count", async () => {
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
     const execute = vi.spyOn(db, "execute");
     await readPipelineWatch();
     const statements = execute.mock.calls

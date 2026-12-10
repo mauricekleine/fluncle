@@ -1157,13 +1157,6 @@ describe("fluncle CLI parsing and JSON output", () => {
           });
         }
 
-        if (
-          req.method === "PUT" &&
-          url.pathname === "/api/v1/admin/projections/track_due_work/cutover"
-        ) {
-          return Response.json({ enabled: false, ok: true, status: {}, target: "track_due_work" });
-        }
-
         return Response.json(
           { code: "not_found", message: url.pathname, ok: false },
           { status: 404 },
@@ -1189,19 +1182,6 @@ describe("fluncle CLI parsing and JSON output", () => {
           ],
           env,
         );
-        const cutover = await runCli(
-          [
-            "admin",
-            "projections",
-            "set",
-            "--target",
-            "track_due_work",
-            "--enabled",
-            "false",
-            "--json",
-          ],
-          env,
-        );
 
         expect(advance.exitCode).toBe(0);
         expect(advance.stderr).toBe("");
@@ -1212,12 +1192,6 @@ describe("fluncle CLI parsing and JSON output", () => {
           steps: 1,
           target: "public_aggregates",
         });
-        expect(cutover.exitCode).toBe(0);
-        expect(cutover.stderr).toBe("");
-        expect(JSON.parse(cutover.stdout)).toMatchObject({
-          enabled: false,
-          target: "track_due_work",
-        });
       },
     );
 
@@ -1226,11 +1200,6 @@ describe("fluncle CLI parsing and JSON output", () => {
         body: { action: "audit", limit: 17 },
         method: "POST",
         path: "/api/v1/admin/projections/public_aggregates/advance",
-      },
-      {
-        body: { enabled: false },
-        method: "PUT",
-        path: "/api/v1/admin/projections/track_due_work/cutover",
       },
     ]);
   });

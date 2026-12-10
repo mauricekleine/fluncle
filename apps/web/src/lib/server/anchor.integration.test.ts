@@ -1,8 +1,9 @@
+import { writeTrackFixture } from "./integration-db";
 import { type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stepOutsideFridayWindow } from "@/test/outside-friday-window";
 
-import { createIntegrationDb, seedEmbedding, seedTrack } from "./integration-db";
+import { createIntegrationDb, markSeedWork, seedEmbedding, seedTrack } from "./integration-db";
 
 let db: Client;
 
@@ -34,7 +35,7 @@ async function seedUnanchored(row: {
 }): Promise<void> {
   const isrc = row.isrc ?? null;
 
-  await db.execute({
+  await writeTrackFixture(db, {
     args: [
       row.trackId,
       row.title ?? "Weightless",
@@ -54,7 +55,7 @@ afterEach(() => {
 
 beforeEach(async () => {
   stepOutsideFridayWindow();
-  db = await createIntegrationDb();
+  db = await createIntegrationDb({ projectSeedWork: true });
 });
 
 describe("anchorTrack — the exact-ISRC rung", () => {
@@ -271,7 +272,10 @@ describe("anchorTrack — a miss stamps the attempt but writes no anchor", () =>
       title: "Dribble",
       trackId: "mb_again",
     });
-    await db.execute("update tracks set spotify_anchor_attempts = 4 where track_id = 'mb_again'");
+    await writeTrackFixture(
+      db,
+      "update tracks set spotify_anchor_attempts = 4 where track_id = 'mb_again'",
+    );
 
     await anchorTrack("mb_again", [
       {
@@ -312,7 +316,8 @@ describe("anchorTrack — the rails", () => {
     const { anchorTrack } = await import("./anchor");
 
     await seedUnanchored({ trackId: "mb_already" });
-    await db.execute(
+    await writeTrackFixture(
+      db,
       "update tracks set spotify_uri = 'spotify:track:existing' where track_id = 'mb_already'",
     );
 
@@ -327,13 +332,15 @@ describe("requeueAnchorStamps — the operator requeue", () => {
     const { requeueAnchorStamps } = await import("./anchor");
 
     await seedUnanchored({ isrc: "GBCJY1300173", trackId: "mb_rq_eligible" });
-    await db.execute(
+    await writeTrackFixture(
+      db,
       `update tracks set spotify_anchor_attempted_at = '2026-07-26T12:00:00.000Z',
         spotify_anchor_attempts = 3 where track_id = 'mb_rq_eligible'`,
     );
 
     await seedUnanchored({ isrc: "GBCJY1300174", trackId: "mb_rq_anchored" });
-    await db.execute(
+    await writeTrackFixture(
+      db,
       `update tracks set spotify_uri = 'spotify:track:done',
         spotify_anchor_attempted_at = '2026-07-26T12:00:00.000Z' where track_id = 'mb_rq_anchored'`,
     );
@@ -363,7 +370,8 @@ describe("requeueAnchorStamps — the operator requeue", () => {
     const { requeueAnchorStamps } = await import("./anchor");
 
     await seedUnanchored({ isrc: null, trackId: "mb_rq_isrcless" });
-    await db.execute(
+    await writeTrackFixture(
+      db,
       `update tracks set spotify_anchor_attempted_at = '2026-07-26T12:00:00.000Z',
         spotify_anchor_attempts = 2 where track_id = 'mb_rq_isrcless'`,
     );
@@ -380,12 +388,12 @@ describe("requeueAnchorStamps — the operator requeue", () => {
 
 describe("requeueIsrcRecoveryStamps — the Deezer-empty window requeue", () => {
   const stampEmpty = (trackId: string, at: string) =>
-    db.execute({
+    writeTrackFixture(db, {
       args: [at, trackId],
       sql: "update tracks set isrc_recovery_attempted_at = ? where track_id = ?",
     });
   const stampRefused = (trackId: string, at: string) =>
-    db.execute({
+    writeTrackFixture(db, {
       args: [at, at, trackId],
       sql: "update tracks set isrc_recovery_attempted_at = ?, isrc_attempted_at = ? where track_id = ?",
     });
@@ -407,7 +415,8 @@ describe("requeueIsrcRecoveryStamps — the Deezer-empty window requeue", () => 
 
     await seedUnanchored({ isrc: null, trackId: "mb_ir_anchored" });
     await stampEmpty("mb_ir_anchored", "2026-09-10T04:00:00.000Z");
-    await db.execute(
+    await writeTrackFixture(
+      db,
       "update tracks set spotify_uri = 'spotify:track:done' where track_id = 'mb_ir_anchored'",
     );
 
@@ -450,7 +459,8 @@ describe("requeueIsrcRecoveryStamps — the Deezer-empty window requeue", () => 
 
     await seedUnanchored({ isrc: null, trackId: "mb_ir_anchor_stamp" });
     await stampEmpty("mb_ir_anchor_stamp", "2026-09-10T04:00:00.000Z");
-    await db.execute(
+    await writeTrackFixture(
+      db,
       `update tracks set spotify_anchor_attempted_at = '2026-09-10T05:00:00.000Z'
        where track_id = 'mb_ir_anchor_stamp'`,
     );
@@ -472,7 +482,8 @@ describe("the anchor worklist (track-work.ts kind: anchor)", () => {
     await embed("mb_c-embedded");
 
     await seedUnanchored({ title: "Ranked", trackId: "mb_b-ranked" });
-    await db.execute(
+    await writeTrackFixture(
+      db,
       "update tracks set nearest_finding_score = 0.9 where track_id = 'mb_b-ranked'",
     );
 
@@ -496,7 +507,8 @@ describe("the anchor worklist (track-work.ts kind: anchor)", () => {
     await embed("mb_a-keyed");
     await seedUnanchored({ title: "Keyless", trackId: "mb_b-keyless" });
     await embed("mb_b-keyless");
-    await db.execute(
+    await writeTrackFixture(
+      db,
       "update tracks set nearest_finding_score = 0.5 where track_id in ('mb_a-keyed', 'mb_b-keyless')",
     );
 
@@ -540,7 +552,10 @@ describe("the anchor worklist (track-work.ts kind: anchor)", () => {
 
     await seedUnanchored({ title: "Unranked", trackId: "mb_z-unranked" });
     await seedUnanchored({ title: "Low", trackId: "mb_a-low" });
-    await db.execute("update tracks set nearest_finding_score = 0.01 where track_id = 'mb_a-low'");
+    await writeTrackFixture(
+      db,
+      "update tracks set nearest_finding_score = 0.01 where track_id = 'mb_a-low'",
+    );
 
     const work = await listTrackWork({ kind: "anchor", limit: 10 });
 
@@ -553,9 +568,11 @@ describe("the anchor worklist (track-work.ts kind: anchor)", () => {
     for (const trackId of ["mb_a-tie", "mb_b-tie", "mb_c-tie"]) {
       await seedUnanchored({ title: "Tie", trackId });
       await embed(trackId);
-      await db.execute("update tracks set nearest_finding_score = 0.5 where track_id = ?", [
-        trackId,
-      ]);
+      await writeTrackFixture(
+        db,
+        "update tracks set nearest_finding_score = 0.5 where track_id = ?",
+        [trackId],
+      );
     }
 
     const work = await listTrackWork({ kind: "anchor", limit: 10 });
@@ -569,23 +586,35 @@ describe("the anchor worklist (track-work.ts kind: anchor)", () => {
     await seedUnanchored({ trackId: "mb_ok" });
 
     await seedUnanchored({ trackId: "mb_anchored" });
-    await db.execute(
+    await writeTrackFixture(
+      db,
       "update tracks set spotify_uri = 'spotify:track:x' where track_id = 'mb_anchored'",
     );
 
     await seedTrack(db, { logId: "001.1.1A", trackId: "spotifyFinding001" });
-    await db.execute("update tracks set spotify_uri = null where track_id = 'spotifyFinding001'");
+    await writeTrackFixture(
+      db,
+      "update tracks set spotify_uri = null where track_id = 'spotifyFinding001'",
+    );
 
     await seedUnanchored({ trackId: "mb_dismissed" });
-    await db.execute("update tracks set dismissed_at = ? where track_id = 'mb_dismissed'", [NOW]);
+    await writeTrackFixture(
+      db,
+      "update tracks set dismissed_at = ? where track_id = 'mb_dismissed'",
+      [NOW],
+    );
 
     await seedUnanchored({ trackId: "mb_dup" });
-    await db.execute("update tracks set duplicate_of_track_id = 'x' where track_id = 'mb_dup'");
+    await writeTrackFixture(
+      db,
+      "update tracks set duplicate_of_track_id = 'x' where track_id = 'mb_dup'",
+    );
 
     await seedUnanchored({ durationMs: 0, trackId: "mb_nodur" });
 
     await seedUnanchored({ trackId: "mb_recent" });
-    await db.execute(
+    await writeTrackFixture(
+      db,
       "update tracks set spotify_anchor_attempted_at = ? where track_id = 'mb_recent'",
       [new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()],
     );
@@ -600,7 +629,8 @@ describe("the anchor worklist (track-work.ts kind: anchor)", () => {
     const { ANCHOR_REASK_AFTER_DAYS } = await import("./anchor-eligibility");
 
     await seedUnanchored({ trackId: "mb_stale" });
-    await db.execute(
+    await writeTrackFixture(
+      db,
       "update tracks set spotify_anchor_attempted_at = ? where track_id = 'mb_stale'",
       [new Date(Date.now() - (ANCHOR_REASK_AFTER_DAYS + 1) * 24 * 60 * 60 * 1000).toISOString()],
     );
@@ -615,14 +645,18 @@ describe("the anchor worklist (track-work.ts kind: anchor)", () => {
     const { listTrackWork } = await import("./track-work");
 
     await seedUnanchored({ title: "Spent", trackId: "mb_capped" });
-    await db.execute("update tracks set spotify_anchor_attempts = ? where track_id = 'mb_capped'", [
-      ANCHOR_MAX_ATTEMPTS,
-    ]);
+    await writeTrackFixture(
+      db,
+      "update tracks set spotify_anchor_attempts = ? where track_id = 'mb_capped'",
+      [ANCHOR_MAX_ATTEMPTS],
+    );
 
     await seedUnanchored({ title: "One Left", trackId: "mb_nearly" });
-    await db.execute("update tracks set spotify_anchor_attempts = ? where track_id = 'mb_nearly'", [
-      ANCHOR_MAX_ATTEMPTS - 1,
-    ]);
+    await writeTrackFixture(
+      db,
+      "update tracks set spotify_anchor_attempts = ? where track_id = 'mb_nearly'",
+      [ANCHOR_MAX_ATTEMPTS - 1],
+    );
 
     await seedUnanchored({ title: "Fresh", trackId: "mb_null_attempts" });
 
@@ -676,9 +710,18 @@ describe("the anchor worklist (track-work.ts kind: anchor)", () => {
     await seedUnanchored({ trackId: "mb_lbl_undecided" });
 
     await seedUnanchored({ trackId: "mb_lbl_none" });
-    await db.execute("update tracks set label_id = 'ruled-out' where track_id = 'mb_lbl_disabled'");
-    await db.execute("update tracks set label_id = 'in-lane' where track_id = 'mb_lbl_enabled'");
-    await db.execute("update tracks set label_id = 'unruled' where track_id = 'mb_lbl_undecided'");
+    await writeTrackFixture(
+      db,
+      "update tracks set label_id = 'ruled-out' where track_id = 'mb_lbl_disabled'",
+    );
+    await writeTrackFixture(
+      db,
+      "update tracks set label_id = 'in-lane' where track_id = 'mb_lbl_enabled'",
+    );
+    await writeTrackFixture(
+      db,
+      "update tracks set label_id = 'unruled' where track_id = 'mb_lbl_undecided'",
+    );
 
     const work = await listTrackWork({ kind: "anchor", limit: 50 });
 
@@ -700,11 +743,12 @@ describe("the anchor worklist (track-work.ts kind: anchor)", () => {
             values ('flip', 'Flip', 'flip', 'disabled', '2026-08-02T00:00:00.000Z', '2026-08-02T00:00:00.000Z')`,
     });
     await seedUnanchored({ trackId: "mb_flip" });
-    await db.execute("update tracks set label_id = 'flip' where track_id = 'mb_flip'");
+    await writeTrackFixture(db, "update tracks set label_id = 'flip' where track_id = 'mb_flip'");
 
     expect(await listTrackWork({ kind: "anchor", limit: 50 })).toEqual([]);
 
     await db.execute("update labels set seed_state = 'enabled' where id = 'flip'");
+    await markSeedWork(db, "track", "mb_flip");
 
     expect((await listTrackWork({ kind: "anchor", limit: 50 })).map((i) => i.trackId)).toEqual([
       "mb_flip",
@@ -874,10 +918,15 @@ describe("listAnchorReviewRows — the attention-queue read", () => {
     }
     await seedUnanchored({ trackId: "mb_unreviewed" });
 
-    await db.execute(
+    await writeTrackFixture(
+      db,
       "update tracks set spotify_uri = 'spotify:track:anchored' where track_id = 'mb_anchored'",
     );
-    await db.execute("update tracks set dismissed_at = ? where track_id = 'mb_dismissed'", [NOW]);
+    await writeTrackFixture(
+      db,
+      "update tracks set dismissed_at = ? where track_id = 'mb_dismissed'",
+      [NOW],
+    );
 
     const rows = await listAnchorReviewRows();
 
@@ -1034,7 +1083,7 @@ describe("resolveAnchorReview — the operator's ruling", () => {
       const review = await readReview(trackId);
       const stripped = { ...review, candidate: { ...review?.candidate, spotifyTrackId: null } };
 
-      await db.execute({
+      await writeTrackFixture(db, {
         args: [JSON.stringify(stripped), trackId],
         sql: "update tracks set anchor_review_json = ? where track_id = ?",
       });
@@ -1144,7 +1193,8 @@ describe("resolveAnchorReview — the operator's ruling", () => {
     });
 
     await seedReviewed("mb_raced", "spotRemix001");
-    await db.execute(
+    await writeTrackFixture(
+      db,
       "update tracks set spotify_uri = 'spotify:track:beat-you-to-it' where track_id = 'mb_raced'",
     );
     await expect(resolveAnchorReview("mb_raced", "accepted")).rejects.toMatchObject({
@@ -1175,7 +1225,8 @@ describe("listAnchorReviewRows — the attention read", () => {
       trackId: "mb_queued",
     });
     await record("mb_queued");
-    await db.execute(
+    await writeTrackFixture(
+      db,
       "update tracks set mb_recording_id = 'mb_9f0c1234-5678-90ab-cdef-1234567890ab' where track_id = 'mb_queued'",
     );
 
@@ -1186,7 +1237,8 @@ describe("listAnchorReviewRows — the attention read", () => {
       trackId: "mb_anchored_review",
     });
     await record("mb_anchored_review");
-    await db.execute(
+    await writeTrackFixture(
+      db,
       "update tracks set spotify_uri = 'spotify:track:x' where track_id = 'mb_anchored_review'",
     );
 
@@ -1197,9 +1249,11 @@ describe("listAnchorReviewRows — the attention read", () => {
       trackId: "mb_dismissed_review",
     });
     await record("mb_dismissed_review");
-    await db.execute("update tracks set dismissed_at = ? where track_id = 'mb_dismissed_review'", [
-      NOW,
-    ]);
+    await writeTrackFixture(
+      db,
+      "update tracks set dismissed_at = ? where track_id = 'mb_dismissed_review'",
+      [NOW],
+    );
 
     await seedUnanchored({ trackId: "mb_quiet" });
 
@@ -1222,7 +1276,8 @@ describe("listAnchorReviewRows — the attention read", () => {
     const { listAnchorReviewRows } = await import("./anchor");
 
     await seedUnanchored({ trackId: "mb_corrupt" });
-    await db.execute(
+    await writeTrackFixture(
+      db,
       "update tracks set anchor_review_json = '{not json' where track_id = 'mb_corrupt'",
     );
 

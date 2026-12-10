@@ -1,3 +1,4 @@
+import { writeTrackFixture } from "./integration-db";
 import { type Client } from "@libsql/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -66,7 +67,7 @@ async function patchTrack(
   set: string,
   args: (number | string)[] = [],
 ): Promise<void> {
-  await db.execute({
+  await writeTrackFixture(db, {
     args: [...args, trackId],
     sql: `update tracks set ${set} where track_id = ?`,
   });
@@ -80,7 +81,7 @@ async function linkArtist(trackId: string, artistId: string, position: number): 
 }
 
 beforeEach(async () => {
-  db = await createIntegrationDb();
+  db = await createIntegrationDb({ projectSeedWork: true });
 });
 
 describe("recordCatalogueSnapshot (real SQL)", () => {
@@ -357,7 +358,6 @@ describe("getFunnel publicSurfaces (real SQL)", () => {
   it("routes the tracks card through the usable projected total", async () => {
     const { getFunnel } = await import("./funnel");
     const { rebuildPublicProjection } = await import("./public-projections");
-    const { PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY } = await import("./public-projection-cutover");
     await seedCatalogueTrack(db, { trackId: "projected-track" });
     await rebuildPublicProjection(db, "public_aggregates", {
       generation: "funnel-aggregate",
@@ -365,10 +365,6 @@ describe("getFunnel publicSurfaces (real SQL)", () => {
     });
     await db.execute(`update public_aggregate_state set default_track_total = 123
       where scope = 'tracks'`);
-    await db.execute({
-      args: [PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY, "true"],
-      sql: `insert into settings (key, value) values (?, ?)`,
-    });
 
     expect((await getFunnel()).live.publicSurfaces.tracks).toBe(123);
   });

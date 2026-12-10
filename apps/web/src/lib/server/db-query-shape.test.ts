@@ -378,11 +378,11 @@ const ALLOWLIST: readonly AllowlistEntry[] = [
       "CERTIFIED_FIRST — an ORDER BY expression (`case when … then 1 else 0 end asc`), not a filter. It sorts a page that other clauses already bounded; there is no anti-join scan to retire.",
   },
   {
-    count: 4,
+    count: 3,
     file: "lib/server/track-work.ts",
     pattern: "anti-join:findings-is-null",
     reason:
-      "The worklist scope + catalogue-only kindClauses. The findings join is load-bearing for the certified-first WORK_ORDER (`f.track_id is not null desc`), so it cannot be dropped. The ISRC-recovery arm pairs its anti-join with the partial-index predicate `t.spotify_uri is null` and leading-key seek `t.has_isrc = 0`, so `tracks_anchor_order_idx` bounds that pass; the other residual scans remain the owned backlog items documented by this guardrail.",
+      "Scope, paid anchor eligibility, and capture backlog metrics read finding membership. Recurring worklists page the maintained due-work indexes.",
   },
   {
     count: 1,
@@ -396,7 +396,7 @@ const ALLOWLIST: readonly AllowlistEntry[] = [
     file: "lib/server/public-projections.ts",
     pattern: "anti-join:findings-is-null",
     reason:
-      "The artist-qualification shadow projection. One occurrence is a track-id-seeked repair and one bulk-rebuild source read is fenced by a `selected(track_id) as (values …)` page capped at 50 tracks. Two are the exact source digest and bounded drift scheduler used by the local-only audit/backfill command, never a public request path. The operator audit lane is primary-key keyset paged on `(track_id, artist_id)` and capped at 100 rows, with its indexed SEARCH plan pinned in projection-cleanup-plans.integration.test.ts. All five compute a contribution bit from a left join rather than filter the catalogue through an anti-join.",
+      "The artist-qualification projection. One occurrence is a track-id-seeked repair and one bulk-rebuild source read is fenced by a `selected(track_id) as (values …)` page capped at 50 tracks. Two are the exact source digest and bounded drift scheduler used by the local-only audit/backfill command, never a public request path. The operator audit lane is primary-key keyset paged on `(track_id, artist_id)` and capped at 100 rows, with its indexed SEARCH plan pinned in projection-cleanup-plans.integration.test.ts. All five compute a contribution bit from a left join rather than filter the catalogue through an anti-join.",
   },
 
   {
@@ -447,7 +447,7 @@ const ALLOWLIST: readonly AllowlistEntry[] = [
     file: "lib/server/tracks-hub.ts",
     pattern: "fn-wrapped:substr-release-date",
     reason:
-      "tracksHubYearLaneQuery is the exact compatibility query for every filtered lane and for flag-off or unusable public projection state. The default unfiltered lane reads `public_aggregate_counts`; this literal `substr(release_date, 1, 4)` source scan remains only as the reversible legacy fallback until contraction.",
+      "tracksHubYearLaneQuery is the exact compatibility query for filtered lanes and unusable public projection state. The default unfiltered lane reads `public_aggregate_counts`; this literal `substr(release_date, 1, 4)` source scan supplies the exact live fallback.",
   },
   {
     count: 2,

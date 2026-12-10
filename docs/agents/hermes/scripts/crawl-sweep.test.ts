@@ -200,7 +200,6 @@ function fixture(): Fixture {
       data.timeline +
       "; fi; fi",
     '  case "$phase:$mode" in',
-    '    initialize:unavailable) printf \'%s\\n\' \'{"ok":true,"phase":"initialize","kind":"unavailable"}\' ;;',
     '    initialize:*) printf \'%s\\n\' \'{"ok":true,"phase":"initialize","kind":"initialized"}\' ;;',
     "    prepare:batch)",
     '      limit=$(sed -n \'s/.*"limit":\\([0-9]*\\).*/\\1/p\' "$phase_file")',
@@ -759,34 +758,6 @@ describe("crawl-sweep phase protocol", () => {
         expect(JSON.parse(result.stdout), name).toMatchObject({ errors: 1, ok: false });
         expect(existsSync(data.calls), name).toBe(false);
       }
-    },
-    TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "reports a disabled cutover without preparing or mutating crawl work",
-    async () => {
-      const data = fixture();
-      const result = await collect(
-        Bun.spawn([process.execPath, SWEEP], {
-          detached: true,
-          env: sweepEnvironment(data, "unavailable"),
-          stderr: "pipe",
-          stdout: "pipe",
-        }),
-      );
-
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toMatchObject({
-        admissionOutcome: "cutover-disabled",
-        gateState: "disabled",
-        ok: true,
-        reason: "crawl_due_cutover_disabled",
-      });
-      const calls = readFileSync(data.calls, "utf8");
-      expect(calls).toContain("initialize:");
-      expect(calls).not.toMatch(/^(prepare|fetch|commit):/m);
-      expect(existsSync(data.effects)).toBe(false);
     },
     TEST_TIMEOUT_MS,
   );

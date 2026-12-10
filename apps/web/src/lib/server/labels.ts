@@ -22,7 +22,7 @@ import {
 import { getDb, typedRows } from "./db";
 import { FRESH_WINDOW_DAYS, releaseTodayUtc, releaseWindowLowerBound } from "./release-day";
 import { entityPlayableSql } from "./entity-queue";
-import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import {
   type DueWorkStatement,
   DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID,
@@ -1810,41 +1810,23 @@ export type LabelBioWorkItem = { id: string; name: string; slug: string };
 export async function listLabelsMissingBio(limit: number): Promise<LabelBioWorkItem[]> {
   const db = await getDb();
 
-  if (await isTrackWorkDueCutoverEnabled()) {
-    const page = await readPromotedDueWorkPage(db, "label.bio", { limit });
-    if (page.subjectIds.length === 0) {
-      return [];
-    }
-
-    const result = await db.execute({
-      args: page.subjectIds,
-      sql: `select id, name, slug from labels
-            where id in (${page.subjectIds.map(() => "?").join(", ")})`,
-    });
-    const hydratedById = new Map(
-      typedRows<LabelBioWorkItem>(result.rows).map((row) => [row.id, row] as const),
-    );
-    return page.subjectIds.flatMap((id) => {
-      const row = hydratedById.get(id);
-      return row ? [row] : [];
-    });
+  const page = await readPromotedDueWorkPage(db, "label.bio", { limit });
+  if (page.subjectIds.length === 0) {
+    return [];
   }
 
   const result = await db.execute({
-    args: [limit],
-    sql: `select l.id, l.name, l.slug
-          from labels l
-          where (l.bio is null or trim(l.bio) = '')
-            and ${hubInclusionWhere("l", LABEL_INDEX_MIN_TRACKS)}
-          order by l.created_at asc
-          limit ?`,
+    args: page.subjectIds,
+    sql: `select id, name, slug from labels
+            where id in (${page.subjectIds.map(() => "?").join(", ")})`,
   });
-
-  return typedRows<{ id: string; name: string; slug: string }>(result.rows).map((row) => ({
-    id: row.id,
-    name: row.name,
-    slug: row.slug,
-  }));
+  const hydratedById = new Map(
+    typedRows<LabelBioWorkItem>(result.rows).map((row) => [row.id, row] as const),
+  );
+  return page.subjectIds.flatMap((id) => {
+    const row = hydratedById.get(id);
+    return row ? [row] : [];
+  });
 }
 
 export type LabelReviewRow = { anchorAt: string; labelId: string; name: string };

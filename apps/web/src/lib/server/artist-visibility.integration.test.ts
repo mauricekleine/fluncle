@@ -25,7 +25,7 @@ import {
   listArtistSitemapRows,
 } from "./artists";
 import { listFollows } from "./account-data";
-import { createIntegrationDb } from "./integration-db";
+import { createIntegrationDb, markSeedWork } from "./integration-db";
 import { mentionHandlesFor } from "./mentions";
 import {
   MIXABLE_ARTISTS_PROJECTION_COMPLETE_VALUE,
@@ -62,6 +62,7 @@ async function seedArtist(options: {
              created_at, updated_at)
           values (?, ?, ?, ?, ?, ?, ?, ?)`,
   });
+  await markSeedWork(db, "artist", options.id);
 }
 
 async function seedFinding(options: {

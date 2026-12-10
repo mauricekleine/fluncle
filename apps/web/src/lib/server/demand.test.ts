@@ -9,7 +9,7 @@ vi.mock("./db", async (importOriginal) => {
   return { ...actual, getDb: async () => holder.db };
 });
 
-import { createIntegrationDb } from "./integration-db";
+import { createIntegrationDb, markSeedWork } from "./integration-db";
 import {
   classifySocialReferrer,
   extractEntityPath,
@@ -66,6 +66,7 @@ async function seedTrack(options: {
       sql: `insert into track_artists (track_id, artist_id, position) values (?, ?, ?)`,
     });
   }
+  await markSeedWork(db, "track", options.trackId);
 }
 
 async function seedFrontier(options: {

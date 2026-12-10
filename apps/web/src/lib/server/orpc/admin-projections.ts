@@ -4,7 +4,6 @@ import {
   advanceProjectionFor,
   getProjectionStatusFor,
   PublicAnchorRebuildCountMismatchError,
-  setProjectionCutoverFor,
 } from "../projection-operations";
 import { adminAuth, operatorGuard } from "../orpc-auth";
 import { ApiError } from "../api-error";
@@ -57,27 +56,6 @@ export function adminProjectionHandlers(os: Implementer) {
       }
     });
 
-  const setProjectionCutoverHandler = os.set_projection_cutover
-    .use(adminAuth)
-    .use(operatorGuard)
-    .handler(async ({ input }) => {
-      try {
-        const status = await setProjectionCutoverFor(await getDb(), input);
-        const enabled =
-          input.target === "crawl_due_work"
-            ? status.cutovers.crawlDueWork
-            : input.target === "public_projections"
-              ? status.cutovers.publicProjections
-              : status.cutovers.trackDueWork;
-        return { enabled, ok: true as const, status, target: input.target };
-      } catch (error) {
-        if (error instanceof Error && /not converged/.test(error.message)) {
-          throw toFault(new ApiError("projection_not_ready", error.message, 409));
-        }
-        throw toFault(error);
-      }
-    });
-
   const rekeyDueWorkQueueHandler = os.rekey_due_work_queue
     .use(adminAuth)
     .use(operatorGuard)
@@ -108,6 +86,5 @@ export function adminProjectionHandlers(os: Implementer) {
     advance_projection: advanceProjectionHandler,
     get_projection_status: getProjectionStatusHandler,
     rekey_due_work_queue: rekeyDueWorkQueueHandler,
-    set_projection_cutover: setProjectionCutoverHandler,
   };
 }

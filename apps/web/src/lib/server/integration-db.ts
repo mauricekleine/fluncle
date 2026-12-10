@@ -1,11 +1,12 @@
 import { labelFold } from "@fluncle/contracts/util/galaxy-slug";
-import { type Client, createClient } from "@libsql/client";
+import { type Client, createClient, type InStatement } from "@libsql/client";
 import { LOCAL_DB_CONCURRENCY } from "../database-concurrency";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { fileURLToPath } from "node:url";
 import { backfillHubCounts } from "../../../scripts/backfill-hub-counts";
-import { crawlDueDefinitionVersion } from "./crawl-due-work";
+import { crawlDueDefinitionVersion, markCrawlNodeRepairStatement } from "./crawl-due-work";
+import { markDueWorkSourceRepairsStatement, type DueWorkSourceSubject } from "./due-work";
 import { DUE_WORK_BACKFILLS } from "./due-work-registry";
 import { ensureSearchIndex } from "../../db/search-index";
 import {
@@ -19,7 +20,9 @@ import { insertTrackDuplicateKeyStatement } from "./track-duplicate-keys";
 
 const migrationsFolder = fileURLToPath(new URL("../../../drizzle", import.meta.url));
 
-export async function createIntegrationDb(options: { url?: string } = {}): Promise<Client> {
+export async function createIntegrationDb(
+  options: { projectSeedWork?: boolean; url?: string } = {},
+): Promise<Client> {
   const client = createClient({
     concurrency: LOCAL_DB_CONCURRENCY,
     url: options.url ?? ":memory:",
@@ -31,9 +34,59 @@ export async function createIntegrationDb(options: { url?: string } = {}): Promi
   );
   await ensureSearchIndex(client);
 
+  if (options.projectSeedWork) {
+    projectedSeedClients.add(client);
+  }
   resetKeyHistogramCache();
 
   return client;
+}
+
+const projectedSeedClients = new WeakSet<Pick<Client, "execute">>();
+
+export async function markSeedWork(
+  client: Pick<Client, "execute">,
+  subjectType: DueWorkSourceSubject["subjectType"],
+  subjectId: string,
+): Promise<void> {
+  await client.execute(
+    markDueWorkSourceRepairsStatement([{ subjectId, subjectType }], { producer: "fixture" }),
+  );
+}
+
+async function writeFixture(client: Client, statement: InStatement, idColumn: "id" | "track_id") {
+  const { args, sql } = typeof statement === "string" ? { args: [], sql: statement } : statement;
+  return client.execute({ args, sql: `${sql} returning ${idColumn} as fixture_id` });
+}
+
+export async function writeCrawlFixture(client: Client, statement: InStatement) {
+  const result = await writeFixture(client, statement, "id");
+  for (const row of result.rows) {
+    if (typeof row.fixture_id !== "string") {
+      throw new Error("Crawl fixture returned an invalid node ID");
+    }
+    await client.execute(markCrawlNodeRepairStatement(row.fixture_id, "fixture"));
+  }
+  return result;
+}
+
+export async function writeTrackFixture(
+  client: Client,
+  statement: InStatement,
+  args: (number | string | null)[] = [],
+) {
+  const result = await writeFixture(
+    client,
+    typeof statement === "string" ? { args, sql: statement } : statement,
+    "track_id",
+  );
+  for (const row of result.rows) {
+    if (typeof row.fixture_id !== "string") {
+      throw new Error("Track fixture returned an invalid track ID");
+    }
+    await markSeedWork(client, "track", row.fixture_id);
+  }
+  return result;
 }
 
 let capturedDdl: Promise<string[]> | undefined;
@@ -173,6 +226,9 @@ export async function seedCatalogueTrack(
     ],
     "write",
   );
+  if (projectedSeedClients.has(client)) {
+    await markSeedWork(client, "track", track.trackId);
+  }
 }
 
 export async function seedEmbedding(
@@ -221,6 +277,9 @@ export async function seedArtist(client: Client, artist: SeedEntity): Promise<vo
     sql: `insert into artists (id, name, slug, created_at, updated_at)
       values (?, ?, ?, ?, ?)`,
   });
+  if (projectedSeedClients.has(client)) {
+    await markSeedWork(client, "artist", artist.id);
+  }
 }
 
 export async function seedLabel(client: Client, label: SeedEntity): Promise<void> {
@@ -238,6 +297,9 @@ export async function seedLabel(client: Client, label: SeedEntity): Promise<void
     sql: `insert into labels (id, name, name_fold, slug, created_at, updated_at)
       values (?, ?, ?, ?, ?, ?)`,
   });
+  if (projectedSeedClients.has(client)) {
+    await markSeedWork(client, "label", label.id);
+  }
 }
 
 export async function seedAlbum(client: Client, album: SeedEntity): Promise<void> {
@@ -248,6 +310,9 @@ export async function seedAlbum(client: Client, album: SeedEntity): Promise<void
     sql: `insert into albums (id, name, slug, created_at, updated_at)
       values (?, ?, ?, ?, ?)`,
   });
+  if (projectedSeedClients.has(client)) {
+    await markSeedWork(client, "album", album.id);
+  }
 }
 
 type SeedMixtape = {

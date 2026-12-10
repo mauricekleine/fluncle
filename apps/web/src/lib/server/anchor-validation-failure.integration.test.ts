@@ -1,3 +1,4 @@
+import { writeTrackFixture } from "./integration-db";
 import { type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stepOutsideFridayWindow } from "@/test/outside-friday-window";
@@ -17,8 +18,8 @@ afterEach(() => {
 
 beforeEach(async () => {
   stepOutsideFridayWindow();
-  db = await createIntegrationDb();
-  await db.execute({
+  db = await createIntegrationDb({ projectSeedWork: true });
+  await writeTrackFixture(db, {
     args: ["mb_d99a706f-1e9f-4117-a800-3d2453af800c"],
     sql: `insert into tracks
           (track_id, title, artists_json, duration_ms, isrc, has_isrc,
@@ -107,7 +108,7 @@ describe("anchor candidate validation quarantine", () => {
   it("selects only ISRC rows when quota is closed and only prior asks on throttle", async () => {
     const { listTrackWork } = await import("./track-work");
     const trackId = "mb_d99a706f-1e9f-4117-a800-3d2453af800c";
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [],
       sql: `insert into tracks (track_id, title, artists_json, duration_ms)
             values ('mb_no_isrc', 'No ISRC', '["DJ Chef"]', 301000)`,
@@ -123,7 +124,7 @@ describe("anchor candidate validation quarantine", () => {
         (row) => row.trackId,
       ),
     ).toEqual([trackId]);
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["2026-09-25T07:32:42.975Z", trackId],
       sql: "update tracks set spotify_isrc_asked_at = ? where track_id = ?",
     });

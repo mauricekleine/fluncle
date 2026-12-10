@@ -28,7 +28,7 @@ import { artistCandidateIdsSql } from "./artist-membership";
 import { releasedByTodaySql } from "./release-day";
 import { countDueWorkNow } from "./due-work";
 import { discogsReleaseUrl } from "./discogs";
-import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import { encodeDueWorkOrder } from "./due-work-order";
 import { cosineFromDistance, readEmbeddingBlob, toVectorProbe } from "./embedding";
 import { readKeyHistogram } from "./key-histogram";
@@ -2896,11 +2896,7 @@ async function listProjectedTracks(
     mapRow: (row: TrackRow) => TrackListItem;
     trackSelect: string;
   },
-): Promise<TrackListPage | undefined> {
-  if (!(await isTrackWorkDueCutoverEnabled())) {
-    return undefined;
-  }
-
+): Promise<TrackListPage> {
   const continuation = options.cursor
     ? {
         sortKey: encodeDueWorkOrder([
@@ -3031,17 +3027,14 @@ export async function listTracks({
     until,
   });
 
-  const projectedPage = projectedDueWorkKind
-    ? await listProjectedTracks(db, projectedDueWorkKind, {
-        countTotal,
-        cursor,
-        limit,
-        mapRow,
-        trackSelect,
-      })
-    : undefined;
-  if (projectedPage) {
-    return projectedPage;
+  if (projectedDueWorkKind) {
+    return listProjectedTracks(db, projectedDueWorkKind, {
+      countTotal,
+      cursor,
+      limit,
+      mapRow,
+      trackSelect,
+    });
   }
 
   const { filterArgs, filterClauses } = buildTrackListFilters({

@@ -31,7 +31,7 @@ import {
   listArtistsMissingBio,
   listArtistSitemapRows,
 } from "./artists";
-import { createIntegrationDb } from "./integration-db";
+import { createIntegrationDb, markSeedWork } from "./integration-db";
 import {
   countIndexableLabels,
   getLabelDetail,
@@ -66,6 +66,8 @@ async function seedEntity(
             (id, name, slug, renderable_track_count, certified_finding_count, created_at, updated_at)
           values (?, ?, ?, ?, ?, ?, ?)`,
   });
+  const subjectTypes = { albums: "album", artists: "artist", labels: "label" } as const;
+  await markSeedWork(db, subjectTypes[table], options.id);
 }
 
 async function seedLinkedTrack(options: {

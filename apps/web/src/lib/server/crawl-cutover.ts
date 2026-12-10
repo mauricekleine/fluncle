@@ -11,8 +11,6 @@ import {
 import { DueWorkMaintenancePendingError } from "./due-work";
 import { getSetting } from "./settings";
 
-export const CRAWL_DUE_CUTOVER_ENABLED_KEY = "crawl_due_cutover_enabled";
-
 export const CRAWL_BOX_FETCH_ENABLED_KEY = "crawl_box_fetch_enabled";
 
 export async function isCrawlBoxFetchEnabled(): Promise<boolean> {
@@ -75,14 +73,6 @@ export const CRAWL_CLAIM_REPAIR_DRAIN_BUDGET: Readonly<CrawlClaimRepairDrainBudg
 
 export const CRAWL_CLAIM_SOURCE_MARKER_DRAIN_CAPACITY =
   CRAWL_CLAIM_REPAIR_DRAIN_BUDGET.sourcePages * CRAWL_CLAIM_REPAIR_DRAIN_BUDGET.sourcePageMarkers;
-
-export async function isCrawlDueCutoverEnabled(): Promise<boolean> {
-  try {
-    return (await getSetting(CRAWL_DUE_CUTOVER_ENABLED_KEY)) === "true";
-  } catch {
-    return false;
-  }
-}
 
 function frontierRow(row: Record<string, unknown>): ClaimedCrawlFrontierRow | undefined {
   if (

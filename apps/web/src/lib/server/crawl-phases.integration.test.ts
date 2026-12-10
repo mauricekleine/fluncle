@@ -22,7 +22,7 @@ import {
   prepareCrawlPhase,
   settleGloballyBlockedFrontier,
 } from "./crawl";
-import { CRAWL_BOX_FETCH_ENABLED_KEY, CRAWL_DUE_CUTOVER_ENABLED_KEY } from "./crawl-cutover";
+import { CRAWL_BOX_FETCH_ENABLED_KEY } from "./crawl-cutover";
 import { resolveCrawlHold } from "./crawl-plausibility";
 import { setMusicbrainzRateLimitForTests } from "./musicbrainz";
 import { mergeLabel } from "./labels";
@@ -178,10 +178,6 @@ function executedSql(statement: unknown): string {
 }
 
 async function seedRelease(): Promise<void> {
-  await db.execute({
-    args: [CRAWL_DUE_CUTOVER_ENABLED_KEY, "true"],
-    sql: "insert into settings (key, value) values (?, ?)",
-  });
   await db.execute({
     args: [timestamp, timestamp],
     sql: `insert into labels

@@ -1,10 +1,8 @@
 import { type Client, type InStatement, type ResultSet } from "@libsql/client";
 import {
   getRequestScopedDatabaseClient,
-  getRequestScopedSettingsMemo,
   runWithDatabaseRequestScope,
 } from "../../src/lib/server/database-request-scope";
-import { TRACK_WORK_DUE_CUTOVER_ENABLED_KEY } from "../../src/lib/server/due-work-cutover";
 import { createIntegrationDb } from "../../src/lib/server/integration-db";
 import { listTrackWork } from "../../src/lib/server/track-work";
 import { type PerformanceStatement } from "./registry";
@@ -70,11 +68,7 @@ export async function captureAnchorWorklist(
       },
     } satisfies Pick<Client, "execute">;
     await getRequestScopedDatabaseClient("primary", async () => client as Client);
-    getRequestScopedSettingsMemo()?.set(
-      TRACK_WORK_DUE_CUTOVER_ENABLED_KEY,
-      Promise.resolve("false"),
-    );
-    await listTrackWork({ kind: "anchor", limit, scope: "catalogue" });
+    await listTrackWork({ kind: "anchor", limit, paidMode: "unasked", scope: "catalogue" });
   });
 
   const [locked] = captured;

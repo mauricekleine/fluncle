@@ -27,11 +27,6 @@ const family = (overrides: Record<string, unknown> = {}) => ({
 });
 
 const status = (
-  cutovers: {
-    crawlDueWork?: boolean;
-    publicProjections?: boolean;
-    trackDueWork?: boolean;
-  },
   projectionOverrides: {
     aggregate?: ReturnType<typeof family>;
     artists?: ReturnType<typeof family>;
@@ -41,11 +36,6 @@ const status = (
 ) => ({
   ok: true,
   status: {
-    cutovers: {
-      crawlDueWork: cutovers.crawlDueWork ?? false,
-      publicProjections: cutovers.publicProjections ?? false,
-      trackDueWork: cutovers.trackDueWork ?? false,
-    },
     projections: {
       artistQualification: projectionOverrides.artists ?? family(),
       crawlDueWork: projectionOverrides.crawl ?? family(),
@@ -73,10 +63,7 @@ describe("the stale-definition re-projection the repair path carries", () => {
   test("a visibility walk with no disagreement reads as partial progress with no debt age", () => {
     const summary = runTick((args) =>
       args[2] === "get"
-        ? status(
-            { publicProjections: true },
-            { aggregate: family({ durationGenerationReady: false }) },
-          )
+        ? status({ aggregate: family({ durationGenerationReady: false }) })
         : {
             ...advance("public_aggregates", false, 40_000, 4),
             rebuildRowsWalked: 40_000,
@@ -101,10 +88,7 @@ describe("the stale-definition re-projection the repair path carries", () => {
     const run = (args: string[]) => {
       calls.push(args);
       if (args[2] === "get") {
-        return status(
-          { publicProjections: true },
-          { aggregate: family({ durationGenerationReady: generationReady }) },
-        );
+        return status({ aggregate: family({ durationGenerationReady: generationReady }) });
       }
       generationReady = true;
       return advance("public_aggregates");
@@ -121,7 +105,7 @@ describe("the stale-definition re-projection the repair path carries", () => {
     const summary = runTick((args) => {
       calls.push(args);
       if (args[2] === "get") {
-        return status({ trackDueWork: true }, { track: family({ rebuild: { complete: false } }) });
+        return status({ track: family({ rebuild: { complete: false } }) });
       }
       return {
         ...advance("track_due_work", false, 500),
@@ -150,7 +134,7 @@ describe("the stale-definition re-projection the repair path carries", () => {
     const calls: string[][] = [];
     const summary = runProjectionMaintenanceTick((args) => {
       calls.push(args);
-      return status({ trackDueWork: true }, { track: family({ rebuild: { complete: true } }) });
+      return status({ track: family({ rebuild: { complete: true } }) });
     });
 
     expect(calls).toEqual([["admin", "projections", "get"]]);
@@ -164,32 +148,20 @@ describe("the stale-definition re-projection the repair path carries", () => {
 });
 
 describe("projection maintenance status gate", () => {
-  test("dark means one status read and zero advances", () => {
+  test.each([false, true])("idle families prove zero debt with cutovers present=%s", (present) => {
     const calls: string[][] = [];
     const summary = runTick((args) => {
       calls.push(args);
-      return status({});
-    });
-
-    expect(calls).toEqual([["admin", "projections", "get"]]);
-    expect(summary).toMatchObject({
-      budgetExhaustedFamilies: [],
-      checked: 0,
-      converged: null,
-      errors: 0,
-      gateState: "disabled",
-      ok: true,
-      oldestDebtAgeMs: null,
-      produced: 0,
-      reason: "projection_cutovers_disabled",
-    });
-  });
-
-  test("open idle cutovers prove zero debt without a mutation call", () => {
-    const calls: string[][] = [];
-    const summary = runTick((args) => {
-      calls.push(args);
-      return status({ crawlDueWork: true, publicProjections: true, trackDueWork: true });
+      const response = status();
+      return present
+        ? {
+            ...response,
+            status: {
+              ...response.status,
+              cutovers: { crawlDueWork: true, publicProjections: true, trackDueWork: true },
+            },
+          }
+        : response;
     });
 
     expect(calls).toEqual([["admin", "projections", "get"]]);
@@ -210,8 +182,8 @@ describe("projection maintenance status gate", () => {
 });
 
 describe("projection maintenance bounded family repair", () => {
-  test("reports no_debt when an enabled family has nothing to repair", () => {
-    const summary = runTick(() => status({ trackDueWork: true }));
+  test("reports no_debt when a family has nothing to repair", () => {
+    const summary = runTick(() => status());
 
     expect(summary.trackDueWork).toMatchObject({
       attempted: false,
@@ -238,9 +210,7 @@ describe("projection maintenance bounded family repair", () => {
       },
     });
     const summary = runTick((args) =>
-      args[2] === "get"
-        ? status({ trackDueWork: true }, { track: debt })
-        : advance("track_due_work"),
+      args[2] === "get" ? status({ track: debt }) : advance("track_due_work"),
     );
 
     expect(summary.trackDueWork.oldestOutstandingMarkerAge).toEqual({
@@ -266,9 +236,7 @@ describe("projection maintenance bounded family repair", () => {
       },
     });
     const summary = runTick((args) =>
-      args[2] === "get"
-        ? status({ trackDueWork: true }, { track: debt })
-        : advance("track_due_work", true, 3),
+      args[2] === "get" ? status({ track: debt }) : advance("track_due_work", true, 3),
     );
 
     expect(summary.trackDueWork).toMatchObject({
@@ -297,9 +265,7 @@ describe("projection maintenance bounded family repair", () => {
       },
     });
     const summary = runTick((args) =>
-      args[2] === "get"
-        ? status({ crawlDueWork: true }, { crawl: debt })
-        : advance("crawl_due_work", false, 50, 20),
+      args[2] === "get" ? status({ crawl: debt }) : advance("crawl_due_work", false, 50, 20),
     );
 
     expect(summary.crawlDueWork).toMatchObject({
@@ -328,9 +294,7 @@ describe("projection maintenance bounded family repair", () => {
       },
     });
     const summary = runTick((args) =>
-      args[2] === "get"
-        ? status({ trackDueWork: true }, { track: debt })
-        : advance("track_due_work", false, 0, 2),
+      args[2] === "get" ? status({ track: debt }) : advance("track_due_work", false, 0, 2),
     );
 
     expect(summary.trackDueWork).toMatchObject({
@@ -359,10 +323,7 @@ describe("projection maintenance bounded family repair", () => {
     });
     const summary = runTick((args) => {
       if (args[2] === "get") {
-        return status(
-          { crawlDueWork: true, publicProjections: true, trackDueWork: true },
-          { aggregate: debt, artists: debt, crawl: debt, track: debt },
-        );
+        return status({ aggregate: debt, artists: debt, crawl: debt, track: debt });
       }
       const target = args[args.indexOf("--target") + 1] as FamilyName;
       if (target === "track_due_work") {
@@ -400,10 +361,7 @@ describe("projection maintenance bounded family repair", () => {
     });
     const summary = runTick((args) => {
       if (args[2] === "get") {
-        return status(
-          { crawlDueWork: true, publicProjections: true, trackDueWork: true },
-          { aggregate: debt, artists: debt, crawl: debt, track: debt },
-        );
+        return status({ aggregate: debt, artists: debt, crawl: debt, track: debt });
       }
       const target = args[args.indexOf("--target") + 1] as FamilyName;
       return advance(target, false, 0, 2);
@@ -436,10 +394,7 @@ describe("projection maintenance bounded family repair", () => {
     const summary = runTick((args) => {
       calls.push(args);
       if (args[2] === "get") {
-        return status(
-          { crawlDueWork: true, publicProjections: true, trackDueWork: true },
-          { aggregate: debt, artists: debt, crawl: debt, track: debt },
-        );
+        return status({ aggregate: debt, artists: debt, crawl: debt, track: debt });
       }
       const target = args[args.indexOf("--target") + 1] as FamilyName;
       return advance(
@@ -523,7 +478,7 @@ describe("projection maintenance bounded family repair", () => {
     runTick((args) => {
       calls.push(args);
       if (args[2] === "get") {
-        const response = status({ publicProjections: true });
+        const response = status();
         response.status.projections.publicAggregates.anchorsReady = false;
         return response;
       }
@@ -547,10 +502,7 @@ describe("projection maintenance bounded family repair", () => {
     const summary = runTick((args) => {
       calls.push(args);
       if (args[2] === "get") {
-        return status(
-          { crawlDueWork: true, publicProjections: true, trackDueWork: true },
-          { aggregate: behind, artists: behind, crawl: directDebt, track: directDebt },
-        );
+        return status({ aggregate: behind, artists: behind, crawl: directDebt, track: directDebt });
       }
       const target = args[args.indexOf("--target") + 1];
       if (target === "track_due_work") {
@@ -593,7 +545,7 @@ describe("projection maintenance bounded family repair", () => {
       calls.push(args);
       if (args[2] === "get") {
         tick += 1;
-        return status({ trackDueWork: true }, { track: debt });
+        return status({ track: debt });
       }
 
       return advance("track_due_work", tick > 1, tick > 1 ? 1 : 100, tick > 1 ? 1 : 2);
@@ -630,7 +582,7 @@ describe("projection maintenance bounded family repair", () => {
     runTick((args) => {
       calls.push(args);
       return args[2] === "get"
-        ? status({ trackDueWork: true }, { track: truncated })
+        ? status({ track: truncated })
         : advance("track_due_work", false, 1_400, 100);
     });
 
@@ -650,7 +602,7 @@ describe("projection maintenance bounded family repair", () => {
     runTick((args) => {
       calls.push(args);
       return args[2] === "get"
-        ? status({ trackDueWork: true }, { track: old })
+        ? status({ track: old })
         : advance("track_due_work", false, 900, 100);
     });
 
@@ -669,7 +621,7 @@ describe("projection maintenance bounded family repair", () => {
     runTick((args) => {
       calls.push(args);
       return args[2] === "get"
-        ? status({ trackDueWork: true }, { track: bounded })
+        ? status({ track: bounded })
         : advance("track_due_work", true, 40, 9);
     });
 
@@ -683,7 +635,7 @@ describe("projection maintenance bounded family repair", () => {
     const summary = runTick((args) => {
       calls.push(args);
       if (args[2] === "get") {
-        return status({ publicProjections: true }, { aggregate: epochOnly, artists: epochOnly });
+        return status({ aggregate: epochOnly, artists: epochOnly });
       }
       const target = args[args.indexOf("--target") + 1] as FamilyName;
       return advance(target, false, 1, 4);
@@ -708,7 +660,7 @@ describe("projection maintenance bounded family repair", () => {
     const summary = runTick(
       (args) => {
         if (args[2] === "get") {
-          return status({ crawlDueWork: true, trackDueWork: true }, { crawl: debt, track: debt });
+          return status({ crawl: debt, track: debt });
         }
         const target = args[args.indexOf("--target") + 1] as FamilyName;
         clock += target === "track_due_work" ? 4_000 : 1_500;
@@ -736,7 +688,7 @@ describe("projection maintenance bounded family repair", () => {
     const summary = runTick(
       (args) => {
         if (args[2] === "get") {
-          return status({ trackDueWork: true }, { track: debt });
+          return status({ track: debt });
         }
         clock += 2_500;
         throw new Error("advance blew up");
@@ -762,15 +714,12 @@ describe("projection maintenance bounded family repair", () => {
     const targets: FamilyName[] = [];
     runTick((args) => {
       if (args[2] === "get") {
-        return status(
-          { crawlDueWork: true, publicProjections: true, trackDueWork: true },
-          {
-            aggregate: withAge(40_000),
-            artists: withAge(900_000),
-            crawl: withAge(10_000),
-            track: withAge(120_000),
-          },
-        );
+        return status({
+          aggregate: withAge(40_000),
+          artists: withAge(900_000),
+          crawl: withAge(10_000),
+          track: withAge(120_000),
+        });
       }
       const target = args[args.indexOf("--target") + 1] as FamilyName;
       targets.push(target);
@@ -808,7 +757,7 @@ describe("projection maintenance bounded family repair", () => {
     const summary = runTick(
       (args) => {
         if (args[2] === "get") {
-          return status({ crawlDueWork: true, trackDueWork: true }, { crawl: debt, track: older });
+          return status({ crawl: debt, track: older });
         }
         const target = args[args.indexOf("--target") + 1] as FamilyName;
         targets.push(target);
@@ -854,7 +803,7 @@ esac
     chmodSync(executable, 0o755);
     process.env.FLUNCLE_BIN = executable;
     process.env.FLUNCLE_STUB_STATUS = JSON.stringify(
-      status({ crawlDueWork: true, trackDueWork: true }, { crawl: debt(10_000), track: debt(0) }),
+      status({ crawl: debt(10_000), track: debt(0) }),
     );
     try {
       const summary = runTick((args) =>
@@ -910,10 +859,7 @@ esac
       (args) => {
         calls.push(args);
         if (args[2] === "get") {
-          return status(
-            { crawlDueWork: true, trackDueWork: true },
-            { crawl: debt(10_000), track: debt(600_000) },
-          );
+          return status({ crawl: debt(10_000), track: debt(600_000) });
         }
 
         clock += 116_000;
@@ -941,7 +887,7 @@ esac
     const summary = runTick(
       (args) => {
         if (args[2] === "get") {
-          return status({ trackDueWork: true }, { track: debt });
+          return status({ track: debt });
         }
         clock += 30_000;
         return { ...advance("track_due_work", false, 41, 2), wallStopped: true };
@@ -976,9 +922,7 @@ esac
     const calls: string[][] = [];
     const summary = runTick((args) => {
       calls.push(args);
-      return args[2] === "get"
-        ? status({ trackDueWork: true }, { track })
-        : advance("track_due_work", false, 1, 2);
+      return args[2] === "get" ? status({ track }) : advance("track_due_work", false, 1, 2);
     });
 
     expect(summary.catalogueRankMarkerAgeMs).toBe(14_217_575);
@@ -988,7 +932,7 @@ esac
   });
 
   test("a server that does not report the rank marker is not a malformed status", () => {
-    const summary = runTick(() => status({ trackDueWork: true }));
+    const summary = runTick(() => status());
 
     expect(summary.catalogueRankMarkerAgeMs).toBeNull();
     expect(summary.errors).toBe(0);
@@ -1029,9 +973,7 @@ printf '%s\\n' "$FLUNCLE_STUB_ADVANCE"
       process.env.FLUNCLE_BIN = executable;
       process.env.FLUNCLE_STUB_HELP = help;
       process.env.FLUNCLE_STUB_ARGV = argvLog;
-      process.env.FLUNCLE_STUB_STATUS = JSON.stringify(
-        status({ trackDueWork: true }, { track: debt }),
-      );
+      process.env.FLUNCLE_STUB_STATUS = JSON.stringify(status({ track: debt }));
       process.env.FLUNCLE_STUB_ADVANCE = JSON.stringify(advance("track_due_work", false, 12, 2));
       try {
         return body(() =>
@@ -1131,14 +1073,14 @@ printf '%s\\n' "$FLUNCLE_STUB_ADVANCE"
     runProjectionMaintenanceTick(
       (args) =>
         args[2] === "get"
-          ? status({ crawlDueWork: true, trackDueWork: true }, { crawl: debt, track: debt })
+          ? status({ crawl: debt, track: debt })
           : advance(args[args.indexOf("--target") + 1] as FamilyName, true, 1),
       { acceptsWallMs },
     );
 
     expect(probes).toBe(1);
 
-    runProjectionMaintenanceTick(() => status({ trackDueWork: true }), { acceptsWallMs });
+    runProjectionMaintenanceTick(() => status(), { acceptsWallMs });
 
     expect(probes).toBe(1);
   });
@@ -1154,7 +1096,7 @@ printf '%s\\n' "$FLUNCLE_STUB_ADVANCE"
 
     const behind = family({ convergence: { epochMatched: false } });
     const badAdvance = runTick((args) =>
-      args[2] === "get" ? status({ publicProjections: true }, { aggregate: behind }) : { ok: true },
+      args[2] === "get" ? status({ aggregate: behind }) : { ok: true },
     );
     expect(badAdvance).toMatchObject({ errors: 1, ok: false });
     expect(badAdvance.publicAggregates.error).toMatch(/malformed/);

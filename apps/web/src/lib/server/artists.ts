@@ -11,7 +11,7 @@ import { bioBypassColumns } from "./bio-review";
 import { restaleCatalogueRankStatements } from "./catalogue-rank-restale";
 import { getDb, typedRows } from "./db";
 import { entityPlayableSql } from "./entity-queue";
-import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import {
   batchDueWorkMutationGroups,
   batchDueWorkSourceMutation,
@@ -43,7 +43,6 @@ import {
   hubCountsBySlug,
   hubCountsBySlugs,
   hubFindingCountsBySlug,
-  hubInclusionWhere,
   listCatalogueBrowsePage,
   listHubPage,
   hubHasRecentActivity,
@@ -195,43 +194,24 @@ export type EntityBioWorkItem = { id: string; name: string; slug: string };
 export async function listArtistsMissingBio(limit: number): Promise<EntityBioWorkItem[]> {
   const db = await getDb();
 
-  if (await isTrackWorkDueCutoverEnabled()) {
-    const page = await readPromotedDueWorkPage(db, "artist.bio", { limit });
-    if (page.subjectIds.length === 0) {
-      return [];
-    }
-
-    const result = await db.execute({
-      args: page.subjectIds,
-      sql: `select id, name, slug from artists
-            where id in (${page.subjectIds.map(() => "?").join(", ")})
-              and ${listedArtistWhere()}`,
-    });
-    const hydratedById = new Map(
-      typedRows<EntityBioWorkItem>(result.rows).map((row) => [row.id, row] as const),
-    );
-    return page.subjectIds.flatMap((id) => {
-      const row = hydratedById.get(id);
-      return row ? [row] : [];
-    });
+  const page = await readPromotedDueWorkPage(db, "artist.bio", { limit });
+  if (page.subjectIds.length === 0) {
+    return [];
   }
 
   const result = await db.execute({
-    args: [limit],
-    sql: `select a.id, a.name, a.slug
-          from artists a
-          where (a.bio is null or trim(a.bio) = '')
-            and ${hubInclusionWhere("a", ARTIST_INDEX_MIN_FINDINGS)}
-            and ${listedArtistWhere("a")}
-          order by a.created_at asc
-          limit ?`,
+    args: page.subjectIds,
+    sql: `select id, name, slug from artists
+            where id in (${page.subjectIds.map(() => "?").join(", ")})
+              and ${listedArtistWhere()}`,
   });
-
-  return typedRows<{ id: string; name: string; slug: string }>(result.rows).map((row) => ({
-    id: row.id,
-    name: row.name,
-    slug: row.slug,
-  }));
+  const hydratedById = new Map(
+    typedRows<EntityBioWorkItem>(result.rows).map((row) => [row.id, row] as const),
+  );
+  return page.subjectIds.flatMap((id) => {
+    const row = hydratedById.get(id);
+    return row ? [row] : [];
+  });
 }
 
 const PUBLIC_SOCIAL_STATUSES = new Set<string>(["auto", "confirmed"]);

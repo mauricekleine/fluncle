@@ -17,7 +17,6 @@ import {
   type DueWorkRow,
 } from "./due-work";
 import { type DueWorkReadRepairOutcome } from "./due-work-types";
-import { getSetting } from "./settings";
 
 async function maintainDueWork(
   client: DueWorkClient,
@@ -27,17 +26,7 @@ async function maintainDueWork(
   return drainDueWorkBeforeRead(client, workKind);
 }
 
-export const TRACK_WORK_DUE_CUTOVER_ENABLED_KEY = "track_work_due_cutover_enabled";
-
 export type TrackWorkDueScope = "all" | DueWorkScope;
-
-export async function isTrackWorkDueCutoverEnabled(): Promise<boolean> {
-  try {
-    return (await getSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY)) === "true";
-  } catch {
-    return false;
-  }
-}
 
 export type DueWorkContinuation = { sortKey: string; subjectId: string };
 

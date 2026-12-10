@@ -8,11 +8,9 @@ import {
   upsertDueWork,
   type DueWorkProjection,
 } from "./due-work";
-import { TRACK_WORK_DUE_CUTOVER_ENABLED_KEY } from "./due-work-cutover";
 import { DUE_WORK_READ_DRAIN_BUDGET, SOURCE_REPAIR_LIMIT } from "./due-work-source-repair";
 import { createIntegrationDb, seedCatalogueTrack, seedTrack } from "./integration-db";
 import { AGENT_TOKEN, readJson, req, setAdminTokenEnv, warmOrpcRouter } from "./orpc-test-kit";
-import { setSetting } from "./settings";
 
 let db: Client;
 
@@ -89,7 +87,7 @@ afterEach(() => {
 });
 
 describe("vendor backfill Goal C cutover", () => {
-  it("is default-off and excludes unprojected findings after the exact flag is enabled", async () => {
+  it("excludes unprojected findings", async () => {
     await seedTrack(db, {
       addedAt: ADDED_NEW,
       addedToSpotify: true,
@@ -100,13 +98,11 @@ describe("vendor backfill Goal C cutover", () => {
     await withVendorFields("legacy-finding");
 
     const { backfillAppleMusicUrls } = await import("./backfill");
-    expect((await backfillAppleMusicUrls(1, true)).unresolved).toEqual(["LOG-LEGACY"]);
 
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
     expect((await backfillAppleMusicUrls(1, true)).unresolved).toEqual([]);
   });
 
-  it("promotes ordered finding rows, hydrates only selected IDs, and preserves the legacy cursor", async () => {
+  it("promotes ordered finding rows, hydrates only selected IDs, and preserves the continuation cursor", async () => {
     for (const row of [
       { addedAt: ADDED_NEW, logId: "LOG-NEW", trackId: "finding-new" },
       { addedAt: ADDED_OLD, logId: "LOG-OLD", trackId: "finding-old" },
@@ -121,7 +117,6 @@ describe("vendor backfill Goal C cutover", () => {
     }
     await project("apple-finding", "finding-old", findingOrder(ADDED_OLD, "finding-old"));
     await project("apple-finding", "finding-new", findingOrder(ADDED_NEW, "finding-new"));
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
 
     const execute = vi.spyOn(db, "execute");
     const { backfillAppleMusicUrls } = await import("./backfill");
@@ -142,7 +137,7 @@ describe("vendor backfill Goal C cutover", () => {
     ).toEqual([["finding-new", "finding-old"], ["finding-old"]]);
   });
 
-  it("intersects recurring Discogs verdict evidence with the projection only when enabled", async () => {
+  it("intersects recurring Discogs verdict evidence with the due worklist", async () => {
     const rows = [
       { addedAt: ADDED_OLD, logId: "LOG-OLD", trackId: "discogs-old" },
       { addedAt: ADDED_NEW, logId: "LOG-NEW", trackId: "discogs-new" },
@@ -162,12 +157,9 @@ describe("vendor backfill Goal C cutover", () => {
     const discogsCandidates = rows.map((row) => ({ releases: [], trackId: row.trackId }));
 
     const { backfillDiscogsIds } = await import("./backfill");
-    const legacy = await backfillDiscogsIds(3, true, undefined, { discogsCandidates });
-    expect(legacy.unresolved).toEqual(["LOG-OLD", "LOG-NEW", "LOG-HIDDEN"]);
 
     await project("discogs-track", "discogs-old", findingOrder(ADDED_OLD, "discogs-old"));
     await project("discogs-track", "discogs-new", findingOrder(ADDED_NEW, "discogs-new"));
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
 
     const projected = await backfillDiscogsIds(3, true, undefined, { discogsCandidates });
     expect(projected.unresolved).toEqual(["LOG-NEW", "LOG-OLD"]);
@@ -193,7 +185,6 @@ describe("vendor backfill Goal C cutover", () => {
     await project("beatport-finding", "tier-finding", findingOrder(ADDED_NEW, "tier-finding"));
     await project("beatport-catalogue", "catalogue-low", catalogueOrder(1, "catalogue-low"));
     await project("beatport-catalogue", "catalogue-high", catalogueOrder(100, "catalogue-high"));
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
 
     const { backfillBeatportUrls } = await import("./backfill");
     const result = await backfillBeatportUrls(3, true);
@@ -219,7 +210,6 @@ describe("vendor backfill Goal C cutover", () => {
       findingOrder(ADDED_NEW, "deezer-finding", "asc"),
     );
     await project("deezer-catalogue", "deezer-catalogue", catalogueOrder(500, "deezer-catalogue"));
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
 
     const { backfillDeezer } = await import("./backfill");
     expect((await backfillDeezer(2, true)).unresolved).toEqual([
@@ -241,7 +231,6 @@ describe("vendor backfill Goal C cutover", () => {
       await seedCatalogueTrack(db, { trackId: "catalogue-due" });
       await withVendorFields("catalogue-due", { capturePriority: 1 });
       await project(`${vendor}-catalogue`, "catalogue-due", catalogueOrder(1, "catalogue-due"));
-      await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
     });
 
     async function runBackfill() {

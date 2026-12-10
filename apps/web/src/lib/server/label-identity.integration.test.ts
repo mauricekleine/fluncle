@@ -29,7 +29,7 @@ const readOptionalEnv = vi.hoisted(() => vi.fn());
 
 vi.mock("./env", () => ({ readOptionalEnv }));
 
-import { createIntegrationDb } from "./integration-db";
+import { createIntegrationDb, markSeedWork } from "./integration-db";
 import { resolveLabelImages } from "./label-images";
 import { getEnabledSeedLabel, listLabels, listLabelsPage } from "./labels";
 
@@ -73,6 +73,7 @@ async function seedLabel(opts: {
              discogs_label_id, seed_state, created_at, updated_at)
           values (?, ?, ?, ?, ?, ?, ?, ?, 'undecided', ?, ?)`,
   });
+  await markSeedWork(db, "label", `lbl_${opts.slug}`);
 }
 
 async function labelColumn(slug: string, column: string): Promise<unknown> {

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const listTracks = vi.fn();
+const readPromotedDueWorkPage = vi.fn();
+vi.mock("./due-work-cutover", () => ({ readPromotedDueWorkPage }));
 const getTracksByIds = vi.fn();
 const discogsResolveRelease = vi.fn();
 const lastfmLove = vi.fn();
@@ -51,7 +52,6 @@ vi.mock("./tracks", async () => {
   return {
     ...actual,
     getTracksByIds: (...a: unknown[]) => getTracksByIds(...a),
-    listTracks: (...a: unknown[]) => listTracks(...a),
   };
 });
 vi.mock("./discogs", async () => {
@@ -85,8 +85,14 @@ function finding(trackId: string, over: Record<string, unknown> = {}) {
   };
 }
 
-function singlePage(tracks: unknown[]) {
-  listTracks.mockResolvedValueOnce({ nextCursor: null, tracks });
+function singlePage(tracks: Array<ReturnType<typeof finding>>) {
+  readPromotedDueWorkPage.mockResolvedValueOnce({
+    hasMore: false,
+    subjectIds: tracks.map((track) => track.trackId),
+  });
+  getTracksByIds.mockResolvedValueOnce(
+    Object.fromEntries(tracks.map((track) => [track.trackId, track])),
+  );
 }
 
 beforeEach(() => {
@@ -94,11 +100,12 @@ beforeEach(() => {
   reliabilityRows.clear();
   writes.length = 0;
   getTracksByIds.mockResolvedValue({});
+  readPromotedDueWorkPage.mockReset().mockResolvedValue({ subjectIds: [] });
 });
 
 describe("backfillDiscogsIds — reliability gate", () => {
   it("scores box-fetched releases in the Worker before writing ids", async () => {
-    getTracksByIds.mockResolvedValueOnce({ "1": finding("1") });
+    singlePage([finding("1")]);
     const { backfillDiscogsIds } = await import("./backfill");
     const result = await backfillDiscogsIds(10, false, undefined, {
       boxFetch: true,

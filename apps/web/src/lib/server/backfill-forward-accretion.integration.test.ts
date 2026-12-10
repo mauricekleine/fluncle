@@ -44,7 +44,7 @@ async function readTrack(trackId: string): Promise<Record<string, unknown> | und
 }
 
 beforeEach(async () => {
-  db = await createIntegrationDb();
+  db = await createIntegrationDb({ projectSeedWork: true });
   vi.clearAllMocks();
   vi.unstubAllEnvs();
 });

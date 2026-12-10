@@ -23,7 +23,7 @@ import {
   MAX_DUE_WORK_CHUNK_SIZE,
   markDueWorkSourceMaintenanceFromSelectStatements,
 } from "./due-work";
-import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import { textDueWorkContinuation } from "./due-work-order";
 import { CLEAR_EMBEDDING_SQL, clearEmbeddingSatellite } from "./embedding";
 import { repairRankableArtistsForTrackStatement } from "./hub-counts";
@@ -694,23 +694,15 @@ async function readProjectedCatalogueRankBatch(
 async function emptyCatalogueRankSummary(options: {
   corpus: string;
   db: Awaited<ReturnType<typeof getDb>>;
-  dueWorkCutoverEnabled: boolean;
   embeddedFindings: number;
   findings: number;
   limit: number;
   projectionHasMore: boolean;
-  qualifiedArtistIds?: readonly string[];
 }): Promise<RankCatalogueSummary> {
-  if (!options.dueWorkCutoverEnabled) {
-    await persistCatalogueCaches(options.qualifiedArtistIds);
-  }
-
   let remaining = 0;
   if (options.limit <= 0) {
-    remaining = options.dueWorkCutoverEnabled
-      ? await countDueWorkNow(options.db, "catalogue-rank")
-      : await countStale(options.corpus);
-  } else if (options.dueWorkCutoverEnabled && options.projectionHasMore) {
+    remaining = await countDueWorkNow(options.db, "catalogue-rank");
+  } else if (options.projectionHasMore) {
     remaining = RANK_MORE_REMAIN;
   }
 
@@ -727,10 +719,9 @@ async function emptyCatalogueRankSummary(options: {
 }
 
 async function readRankStateForCandidates(
-  dueWorkCutoverEnabled: boolean,
   candidates: CandidateRow[],
 ): Promise<CatalogueRankState & { qualifiedArtistIds?: readonly string[] }> {
-  if (!dueWorkCutoverEnabled || candidates.length > 0) {
+  if (candidates.length > 0) {
     return refreshCatalogueRankStateCache();
   }
   const state = parseCatalogueRankState(await getSetting(CATALOGUE_RANK_STATE_KEY));
@@ -741,27 +732,15 @@ async function readRankStateForCandidates(
 }
 
 async function remainingCatalogueRankWork(options: {
-  candidateCount: number;
-  corpus: string;
   countRemaining: boolean;
   db: Awaited<ReturnType<typeof getDb>>;
-  dueWorkCutoverEnabled: boolean;
-  limit: number;
   projectionHasMore: boolean;
 }): Promise<number> {
   if (options.countRemaining) {
-    return options.dueWorkCutoverEnabled
-      ? countDueWorkNow(options.db, "catalogue-rank")
-      : countStale(options.corpus);
+    return countDueWorkNow(options.db, "catalogue-rank");
   }
 
-  return options.dueWorkCutoverEnabled
-    ? options.projectionHasMore
-      ? RANK_MORE_REMAIN
-      : 0
-    : options.candidateCount >= options.limit
-      ? RANK_MORE_REMAIN
-      : 0;
+  return options.projectionHasMore ? RANK_MORE_REMAIN : 0;
 }
 
 function nearWrongAudioRows(
@@ -805,58 +784,6 @@ function wrongAudioWinner(
     candidate.capture_status !== QUARANTINE_CLEARED
     ? winner
     : undefined;
-}
-
-async function projectedRankBatch(
-  db: Awaited<ReturnType<typeof getDb>>,
-  dueWorkCutoverEnabled: boolean,
-  limit: number,
-): Promise<Awaited<ReturnType<typeof readProjectedCatalogueRankBatch>>> {
-  if (!dueWorkCutoverEnabled) {
-    return { candidates: [], hasMore: false };
-  }
-  return readProjectedCatalogueRankBatch(db, Math.max(0, limit));
-}
-
-async function legacyRankCandidates(
-  db: Awaited<ReturnType<typeof getDb>>,
-  dueWorkCutoverEnabled: boolean,
-  projectedCandidates: CandidateRow[],
-  corpus: string,
-  limit: number,
-): Promise<CandidateRow[]> {
-  if (dueWorkCutoverEnabled) {
-    return projectedCandidates;
-  }
-
-  const candidateResult = await db.execute({
-    args: [corpus, catalogueRankCorpusForTrack(corpus, false), Math.max(0, limit)],
-    sql: `select ct.track_id as track_id,
-               ct.title as title,
-               ct.artists_json as artists_json,
-               ct.label as label,
-               ct.isrc as isrc,
-               ct.capture_status as capture_status,
-               ct.source_audio_key as source_audio_key,
-               ct.source_audio_rejected as source_audio_rejected,
-               ct.has_embedding as has_vector,
-
-               ct.is_catalogue as is_catalogue,
-
-               ct.dismissed_at as dismissed_at
-        from tracks ct
-        where ct.is_catalogue = 1
-          and ct.dismissed_at is null
-          and (ct.catalogue_rank_corpus is null
-               or (ct.has_embedding = 1 and ct.catalogue_rank_corpus <> ?)
-               or (ct.has_embedding = 0 and ct.catalogue_rank_corpus <> ?)
-               or (ct.has_embedding = 1
-                   and ct.capture_priority is not null
-                   and ct.capture_priority >= 0))
-        order by ct.track_id asc
-        limit ?`,
-  });
-  return typedRows<CandidateRow>(candidateResult.rows);
 }
 
 async function nearestFindingWinners(
@@ -929,29 +856,24 @@ async function rankCatalogueBatch(
   countRemaining: boolean,
 ): Promise<RankCatalogueSummary> {
   const db = await getDb();
-  const dueWorkCutoverEnabled = await isTrackWorkDueCutoverEnabled();
 
-  const projectedBatch = await projectedRankBatch(db, dueWorkCutoverEnabled, limit);
-  let candidates = projectedBatch.candidates;
+  const projectedBatch = await readProjectedCatalogueRankBatch(db, Math.max(0, limit));
+  const candidates = projectedBatch.candidates;
   const projectionHasMore = projectedBatch.hasMore;
 
   const selectedAt = new Date().toISOString();
 
-  const rankState = await readRankStateForCandidates(dueWorkCutoverEnabled, candidates);
+  const rankState = await readRankStateForCandidates(candidates);
   const { corpus, embeddedFindings, findings, qualifiedArtistIds } = rankState;
-
-  candidates = await legacyRankCandidates(db, dueWorkCutoverEnabled, candidates, corpus, limit);
 
   if (candidates.length === 0) {
     return emptyCatalogueRankSummary({
       corpus,
       db,
-      dueWorkCutoverEnabled,
       embeddedFindings,
       findings,
       limit,
       projectionHasMore,
-      qualifiedArtistIds,
     });
   }
 
@@ -1259,12 +1181,8 @@ async function rankCatalogueBatch(
   await refreshArchiveAffinityCache(archive, qualifiedArtistIds);
 
   const remaining = await remainingCatalogueRankWork({
-    candidateCount: candidates.length,
-    corpus,
     countRemaining,
     db,
-    dueWorkCutoverEnabled,
-    limit,
     projectionHasMore,
   });
 
@@ -1286,25 +1204,6 @@ export function rankCatalogue(
   countRemaining = false,
 ): Promise<RankCatalogueSummary> {
   return rankCatalogueBatch(limit, countRemaining);
-}
-
-async function countStale(corpus: string): Promise<number> {
-  const db = await getDb();
-  const result = await db.execute({
-    args: [corpus, catalogueRankCorpusForTrack(corpus, false)],
-    sql: `select count(*) as n
-          from tracks ct
-          where ct.is_catalogue = 1
-            and ct.dismissed_at is null
-            and (ct.catalogue_rank_corpus is null
-                 or (ct.has_embedding = 1 and ct.catalogue_rank_corpus <> ?)
-                 or (ct.has_embedding = 0 and ct.catalogue_rank_corpus <> ?)
-                 or (ct.has_embedding = 1
-                     and ct.capture_priority is not null
-                     and ct.capture_priority >= 0))`,
-  });
-
-  return Number(typedRows<{ n: number }>(result.rows)[0]?.n ?? 0);
 }
 
 export type CatalogueLens =
@@ -1769,13 +1668,6 @@ async function readCaptureLensAffinity(): Promise<ArchiveAffinity> {
   }
 
   return readArchiveAffinity();
-}
-
-async function persistCatalogueCaches(qualifiedArtistIds?: readonly string[]): Promise<void> {
-  await Promise.all([
-    refreshCatalogueSummary(),
-    refreshArchiveAffinityCache(undefined, qualifiedArtistIds),
-  ]);
 }
 
 type CatalogueRow = {
@@ -2312,7 +2204,7 @@ type VerifyRow = {
 export async function listUnverifiedCaptures(limit = 50): Promise<CaptureVerifyItem[]> {
   const page = Math.min(Math.max(1, Math.trunc(limit)), 200);
   const db = await getDb();
-  const dueWorkCutoverEnabled = await isTrackWorkDueCutoverEnabled();
+
   let rows: Array<{
     artists_json: string;
     certified: number;
@@ -2324,45 +2216,28 @@ export async function listUnverifiedCaptures(limit = 50): Promise<CaptureVerifyI
     track_id: string;
   }>;
 
-  if (dueWorkCutoverEnabled) {
-    const selected = await readPromotedDueWorkPage(db, "capture-verification", { limit: page });
+  const selected = await readPromotedDueWorkPage(db, "capture-verification", { limit: page });
 
-    if (selected.subjectIds.length === 0) {
-      rows = [];
-    } else {
-      const result = await db.execute({
-        args: selected.subjectIds,
-        sql: `select ct.track_id as track_id, ct.title as title, ct.artists_json as artists_json,
+  if (selected.subjectIds.length === 0) {
+    rows = [];
+  } else {
+    const result = await db.execute({
+      args: selected.subjectIds,
+      sql: `select ct.track_id as track_id, ct.title as title, ct.artists_json as artists_json,
                      ct.isrc as isrc, ct.duration_ms as duration_ms,
                      ct.source_audio_key as source_audio_key, f.log_id as log_id,
                      (f.track_id is not null) as certified
               from tracks ct
               left join findings f on f.track_id = ct.track_id
               where ct.track_id in (${selected.subjectIds.map(() => "?").join(", ")})`,
-      });
-      const byId = new Map(
-        typedRows<(typeof rows)[number]>(result.rows).map((row) => [row.track_id, row]),
-      );
-      rows = selected.subjectIds.flatMap((trackId) => {
-        const row = byId.get(trackId);
-        return row === undefined ? [] : [row];
-      });
-    }
-  } else {
-    const result = await db.execute({
-      args: [WRONG_AUDIO_STATUS, page],
-      sql: `select ct.track_id as track_id, ct.title as title, ct.artists_json as artists_json,
-                 ct.isrc as isrc, ct.duration_ms as duration_ms, ct.source_audio_key as source_audio_key,
-                 f.log_id as log_id, (f.track_id is not null) as certified
-          from tracks ct
-          left join findings f on f.track_id = ct.track_id
-          where ct.source_audio_key is not null
-            and ct.capture_verification is null
-            and (ct.capture_status is null or ct.capture_status <> ?)
-          order by ct.track_id asc
-          limit ?`,
     });
-    rows = typedRows<(typeof rows)[number]>(result.rows);
+    const byId = new Map(
+      typedRows<(typeof rows)[number]>(result.rows).map((row) => [row.track_id, row]),
+    );
+    rows = selected.subjectIds.flatMap((trackId) => {
+      const row = byId.get(trackId);
+      return row === undefined ? [] : [row];
+    });
   }
 
   return rows.map((row) => ({
@@ -2377,27 +2252,11 @@ export async function listUnverifiedCaptures(limit = 50): Promise<CaptureVerifyI
   }));
 }
 
-export const COUNT_UNVERIFIED_CAPTURES_SQL = `select count(*) as queued
-          from tracks ct
-          where ct.source_audio_key is not null
-            and ct.capture_verification is null
-            and (ct.capture_status is null or ct.capture_status <> ?)`;
-
 export async function countUnverifiedCaptures(): Promise<number> {
   const db = await getDb();
-  if (await isTrackWorkDueCutoverEnabled()) {
-    const { repairDueWorkBeforeRead } = await import("./due-work-source-repair");
-    await repairDueWorkBeforeRead(db, "capture-verification");
-    return countDueWorkNow(db, "capture-verification");
-  }
-
-  const result = await db.execute({
-    args: [WRONG_AUDIO_STATUS],
-    sql: COUNT_UNVERIFIED_CAPTURES_SQL,
-  });
-  const row = typedRows<{ queued: bigint | number }>(result.rows)[0];
-
-  return Number(row?.queued ?? 0);
+  const { repairDueWorkBeforeRead } = await import("./due-work-source-repair");
+  await repairDueWorkBeforeRead(db, "capture-verification");
+  return countDueWorkNow(db, "capture-verification");
 }
 
 export async function verifyCapture(

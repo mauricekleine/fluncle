@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const execute = vi.fn();
+function seedProjectedWorklist<Row extends { track_id: string }>(rows: Row[]): void {
+  readPromotedDueWorkPage.mockResolvedValueOnce({ subjectIds: rows.map((row) => row.track_id) });
+  if (rows.length > 0) {
+    execute.mockResolvedValueOnce({ rows });
+  }
+}
+
+const readPromotedDueWorkPage = vi.fn();
 
 vi.mock("./db", async () => {
   const actual = await vi.importActual<typeof import("./db")>("./db");
@@ -16,16 +24,14 @@ vi.mock("./db", async () => {
 });
 
 vi.mock("./log", () => ({ logEvent: vi.fn() }));
-vi.mock("./due-work-cutover", () => ({
-  isTrackWorkDueCutoverEnabled: async () => false,
-  readPromotedDueWorkPage: vi.fn(),
-}));
+vi.mock("./due-work-cutover", () => ({ readPromotedDueWorkPage }));
 
 const { buildArtistFoldMap, buildIdentityClaimedNames, matchTrackNames, resolveArtistEdges } =
   await import("./backfill-artist-edges");
 
 beforeEach(() => {
   execute.mockReset();
+  readPromotedDueWorkPage.mockReset().mockResolvedValue({ subjectIds: [] });
   execute.mockResolvedValue({ rows: [], rowsAffected: 0 });
 });
 
@@ -204,13 +210,11 @@ describe("resolveArtistEdges", () => {
   }
 
   it("classifies a batch (full / partial / zero) and writes the matched edges", async () => {
-    execute.mockResolvedValueOnce({
-      rows: [
-        { artists_json: JSON.stringify(["Logistics"]), track_id: "tFull" },
-        { artists_json: JSON.stringify(["Logistics", "Ghost"]), track_id: "tPartial" },
-        { artists_json: JSON.stringify(["Nobody"]), track_id: "tZero" },
-      ],
-    });
+    seedProjectedWorklist([
+      { artists_json: JSON.stringify(["Logistics"]), track_id: "tFull" },
+      { artists_json: JSON.stringify(["Logistics", "Ghost"]), track_id: "tPartial" },
+      { artists_json: JSON.stringify(["Nobody"]), track_id: "tZero" },
+    ]);
     primeCorpus();
     execute.mockResolvedValueOnce({ rowsAffected: 2 });
     execute.mockResolvedValueOnce({ rowsAffected: 3 });
@@ -231,12 +235,10 @@ describe("resolveArtistEdges", () => {
   });
 
   it("a full page returns a resume cursor (more to drain)", async () => {
-    execute.mockResolvedValueOnce({
-      rows: [
-        { artists_json: JSON.stringify(["Logistics"]), track_id: "tA" },
-        { artists_json: JSON.stringify(["Logistics"]), track_id: "tB" },
-      ],
-    });
+    seedProjectedWorklist([
+      { artists_json: JSON.stringify(["Logistics"]), track_id: "tA" },
+      { artists_json: JSON.stringify(["Logistics"]), track_id: "tB" },
+    ]);
     primeCorpus();
     execute.mockResolvedValue({ rows: [], rowsAffected: 1 });
 
@@ -247,9 +249,9 @@ describe("resolveArtistEdges", () => {
   });
 
   it("a dry run classifies + counts the edges it WOULD write, touching no write", async () => {
-    execute.mockResolvedValueOnce({
-      rows: [{ artists_json: JSON.stringify(["Logistics", "Ghost"]), track_id: "tPartial" }],
-    });
+    seedProjectedWorklist([
+      { artists_json: JSON.stringify(["Logistics", "Ghost"]), track_id: "tPartial" },
+    ]);
     primeCorpus();
 
     const result = await resolveArtistEdges(200, true);
@@ -259,11 +261,13 @@ describe("resolveArtistEdges", () => {
     expect(result.partiallyMatched).toEqual(["tPartial"]);
     expect(result.unmatchedNames).toBe(1);
 
-    expect(execute).toHaveBeenCalledTimes(4);
+    expect(execute.mock.calls.every((call) => call[0].sql.trimStart().startsWith("select"))).toBe(
+      true,
+    );
   });
 
   it("an empty worklist is a clean no-op (no corpus read, no write)", async () => {
-    execute.mockResolvedValueOnce({ rows: [] });
+    seedProjectedWorklist([]);
 
     const result = await resolveArtistEdges(200, false);
 
@@ -276,19 +280,17 @@ describe("resolveArtistEdges", () => {
 
 describe("every statement binds exactly its placeholders", () => {
   it("holds across a full wet pass (worklist + corpus + insert + stamp)", async () => {
-    execute.mockResolvedValueOnce({
-      rows: [
-        { artists_json: JSON.stringify(["Logistics", "Nu:Tone"]), track_id: "tA" },
-        { artists_json: JSON.stringify(["Nobody"]), track_id: "tB" },
-      ],
-    });
+    seedProjectedWorklist([
+      { artists_json: JSON.stringify(["Logistics", "Nu:Tone"]), track_id: "tA" },
+      { artists_json: JSON.stringify(["Nobody"]), track_id: "tB" },
+    ]);
     execute.mockResolvedValueOnce({
       rows: [
         { id: "art-logi", name: "Logistics" },
         { id: "art-nutone", name: "Nu:Tone" },
       ],
     });
-    execute.mockResolvedValueOnce({ rows: [] });
+    seedProjectedWorklist([]);
     execute.mockResolvedValue({ rows: [], rowsAffected: 2 });
 
     await resolveArtistEdges(200, false, "cursor-x");

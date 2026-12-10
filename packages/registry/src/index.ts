@@ -1809,12 +1809,12 @@ export const SURFACES: readonly Surface[] = [
     command:
       "fluncle admin projections get --json; fluncle admin projections advance --target <track_due_work|crawl_due_work> --action repair --limit 500 --max-steps <adaptive> --no-terminal-status --json; fluncle admin projections advance --target <public_aggregates|artist_qualification> --action repair --limit 500 --max-steps <adaptive> --no-terminal-status --json",
     exposedContent: [
-      "keep all four runtime projection families converged after their cutovers with one-read, serial, bounded repair (--no-agent)",
+      "keep all four runtime projection families converged with one-read, serial, bounded repair (--no-agent)",
     ],
     kind: "cron",
     name: "cron.projection-maintenance",
     operatorNotes:
-      "every 5m with per-firing jitter, run by a rave-02 host systemd timer (docs/agents/hermes/projection-maintenance-timer/). Reads bounded projection status exactly once; the track, crawl, and public cutovers gate their own families independently. Open indebted families run strictly serially, oldest debt first, each repairing in pages of 500 under a 30-second wall budget inside a 120-second tick budget; each family's step count is sized from its measured debt, capped at 100, with a floor of four for public aggregates and artist qualification. Repair responses omit terminal status so those four commands cannot repeat the global status suite. Public aggregate repair also advances the bounded anchor cursor after marker debt drains. The agent may repair only these four fixed targets; rebuild, audit, and every cutover mutation remain operator-only. Zero LLM tokens; no new secret.",
+      "every 5m with per-firing jitter, run by a rave-02 host systemd timer (docs/agents/hermes/projection-maintenance-timer/). Reads bounded projection status exactly once; all four projection families are checked for debt. Indebted families run strictly serially, oldest debt first, each repairing in pages of 500 under a 30-second wall budget inside a 120-second tick budget; each family's step count is sized from its measured debt, capped at 100, with a floor of four for public aggregates and artist qualification. Repair responses omit terminal status so those four commands cannot repeat the global status suite. Public aggregate repair also advances the bounded anchor cursor after marker debt drains. The agent may repair only these four fixed targets; rebuild and audit are operator-only. Zero LLM tokens; no new secret.",
     probeConfig: {
       cadenceMs: 5 * MINUTE_MS,
       cronName: "fluncle-projection-maintenance",

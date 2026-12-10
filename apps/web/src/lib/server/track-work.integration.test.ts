@@ -1,3 +1,4 @@
+import { writeTrackFixture } from "./integration-db";
 import { type Client, type InStatement } from "@libsql/client";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -37,7 +38,7 @@ async function spendCatalogueCaptures(count: number, bytesEach = 1_000_000): Pro
     const trackId = `spent${String(index).padStart(17, "0")}`;
 
     await seedCatalogueTrack(db, { trackId });
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [at, at, bytesEach, trackId],
       sql: `update tracks
             set capture_status = 'done', source_audio_key = 'k/x.webm',
@@ -52,7 +53,7 @@ async function withAudio(
   trackId: string,
   fields: { analyzedFrom?: "full" | "preview"; embedding?: boolean } = {},
 ): Promise<void> {
-  await db.execute({
+  await writeTrackFixture(db, {
     args: [
       `${trackId}/sha.webm`,
       fields.analyzedFrom ?? null,
@@ -73,7 +74,7 @@ async function withAudio(
 }
 
 async function withPriority(trackId: string, priority: number): Promise<void> {
-  await db.execute({
+  await writeTrackFixture(db, {
     args: [priority, trackId],
     sql: `update tracks set capture_priority = ? where track_id = ?`,
   });
@@ -84,7 +85,7 @@ async function withWorkOrder(
   capturePriority: null | number,
   demandScore: null | number,
 ): Promise<void> {
-  await db.execute({
+  await writeTrackFixture(db, {
     args: [capturePriority, demandScore, trackId],
     sql: `update tracks set capture_priority = ?, demand_score = ? where track_id = ?`,
   });
@@ -94,7 +95,7 @@ async function withCaptureSignals(
   trackId: string,
   fields: { analyzedFrom?: "full" | "preview"; bpm?: number; failures?: number },
 ): Promise<void> {
-  await db.execute({
+  await writeTrackFixture(db, {
     args: [fields.bpm ?? null, fields.analyzedFrom ?? null, fields.failures ?? 0, trackId],
     sql: `update tracks
           set bpm = ?, analyzed_from = ?, source_audio_failures = ?
@@ -141,14 +142,14 @@ async function seedEnabledLabel(name: string, slug: string): Promise<void> {
 }
 
 async function setIsrc(trackId: string, isrc: string): Promise<void> {
-  await db.execute({
+  await writeTrackFixture(db, {
     args: [isrc, trackId],
     sql: `update tracks set isrc = ?, has_isrc = 1 where track_id = ?`,
   });
 }
 
 async function makeIsrcRecoveryCandidate(trackId: string): Promise<void> {
-  await db.execute({
+  await writeTrackFixture(db, {
     args: [trackId],
     sql: `update tracks
           set spotify_uri = null, spotify_url = null, isrc = null, has_isrc = 0,
@@ -159,7 +160,7 @@ async function makeIsrcRecoveryCandidate(trackId: string): Promise<void> {
 }
 
 beforeEach(async () => {
-  db = await createIntegrationDb();
+  db = await createIntegrationDb({ projectSeedWork: true });
 });
 
 describe("listTrackWork — the catalogue is workable", () => {
@@ -169,12 +170,12 @@ describe("listTrackWork — the catalogue is workable", () => {
     await seedCatalogueTrack(db, { trackId });
     await withAudio(trackId);
     expect(await oldestQueuedEmbedCaptureOver24h()).toBe(false);
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [new Date(Date.now() - 60 * 60_000).toISOString(), trackId],
       sql: "update tracks set source_audio_captured_at = ? where track_id = ?",
     });
     expect(await oldestQueuedEmbedCaptureOver24h()).toBe(false);
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [new Date(Date.now() - 25 * 60 * 60_000).toISOString(), trackId],
       sql: "update tracks set source_audio_captured_at = ? where track_id = ?",
     });
@@ -242,7 +243,8 @@ describe("listTrackWork — the catalogue is workable", () => {
 
 describe("listTrackWork — the isrc-recovery pass", () => {
   it("selects only un-anchored, ISRC-less, verifiable catalogue rows", async () => {
-    const { ISRC_RECOVERY_REASK_AFTER_DAYS, listTrackWork } = await import("./track-work");
+    const { ISRC_RECOVERY_REASK_AFTER_DAYS } = await import("./due-work-track-definitions");
+    const { listTrackWork } = await import("./track-work");
 
     await seedCatalogueTrack(db, {
       artists: ["Calibre"],
@@ -262,35 +264,35 @@ describe("listTrackWork — the isrc-recovery pass", () => {
 
     await seedCatalogueTrack(db, { trackId: "noduration0000000000000" });
     await makeIsrcRecoveryCandidate("noduration0000000000000");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["noduration0000000000000"],
       sql: `update tracks set duration_ms = 0 where track_id = ?`,
     });
 
     await seedCatalogueTrack(db, { trackId: "dismissed00000000000000" });
     await makeIsrcRecoveryCandidate("dismissed00000000000000");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["dismissed00000000000000"],
       sql: `update tracks set dismissed_at = '2026-07-01T00:00:00.000Z' where track_id = ?`,
     });
 
     await seedCatalogueTrack(db, { trackId: "duplicate00000000000000" });
     await makeIsrcRecoveryCandidate("duplicate00000000000000");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["eligible000000000000000", "duplicate00000000000000"],
       sql: `update tracks set duplicate_of_track_id = ? where track_id = ?`,
     });
 
     await seedCatalogueTrack(db, { trackId: "recentask000000000000000" });
     await makeIsrcRecoveryCandidate("recentask000000000000000");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [new Date().toISOString(), "recentask000000000000000"],
       sql: `update tracks set isrc_recovery_attempted_at = ? where track_id = ?`,
     });
 
     await seedCatalogueTrack(db, { trackId: "staleask0000000000000000" });
     await makeIsrcRecoveryCandidate("staleask0000000000000000");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [
         new Date(
           Date.now() - (ISRC_RECOVERY_REASK_AFTER_DAYS + 1) * 24 * 60 * 60 * 1000,
@@ -302,14 +304,14 @@ describe("listTrackWork — the isrc-recovery pass", () => {
 
     await seedCatalogueTrack(db, { trackId: "sharedask000000000000000" });
     await makeIsrcRecoveryCandidate("sharedask000000000000000");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [new Date().toISOString(), "sharedask000000000000000"],
       sql: `update tracks set isrc_attempted_at = ? where track_id = ?`,
     });
 
     await seedCatalogueTrack(db, { trackId: "anchortried00000000000" });
     await makeIsrcRecoveryCandidate("anchortried00000000000");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [new Date().toISOString(), "anchortried00000000000"],
       sql: `update tracks set spotify_anchor_attempted_at = ? where track_id = ?`,
     });
@@ -348,7 +350,7 @@ describe("listTrackWork — the isrc-recovery pass", () => {
       trackId: "vetoed0000000000000000",
     });
     await makeIsrcRecoveryCandidate("vetoed0000000000000000");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["lbl-outside-records", "vetoed0000000000000000"],
       sql: `update tracks set label_id = ? where track_id = ?`,
     });
@@ -376,50 +378,24 @@ describe("listTrackWork — the isrc-recovery pass", () => {
     expect(item?.deezerQuery).toBe("Fred V & Grafix Major Happy");
     expect(item?.anchorQuery).toBeUndefined();
   });
-
-  it("has an explicit clause and can never fall through to the embed predicate", async () => {
-    const { kindClause } = await import("./track-work");
-
-    const recovery = kindClause("isrc-recovery");
-    const embed = kindClause("embed");
-
-    expect(recovery.sql).not.toBe(embed.sql);
-    expect(recovery.args).toHaveLength(1);
-    expect(recovery.sql).toContain("f.track_id is null");
-    expect(recovery.sql).toContain("t.spotify_uri is null");
-    expect(recovery.sql).toContain("t.has_isrc = 0");
-    expect(recovery.sql).toContain("t.isrc_recovery_attempted_at");
-    expect(recovery.sql).not.toContain("t.isrc_attempted_at");
-    expect(recovery.sql).not.toContain("t.backfill_deezer_attempted_at");
-    expect(recovery.sql).not.toContain("t.has_embedding = 0");
-  });
 });
 
 describe("listTrackWork — the order is the budget", () => {
-  it("returns the old query's identical sequence for every kind across NULLs and complete ties", async () => {
+  it("matches source order for anchor, capture, and embed across NULLs and complete ties", async () => {
     const { kindClause, listTrackWork } = await import("./track-work");
 
     const legacyIds = async (
-      kind:
-        | "analyze"
-        | "anchor"
-        | "capture"
-        | "embed"
-        | "isrc-recovery"
-        | "youtube-provenance"
-        | "youtube-reverdict",
+      kind: "anchor" | "capture" | "embed",
       limit: number,
     ): Promise<string[]> => {
       const kindWhere = kindClause(kind);
       const order =
-        kind === "anchor" || kind === "isrc-recovery"
+        kind === "anchor"
           ? `order by t.has_isrc desc,
               t.has_embedding desc,
               t.nearest_finding_score desc,
               t.track_id desc`
-          : kind === "youtube-reverdict"
-            ? "order by t.youtube_verified_at asc, t.track_id asc"
-            : `order by (f.track_id is not null) desc,
+          : `order by (f.track_id is not null) desc,
                 coalesce(t.capture_priority, 0) desc,
                 ${
                   kind === "capture"
@@ -482,7 +458,7 @@ describe("listTrackWork — the order is the budget", () => {
       await makeIsrcRecoveryCandidate(trackId);
     }
 
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [
         `spotify:track:${catalogueCaptureIds[0]}`,
         `https://open.spotify.com/track/${catalogueCaptureIds[0]}`,
@@ -492,7 +468,7 @@ describe("listTrackWork — the order is the budget", () => {
     });
 
     for (const trackId of [...findingReverdictIds, ...catalogueReverdictIds]) {
-      await db.execute({
+      await writeTrackFixture(db, {
         args: [`video-${trackId}`, trackId],
         sql: `update tracks
               set youtube_video_id = ?, youtube_video_official = 0, youtube_verified_at = null
@@ -535,15 +511,7 @@ describe("listTrackWork — the order is the budget", () => {
     expect(anchors.rows.some((row) => row.spotify_uri === null)).toBe(true);
     expect(anchors.rows.some((row) => row.spotify_uri !== null)).toBe(true);
 
-    const kinds = [
-      "analyze",
-      "anchor",
-      "capture",
-      "embed",
-      "isrc-recovery",
-      "youtube-provenance",
-      "youtube-reverdict",
-    ] as const;
+    const kinds = ["anchor", "capture", "embed"] as const;
 
     for (const kind of kinds) {
       for (const limit of [1, 2, 4, 5, 200]) {
@@ -554,7 +522,7 @@ describe("listTrackWork — the order is the budget", () => {
     }
   });
 
-  it("seeks the catalogue capture ladder before sorting only its deep tie-breaks", async () => {
+  it("hydrates the bounded capture page by primary key", async () => {
     const { listTrackWork } = await import("./track-work");
 
     await openCaptureBudget();
@@ -592,11 +560,8 @@ describe("listTrackWork — the order is the budget", () => {
         .map((row) => (typeof row.detail === "string" ? row.detail : ""))
         .join("\n");
 
-      expect(details).toContain(
-        "tracks_catalogue_capture_idx (is_catalogue=? AND dismissed_at=? AND capture_priority>?)",
-      );
-      expect(details).toContain("USE TEMP B-TREE FOR RIGHT PART OF ORDER BY");
-      expect(details.split("\n")).not.toContain("USE TEMP B-TREE FOR ORDER BY");
+      expect(details).toMatch(/SEARCH t USING INDEX .* \(track_id=\?\)/);
+      expect(details).not.toContain("USE TEMP B-TREE");
     } finally {
       execute.mockRestore();
     }
@@ -648,7 +613,7 @@ describe("listTrackWork — the order is the budget", () => {
     await withWorkOrder("cat1000000000000000000", 1, 9);
 
     for (const trackId of ["cat3000000000000000000", "cat1000000000000000000"]) {
-      await db.execute({
+      await writeTrackFixture(db, {
         args: [trackId],
         sql: `update tracks set spotify_uri = null, spotify_url = null where track_id = ?`,
       });
@@ -806,7 +771,7 @@ describe("listTrackWork — the order is the budget", () => {
     expect((await listTrackWork({ kind: "capture" })).length).toBe(1);
 
     for (const status of ["done", "unmatched"]) {
-      await db.execute({
+      await writeTrackFixture(db, {
         args: [status],
         sql: `update tracks set capture_status = ? where track_id = 'aaaaaaaaaaaaaaaaaaaaaa'`,
       });
@@ -884,13 +849,13 @@ describe("listTrackWork — the wire", () => {
     const { listTrackWork } = await import("./track-work");
 
     await seedTrack(db, { logId: "004.7.2I", trackId: "aaaaaaaaaaaaaaaaaaaaaa" });
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["aaaaaaaaaaaaaaaaaaaaaa"],
       sql: `update tracks set capture_status = 'unmatched' where track_id = ?`,
     });
     expect(await listTrackWork({ kind: "capture" })).toEqual([]);
 
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["aaaaaaaaaaaaaaaaaaaaaa"],
       sql: `update tracks set capture_status = 'pending', capture_source_pin = 'dQw4w9WgXcQ'
             where track_id = ?`,
@@ -903,7 +868,7 @@ describe("listTrackWork — the wire", () => {
 
     expect(capture?.captureSourcePinAllowDuration).toBeUndefined();
 
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["aaaaaaaaaaaaaaaaaaaaaa"],
       sql: `update tracks set capture_source_pin_allow_duration = 1 where track_id = ?`,
     });
@@ -1133,9 +1098,9 @@ describe("countTrackWork — how big is the backlog, not how big is the page", (
     expect(await countTrackWork({ kind: "capture" })).toBe(2);
   });
 
-  describe("dropping the un-read findings join changes no count", () => {
+  describe("projected counts agree with the source", () => {
     async function joinedCount(
-      kind: "analyze" | "capture" | "embed",
+      kind: "capture" | "embed",
       scope: "all" | "catalogue" | "findings",
     ): Promise<number> {
       const { kindClause, scopeClause } = await import("./track-work");
@@ -1182,13 +1147,13 @@ describe("countTrackWork — how big is the backlog, not how big is the page", (
       await withAudio(catCaptured);
     }
 
-    it("matches the always-joined count for every kind × scope on a mixed archive", async () => {
+    it("matches live capture and embed counts by scope on a mixed archive", async () => {
       const { countTrackWork } = await import("./track-work");
 
       await openCaptureBudget();
       await seedMixedArchive();
 
-      const kinds = ["analyze", "capture", "embed"] as const;
+      const kinds = ["capture", "embed"] as const;
       const scopes = ["all", "catalogue", "findings"] as const;
 
       for (const kind of kinds) {
@@ -1212,7 +1177,7 @@ describe("listTrackWork — the wrong-audio quarantine (docs/the-ear.md § Wrong
     await openCaptureBudget();
 
     await seedCatalogueTrack(db, { title: "Find Your Love", trackId: "catwrong00000000000000" });
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["catwrong00000000000000"],
       sql: `update tracks
             set capture_status = 'wrong-audio',
@@ -1236,7 +1201,7 @@ describe("listTrackWork — the wrong-audio quarantine (docs/the-ear.md § Wrong
     await openCaptureBudget();
 
     await seedCatalogueTrack(db, { trackId: "catclear00000000000000" });
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["catclear00000000000000"],
       sql: `update tracks
             set capture_status = 'quarantine-cleared',
@@ -1257,7 +1222,7 @@ async function withYoutubeProvenance(
   trackId: string,
   fields: { official?: null | number; verifiedAt?: null | string; videoId?: null | string },
 ): Promise<void> {
-  await db.execute({
+  await writeTrackFixture(db, {
     args: [fields.videoId ?? null, fields.official ?? null, fields.verifiedAt ?? null, trackId],
     sql: `update tracks
           set youtube_video_id = ?, youtube_video_official = ?, youtube_verified_at = ?
@@ -1300,7 +1265,7 @@ describe("listTrackWork — the youtube-provenance backfill", () => {
 
     await seedTrack(db, { logId: "004.7.2I", trackId: "aaaaaaaaaaaaaaaaaaaaaa" });
     await withAudio("aaaaaaaaaaaaaaaaaaaaaa");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["soundcloud-preview-match", "aaaaaaaaaaaaaaaaaaaaaa"],
       sql: `update tracks set source_verification = ? where track_id = ?`,
     });
@@ -1313,7 +1278,7 @@ describe("listTrackWork — the youtube-provenance backfill", () => {
 
     await seedTrack(db, { logId: "004.7.2I", trackId: "aaaaaaaaaaaaaaaaaaaaaa" });
     await withAudio("aaaaaaaaaaaaaaaaaaaaaa");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["aaaaaaaaaaaaaaaaaaaaaa"],
       sql: `update tracks set capture_status = 'wrong-audio' where track_id = ?`,
     });
@@ -1322,11 +1287,12 @@ describe("listTrackWork — the youtube-provenance backfill", () => {
   });
 
   it("RETIRES A ROW AT THE CAN'T-CONCLUDE CAP — it is never re-served forever", async () => {
-    const { listTrackWork, YOUTUBE_PROVENANCE_MAX_FAILURES } = await import("./track-work");
+    const { YOUTUBE_PROVENANCE_MAX_FAILURES } = await import("./due-work-track-definitions");
+    const { listTrackWork } = await import("./track-work");
 
     await seedTrack(db, { logId: "004.7.2I", trackId: "aaaaaaaaaaaaaaaaaaaaaa" });
     await withAudio("aaaaaaaaaaaaaaaaaaaaaa");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [YOUTUBE_PROVENANCE_MAX_FAILURES - 1, "aaaaaaaaaaaaaaaaaaaaaa"],
       sql: `update tracks set youtube_provenance_failures = ? where track_id = ?`,
     });
@@ -1335,7 +1301,7 @@ describe("listTrackWork — the youtube-provenance backfill", () => {
       (await listTrackWork({ kind: "youtube-provenance" })).map((item) => item.trackId),
     ).toEqual(["aaaaaaaaaaaaaaaaaaaaaa"]);
 
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [YOUTUBE_PROVENANCE_MAX_FAILURES, "aaaaaaaaaaaaaaaaaaaaaa"],
       sql: `update tracks set youtube_provenance_failures = ? where track_id = ?`,
     });
@@ -1367,7 +1333,8 @@ describe("listTrackWork — the youtube-provenance backfill", () => {
   });
 
   it("…and offers it again once the window HAS passed — a missing upload can appear later", async () => {
-    const { listTrackWork, YOUTUBE_PROVENANCE_REASK_AFTER_DAYS } = await import("./track-work");
+    const { YOUTUBE_PROVENANCE_REASK_AFTER_DAYS } = await import("./due-work-track-definitions");
+    const { listTrackWork } = await import("./track-work");
 
     await seedTrack(db, { logId: "004.7.2I", trackId: "aaaaaaaaaaaaaaaaaaaaaa" });
     await withAudio("aaaaaaaaaaaaaaaaaaaaaa");
@@ -1430,7 +1397,7 @@ describe("listTrackWork — the youtube-provenance backfill", () => {
     await seedTrack(db, { logId: "004.7.2I", trackId: "aaaaaaaaaaaaaaaaaaaaaa" });
     await withAudio("aaaaaaaaaaaaaaaaaaaaaa");
     await withArtistYoutubeChannel("aaaaaaaaaaaaaaaaaaaaaa", "UCr8ocLOaApCXWLjL7vdsgw");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["aaaaaaaaaaaaaaaaaaaaaa"],
       sql: `update tracks
             set source_audio_rejected = '[{"videoId":"badId","sha256":"ff","reason":"fingerprint-mismatch","at":"2026-07-01T00:00:00.000Z"}]'

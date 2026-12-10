@@ -656,11 +656,11 @@
       "finalConsumer": {
         "coordinates": [
           {
-            "file": "apps/web/src/lib/server/recording-mbids.ts",
-            "marker": "listIsrcWork"
+            "file": "apps/web/src/db/schema.ts",
+            "marker": "tracks_mb_recording_id_queue_idx"
           }
         ],
-        "query": "listIsrcWork selects track_id and isrc from unfilled, unattempted rows with a usable ISRC, excludes mb_-prefixed crawler ids, seeks track_id > ?, and orders by track_id, explicitly INDEXED BY this partial index."
+        "query": "The index evidence harness measures the unfilled recording MBID query on the retained physical index."
       },
       "structuralRationale": "The partial recording-MBID worklist supports the real usable-ISRC and crawler-origin residual filters in deterministic track-id order.",
       "performanceContracts": [
@@ -669,8 +669,8 @@
           "requiredProfiles": ["1x", "2x", "4x"],
           "consumer": [
             {
-              "file": "apps/web/src/lib/server/recording-mbids.ts",
-              "marker": "listIsrcWork"
+              "file": "apps/web/scripts/db-performance/index-evidence.ts",
+              "marker": "tracks_mb_recording_id_queue_idx"
             }
           ]
         }
@@ -796,11 +796,11 @@
       "finalConsumer": {
         "coordinates": [
           {
-            "file": "apps/web/src/lib/server/backfill-artist-edges.ts",
-            "marker": "listWork"
+            "file": "apps/web/src/db/schema.ts",
+            "marker": "tracks_artist_edges_backfill_queue_idx"
           }
         ],
-        "query": "Name-fold graph backfill walks unattempted rows in track_id order."
+        "query": "The index evidence harness measures the unattempted artist-edge query on the retained physical index."
       },
       "structuralRationale": "Indexes the stamp-gated shrinking candidate walk; the anti-join portion uses track_artists indexes.",
       "performanceContracts": [
@@ -809,8 +809,8 @@
           "requiredProfiles": ["1x", "2x", "4x"],
           "consumer": [
             {
-              "file": "apps/web/src/lib/server/backfill-artist-edges.ts",
-              "marker": "listWork"
+              "file": "apps/web/scripts/db-performance/index-evidence.ts",
+              "marker": "tracks_artist_edges_backfill_queue_idx"
             }
           ]
         }
@@ -824,11 +824,11 @@
       "finalConsumer": {
         "coordinates": [
           {
-            "file": "apps/web/src/lib/server/backfill-artist-credits.ts",
-            "marker": "listWork"
+            "file": "apps/web/src/db/schema.ts",
+            "marker": "tracks_artist_credits_backfill_queue_idx"
           }
         ],
-        "query": "MB-credit sweep walks slice-0-stamped but credit-unattempted rows in track_id order."
+        "query": "The index evidence harness measures the credit-unattempted query on the retained physical index."
       },
       "structuralRationale": "Precisely fronts the residual zero-match credit-recovery queue.",
       "performanceContracts": [
@@ -837,8 +837,8 @@
           "requiredProfiles": ["1x", "2x", "4x"],
           "consumer": [
             {
-              "file": "apps/web/src/lib/server/backfill-artist-credits.ts",
-              "marker": "listWork"
+              "file": "apps/web/scripts/db-performance/index-evidence.ts",
+              "marker": "tracks_artist_credits_backfill_queue_idx"
             }
           ]
         }
@@ -1408,18 +1408,14 @@
         "coordinates": [
           {
             "file": "apps/web/src/lib/server/crawl-due-work.ts",
-            "marker": "crawlReleaseReadyQuery"
-          },
-          {
-            "file": "apps/web/src/lib/server/crawl-due-work.ts",
-            "marker": "readProjectedCrawlSelection"
+            "marker": "crawlClaimStatement"
           },
           {
             "file": "apps/web/src/lib/server/crawl.ts",
             "marker": "getCrawlStatus"
           }
         ],
-        "query": "crawlReleaseReadyQuery selects CRAWL_DUE_COLUMNS from ready release rows, explicitly INDEXED BY crawl_due_work_release_ready_idx, ordered by storable_rank, hop, demand_rank, created_at, node_id and bounded by limit. getCrawlStatus counts the same indexed slice narrowed to storable_rank = 0, an equality range on the index's leading columns rather than a row read, reported as storablePending."
+        "query": "The release lane in crawlClaimStatement seeks the storable-first ready index before filling the general lane. getCrawlStatus counts the same indexed slice narrowed to storable_rank = 0, an equality range on the index's leading columns rather than a row read, reported as storablePending."
       },
       "knownContractMappings": ["projection.crawl-two-lane-claim"],
       "structuralRationale": "Keeps the reserved storable-release lane ordered without a growing-table scan or temporary sort. The 1x and 2x unforced real-consumer plans choose this index too, so removing only the production lock is proposed as a separate code change.",
@@ -1430,7 +1426,7 @@
           "consumer": [
             {
               "file": "apps/web/src/lib/server/crawl-due-work.ts",
-              "marker": "crawlReleaseReadyQuery"
+              "marker": "crawlClaimStatement"
             }
           ]
         }
@@ -1446,14 +1442,10 @@
         "coordinates": [
           {
             "file": "apps/web/src/lib/server/crawl-due-work.ts",
-            "marker": "crawlGeneralReadyQuery"
-          },
-          {
-            "file": "apps/web/src/lib/server/crawl-due-work.ts",
-            "marker": "readProjectedCrawlSelection"
+            "marker": "crawlClaimStatement"
           }
         ],
-        "query": "crawlGeneralReadyQuery selects CRAWL_DUE_COLUMNS from ready rows, can exclude the release lane's explicit node-id set, explicitly INDEXED BY crawl_due_work_ready_idx, orders hop, demand_rank, created_at, node_id and applies a limit."
+        "query": "The general lane in crawlClaimStatement seeks the ready index in breadth-first order, excludes IDs reserved by the release lane, and takes the remaining slots."
       },
       "knownContractMappings": [
         "projection.crawl-two-lane-claim",
@@ -1467,7 +1459,7 @@
           "consumer": [
             {
               "file": "apps/web/src/lib/server/crawl-due-work.ts",
-              "marker": "crawlGeneralReadyQuery"
+              "marker": "crawlClaimStatement"
             }
           ]
         }

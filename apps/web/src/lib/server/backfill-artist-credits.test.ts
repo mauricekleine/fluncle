@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const execute = vi.fn();
+function seedProjectedWorklist<Row extends { track_id: string }>(rows: Row[]): void {
+  readPromotedDueWorkPage.mockResolvedValueOnce({ subjectIds: rows.map((row) => row.track_id) });
+  if (rows.length > 0) {
+    execute.mockResolvedValueOnce({ rows });
+  }
+}
+
+const readPromotedDueWorkPage = vi.fn();
 const mbFetch = vi.fn();
 const mintArtistByMbid = vi.fn();
 const adoptArtistMbid = vi.fn();
@@ -21,10 +29,7 @@ vi.mock("./db", async () => {
 vi.mock("./log", () => ({ logEvent: vi.fn() }));
 vi.mock("./musicbrainz", () => ({ mbFetch }));
 vi.mock("./artists", () => ({ adoptArtistMbid, mintArtistByMbid }));
-vi.mock("./due-work-cutover", () => ({
-  isTrackWorkDueCutoverEnabled: async () => false,
-  readPromotedDueWorkPage: vi.fn(),
-}));
+vi.mock("./due-work-cutover", () => ({ readPromotedDueWorkPage }));
 
 const { resolveArtistCredits } = await import("./backfill-artist-credits");
 
@@ -45,6 +50,7 @@ function primeCorpus(
 
 beforeEach(() => {
   execute.mockReset();
+  readPromotedDueWorkPage.mockReset().mockResolvedValue({ subjectIds: [] });
   mbFetch.mockReset();
   mintArtistByMbid.mockReset();
   adoptArtistMbid.mockReset();
@@ -58,7 +64,7 @@ afterEach(() => {
 
 describe("resolveArtistCredits — the three-rung resolve", () => {
   it("MINTS when the credit matches no mbid and no existing name fold", async () => {
-    execute.mockResolvedValueOnce({ rows: [{ mb_recording_id: "rec-1", track_id: "t1" }] });
+    seedProjectedWorklist([{ mb_recording_id: "rec-1", track_id: "t1" }]);
     primeCorpus([]);
     execute.mockResolvedValue({ rowsAffected: 1 });
     mbFetch.mockResolvedValueOnce(credits([{ id: "mba-1", name: "Logistics" }]));
@@ -76,7 +82,7 @@ describe("resolveArtistCredits — the three-rung resolve", () => {
   });
 
   it("MATCHES an existing row that already carries the exact mbid (no mint, no adopt)", async () => {
-    execute.mockResolvedValueOnce({ rows: [{ mb_recording_id: "rec-1", track_id: "t1" }] });
+    seedProjectedWorklist([{ mb_recording_id: "rec-1", track_id: "t1" }]);
     primeCorpus([{ id: "art-x", mbid: "mba-1", name: "Whatever The Name" }]);
     execute.mockResolvedValue({ rowsAffected: 1 });
     mbFetch.mockResolvedValueOnce(credits([{ id: "mba-1", name: "Renamed On MB" }]));
@@ -91,7 +97,7 @@ describe("resolveArtistCredits — the three-rung resolve", () => {
   });
 
   it("ADOPTS a Spotify-keyed row with NO mbid when the credit name folds onto it (no mint)", async () => {
-    execute.mockResolvedValueOnce({ rows: [{ mb_recording_id: "rec-1", track_id: "t1" }] });
+    seedProjectedWorklist([{ mb_recording_id: "rec-1", track_id: "t1" }]);
     primeCorpus([{ id: "art-sf", mbid: null, name: "Sub Focus" }]);
     execute.mockResolvedValue({ rowsAffected: 1 });
     mbFetch.mockResolvedValueOnce(credits([{ id: "mba-sf", name: "Sub Focus" }]));
@@ -107,7 +113,7 @@ describe("resolveArtistCredits — the three-rung resolve", () => {
   });
 
   it("FAILS CLOSED to a MINT on a homonym (an ambiguous fold two distinct rows share)", async () => {
-    execute.mockResolvedValueOnce({ rows: [{ mb_recording_id: "rec-1", track_id: "t1" }] });
+    seedProjectedWorklist([{ mb_recording_id: "rec-1", track_id: "t1" }]);
 
     primeCorpus([
       { id: "art-a", mbid: null, name: "Nucleus" },
@@ -126,7 +132,7 @@ describe("resolveArtistCredits — the three-rung resolve", () => {
   });
 
   it("FAILS CLOSED to a MINT when the folded row already carries a DIFFERENT mbid", async () => {
-    execute.mockResolvedValueOnce({ rows: [{ mb_recording_id: "rec-1", track_id: "t1" }] });
+    seedProjectedWorklist([{ mb_recording_id: "rec-1", track_id: "t1" }]);
     primeCorpus([{ id: "art-cal", mbid: "mba-old", name: "Calibre" }]);
     execute.mockResolvedValue({ rowsAffected: 1 });
     mbFetch.mockResolvedValueOnce(credits([{ id: "mba-new", name: "Calibre" }]));
@@ -140,12 +146,10 @@ describe("resolveArtistCredits — the three-rung resolve", () => {
   });
 
   it("is idempotent across the ADOPT path within a pass (adopts once, then matches the same mbid)", async () => {
-    execute.mockResolvedValueOnce({
-      rows: [
-        { mb_recording_id: "rec-1", track_id: "t1" },
-        { mb_recording_id: "rec-2", track_id: "t2" },
-      ],
-    });
+    seedProjectedWorklist([
+      { mb_recording_id: "rec-1", track_id: "t1" },
+      { mb_recording_id: "rec-2", track_id: "t2" },
+    ]);
     primeCorpus([{ id: "art-sf", mbid: null, name: "Sub Focus" }]);
     execute.mockResolvedValue({ rowsAffected: 1 });
     mbFetch.mockResolvedValue(credits([{ id: "mba-sf", name: "Sub Focus" }]));
@@ -169,7 +173,7 @@ describe("resolveArtistCredits — the three-rung resolve", () => {
 
 describe("resolveArtistCredits — the pass mechanics", () => {
   it("skips the Various-Artists placeholder and credits with no MB id / name", async () => {
-    execute.mockResolvedValueOnce({ rows: [{ mb_recording_id: "rec-va", track_id: "t1" }] });
+    seedProjectedWorklist([{ mb_recording_id: "rec-va", track_id: "t1" }]);
     primeCorpus([]);
     execute.mockResolvedValue({ rowsAffected: 1 });
     mbFetch.mockResolvedValueOnce({
@@ -194,7 +198,7 @@ describe("resolveArtistCredits — the pass mechanics", () => {
   });
 
   it("terminally skips a zero-matched track with NO MB identity (stamped, no vendor call)", async () => {
-    execute.mockResolvedValueOnce({ rows: [{ mb_recording_id: null, track_id: "spotify-xyz" }] });
+    seedProjectedWorklist([{ mb_recording_id: null, track_id: "spotify-xyz" }]);
     primeCorpus([]);
     execute.mockResolvedValue({ rowsAffected: 1 });
 
@@ -208,9 +212,7 @@ describe("resolveArtistCredits — the pass mechanics", () => {
   });
 
   it("derives the recording identity from the `mb_` PK prefix when mb_recording_id is null", async () => {
-    execute.mockResolvedValueOnce({
-      rows: [{ mb_recording_id: null, track_id: "mb_rec-from-pk" }],
-    });
+    seedProjectedWorklist([{ mb_recording_id: null, track_id: "mb_rec-from-pk" }]);
     primeCorpus([]);
     execute.mockResolvedValue({ rowsAffected: 1 });
     mbFetch.mockResolvedValueOnce(credits([{ id: "mba-1", name: "A" }]));
@@ -221,7 +223,7 @@ describe("resolveArtistCredits — the pass mechanics", () => {
   });
 
   it("a full page returns a resume cursor (more to drain)", async () => {
-    execute.mockResolvedValueOnce({ rows: [{ mb_recording_id: "rec-1", track_id: "t1" }] });
+    seedProjectedWorklist([{ mb_recording_id: "rec-1", track_id: "t1" }]);
     primeCorpus([]);
     execute.mockResolvedValue({ rowsAffected: 1 });
     mbFetch.mockResolvedValueOnce(credits([{ id: "mba-1", name: "A" }]));
@@ -233,12 +235,10 @@ describe("resolveArtistCredits — the pass mechanics", () => {
   });
 
   it("stops on the MusicBrainz circuit breaker WITHOUT stamping the throttled row", async () => {
-    execute.mockResolvedValueOnce({
-      rows: [
-        { mb_recording_id: "rec-1", track_id: "t1" },
-        { mb_recording_id: "rec-2", track_id: "t2" },
-      ],
-    });
+    seedProjectedWorklist([
+      { mb_recording_id: "rec-1", track_id: "t1" },
+      { mb_recording_id: "rec-2", track_id: "t2" },
+    ]);
     primeCorpus([]);
     mbFetch.mockResolvedValueOnce({ data: null, rateLimited: true });
 
@@ -253,12 +253,10 @@ describe("resolveArtistCredits — the pass mechanics", () => {
   });
 
   it("pauses on the 60s response budget, resuming from the last HANDLED row, tail unstamped", async () => {
-    execute.mockResolvedValueOnce({
-      rows: [
-        { mb_recording_id: "rec-1", track_id: "t1" },
-        { mb_recording_id: "rec-2", track_id: "t2" },
-      ],
-    });
+    seedProjectedWorklist([
+      { mb_recording_id: "rec-1", track_id: "t1" },
+      { mb_recording_id: "rec-2", track_id: "t2" },
+    ]);
     primeCorpus([]);
     execute.mockResolvedValue({ rowsAffected: 1 });
     mbFetch.mockResolvedValue(credits([{ id: "mba-1", name: "A" }]));
@@ -281,12 +279,10 @@ describe("resolveArtistCredits — the pass mechanics", () => {
   });
 
   it("a dry run reports the eligible worklist, touching no corpus read, vendor call, or write", async () => {
-    execute.mockResolvedValueOnce({
-      rows: [
-        { mb_recording_id: "rec-1", track_id: "t1" },
-        { mb_recording_id: "rec-2", track_id: "t2" },
-      ],
-    });
+    seedProjectedWorklist([
+      { mb_recording_id: "rec-1", track_id: "t1" },
+      { mb_recording_id: "rec-2", track_id: "t2" },
+    ]);
 
     const result = await resolveArtistCredits(40, true);
 
@@ -295,11 +291,12 @@ describe("resolveArtistCredits — the pass mechanics", () => {
     expect(result.mintedArtists).toBe(0);
     expect(result.adoptedArtists).toBe(0);
     expect(mbFetch).not.toHaveBeenCalled();
-    expect(execute).toHaveBeenCalledTimes(1);
+    expect(readPromotedDueWorkPage).toHaveBeenCalledOnce();
+    expect(execute).toHaveBeenCalledOnce();
   });
 
-  it("an empty worklist is a single-query no-op (no corpus read, idempotent re-run)", async () => {
-    execute.mockResolvedValueOnce({ rows: [] });
+  it("an empty due page skips hydration (no corpus read, idempotent re-run)", async () => {
+    seedProjectedWorklist([]);
 
     const result = await resolveArtistCredits(40, false);
 
@@ -307,11 +304,12 @@ describe("resolveArtistCredits — the pass mechanics", () => {
     expect(result.edgesWritten).toBe(0);
     expect(result.nextCursor).toBeNull();
     expect(mbFetch).not.toHaveBeenCalled();
-    expect(execute).toHaveBeenCalledTimes(1);
+    expect(readPromotedDueWorkPage).toHaveBeenCalledOnce();
+    expect(execute).not.toHaveBeenCalled();
   });
 
-  it("NEVER writes slice 0's stamp — its worklist READS it, its write is its OWN column", async () => {
-    execute.mockResolvedValueOnce({ rows: [{ mb_recording_id: "rec-1", track_id: "t1" }] });
+  it("NEVER writes slice 0's stamp and stamps its own column", async () => {
+    seedProjectedWorklist([{ mb_recording_id: "rec-1", track_id: "t1" }]);
     primeCorpus([]);
     execute.mockResolvedValue({ rowsAffected: 1 });
     mbFetch.mockResolvedValueOnce(credits([{ id: "mba-1", name: "A" }]));
@@ -319,19 +317,17 @@ describe("resolveArtistCredits — the pass mechanics", () => {
     await resolveArtistCredits(40, false);
 
     const sqls = execute.mock.calls.map((c) => String(c[0].sql));
-    expect(sqls.some((s) => s.includes("artist_edges_backfilled_at is not null"))).toBe(true);
+    expect(sqls.some((s) => s.includes("set artist_credits_backfilled_at"))).toBe(true);
     expect(sqls.some((s) => s.includes("set artist_edges_backfilled_at"))).toBe(false);
   });
 });
 
 describe("every statement binds exactly its placeholders", () => {
   it("holds across a full wet pass (worklist + corpus + insert + stamp + a no-identity skip)", async () => {
-    execute.mockResolvedValueOnce({
-      rows: [
-        { mb_recording_id: "rec-1", track_id: "t1" },
-        { mb_recording_id: null, track_id: "spotify-2" },
-      ],
-    });
+    seedProjectedWorklist([
+      { mb_recording_id: "rec-1", track_id: "t1" },
+      { mb_recording_id: null, track_id: "spotify-2" },
+    ]);
     primeCorpus([{ id: "art-sf", mbid: null, name: "Sub Focus" }]);
     execute.mockResolvedValue({ rowsAffected: 2 });
     mbFetch.mockResolvedValueOnce(

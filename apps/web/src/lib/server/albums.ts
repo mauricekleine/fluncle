@@ -12,7 +12,7 @@ import {
   markDueWorkSourceMaintenanceStatements,
 } from "./due-work";
 import { entityPlayableSql } from "./entity-queue";
-import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import { hasPublicGraphTracks, relinkTracksToEntity } from "./hub-counts";
 import { validReleaseDateSql } from "./release-day";
 import {
@@ -30,7 +30,6 @@ import {
   sitemapSlugSpan,
   hubCountsBySlug,
   hubFindingCountsBySlug,
-  hubInclusionWhere,
   listCatalogueBrowsePage,
   listHubPage,
   hubHasRecentActivity,
@@ -315,41 +314,23 @@ export type AlbumBioWorkItem = { id: string; name: string; slug: string };
 export async function listAlbumsMissingBio(limit: number): Promise<AlbumBioWorkItem[]> {
   const db = await getDb();
 
-  if (await isTrackWorkDueCutoverEnabled()) {
-    const page = await readPromotedDueWorkPage(db, "album.bio", { limit });
-    if (page.subjectIds.length === 0) {
-      return [];
-    }
-
-    const result = await db.execute({
-      args: page.subjectIds,
-      sql: `select id, name, slug from albums
-            where id in (${page.subjectIds.map(() => "?").join(", ")})`,
-    });
-    const hydratedById = new Map(
-      typedRows<AlbumBioWorkItem>(result.rows).map((row) => [row.id, row] as const),
-    );
-    return page.subjectIds.flatMap((id) => {
-      const row = hydratedById.get(id);
-      return row ? [row] : [];
-    });
+  const page = await readPromotedDueWorkPage(db, "album.bio", { limit });
+  if (page.subjectIds.length === 0) {
+    return [];
   }
 
   const result = await db.execute({
-    args: [limit],
-    sql: `select a.id, a.name, a.slug
-          from albums a
-          where (a.bio is null or trim(a.bio) = '')
-            and ${hubInclusionWhere("a", ALBUM_INDEX_MIN_TRACKS)}
-          order by a.created_at asc
-          limit ?`,
+    args: page.subjectIds,
+    sql: `select id, name, slug from albums
+            where id in (${page.subjectIds.map(() => "?").join(", ")})`,
   });
-
-  return typedRows<{ id: string; name: string; slug: string }>(result.rows).map((row) => ({
-    id: row.id,
-    name: row.name,
-    slug: row.slug,
-  }));
+  const hydratedById = new Map(
+    typedRows<AlbumBioWorkItem>(result.rows).map((row) => [row.id, row] as const),
+  );
+  return page.subjectIds.flatMap((id) => {
+    const row = hydratedById.get(id);
+    return row ? [row] : [];
+  });
 }
 
 const ALBUM_COVER_SELECT = `albums.image_key as image_key, albums.image_state as image_state,

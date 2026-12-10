@@ -47,14 +47,15 @@ export const DOMINANT_REGRESSION_INVENTORY = freezeInventory([
   {
     compatibility: {
       description:
-        "The due-work read flag remains default-off while the legacy selector is retained.",
+        "Artist-credit resolution hydrates the selected track IDs from the due-work queue.",
       source: {
         file: "apps/web/src/lib/server/due-work-cutover.ts",
-        marker: "TRACK_WORK_DUE_CUTOVER_ENABLED_KEY",
+        marker: "readPromotedDueWorkPage",
       },
       test: {
         file: "apps/web/src/lib/server/due-work-cutover.integration.test.ts",
-        marker: "keeps the legacy selector when the flag is unset, malformed, or unreadable",
+        marker:
+          "reads ready due rows in bounded order, hydrates only their IDs, and keeps the wire exact",
       },
     },
     finalImplementation: [
@@ -83,20 +84,21 @@ export const DOMINANT_REGRESSION_INVENTORY = freezeInventory([
   {
     compatibility: {
       description:
-        "The crawl due-work cutover is default-off; the old source selector remains the rollback path.",
+        "Crawl claims retain storable-first release slots and fill the remaining slots in general frontier order.",
       source: {
         file: "apps/web/src/lib/server/crawl-cutover.ts",
-        marker: "CRAWL_DUE_CUTOVER_ENABLED_KEY",
+        marker: "claimCrawlFrontierRows",
       },
       test: {
         file: "apps/web/src/lib/server/crawl-cutover.integration.test.ts",
-        marker: "is default-off, exact-literal-true, and fail-closed on a settings read error",
+        marker:
+          "claims the two maintained lanes and hydrates only claimed PKs in claim_position order",
       },
     },
     finalImplementation: [
       {
-        file: "apps/web/src/lib/server/crawl.ts",
-        marker: "rearmStaleAllowedArtists",
+        file: "apps/web/src/lib/server/crawl-due-work.ts",
+        marker: "promoteCrawlDueWork",
       },
       {
         file: "apps/web/src/lib/server/crawl-cutover.ts",
@@ -128,15 +130,14 @@ export const DOMINANT_REGRESSION_INVENTORY = freezeInventory([
   {
     compatibility: {
       description:
-        "The public-projection flag is default-off and falls back to the caller's legacy qualified-set SQL.",
+        "The caller reads live qualification when the projection is stale or unavailable.",
       source: {
         file: "apps/web/src/lib/server/public-projection-cutover.ts",
-        marker: "PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY",
+        marker: "readQualifiedArtistIds",
       },
       test: {
         file: "apps/web/src/lib/server/public-projections.integration.test.ts",
-        marker:
-          "keeps absent, false, malformed, and unreadable flags closed and opens only literal true",
+        marker: "gates aggregates, artists, and anchors independently on exact readiness",
       },
     },
     finalImplementation: [
@@ -154,15 +155,14 @@ export const DOMINANT_REGRESSION_INVENTORY = freezeInventory([
     runtimeTests: [
       {
         file: "apps/web/src/lib/server/public-projections.integration.test.ts",
-        marker:
-          "rebuilds literal buckets, exact weighted qualification, totals, anchors, and shadow equivalence",
+        marker: "rebuilds literal buckets, exact weighted qualification, totals, and anchors",
       },
     ],
   },
   {
     compatibility: {
       description:
-        "The default-off public projection retains source aggregates and the release-year expression query for filtered or unusable state.",
+        "The release-year expression query serves filtered lanes and requests with unusable projection state.",
       source: {
         file: "apps/web/src/lib/server/tracks-hub.ts",
         marker: "tracksHubYearLaneQuery",
@@ -208,15 +208,15 @@ export const DOMINANT_REGRESSION_INVENTORY = freezeInventory([
   },
   {
     compatibility: {
-      description:
-        "The track-work due cutover remains default-off and keeps legacy selectors available until each consumer is cut over.",
+      description: "Worklist readers hydrate bounded pages of due IDs from source rows.",
       source: {
         file: "apps/web/src/lib/server/due-work-cutover.ts",
-        marker: "isTrackWorkDueCutoverEnabled",
+        marker: "readPromotedDueWorkPage",
       },
       test: {
         file: "apps/web/src/lib/server/due-work-cutover.integration.test.ts",
-        marker: "keeps the legacy selector when the flag is unset, malformed, or unreadable",
+        marker:
+          "reads ready due rows in bounded order, hydrates only their IDs, and keeps the wire exact",
       },
     },
     finalImplementation: [

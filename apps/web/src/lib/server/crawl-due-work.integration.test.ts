@@ -7,10 +7,8 @@ import {
   claimCrawlDueWork,
   crawlDueCleanupPageStatement,
   crawlClaimStatement,
-  crawlGeneralReadyQuery,
   CRAWL_REBUILD_MAX_STATEMENT_ARGS,
   CRAWL_REBUILD_WRITE_SUBPAGE_SIZE,
-  crawlReleaseReadyQuery,
   crawlSourceChunkStatement,
   fanOutCrawlProjectionRepairs,
   markCrawlNodeRepairStatement,
@@ -21,7 +19,6 @@ import {
   rebuildCrawlDueWork,
   repairCrawlDueNodes,
   runCrawlDueRebuildChunk,
-  shadowCrawlDueWork,
   startCrawlDueRebuild,
 } from "./crawl-due-work";
 import { settleClaimedCrawlFrontierRow } from "./crawl-cutover";
@@ -128,7 +125,7 @@ function statementArgumentCount(statement: BatchStatement): number {
   return Array.isArray(args) ? args.length : Object.keys(args).length;
 }
 
-describe("crawl due-work shadow runtime", () => {
+describe("crawl due-work runtime", () => {
   it("couples frontier commits and rollbacks, suppresses no-ops, and marks exact bounded batches", async () => {
     await db.execute(`create trigger reject_crawl_repair before insert on crawl_due_work
       when new.node_id = 'rollback-node'
@@ -261,7 +258,7 @@ describe("crawl due-work shadow runtime", () => {
     ).toEqual([{ repair_entered_at: null, state: "ready" }]);
   });
 
-  it("matches legacy eligibility, retry windows, stale rearm, and the two claim lanes", async () => {
+  it("preserves retry windows, stale rearm, and the two claim lanes", async () => {
     await label("enabled", "enabled");
     await label("off", "disabled");
     await rule("allowed-parent");
@@ -384,20 +381,14 @@ describe("crawl due-work shadow runtime", () => {
           where node_id = 'musicbrainz:artist:sibling-artist:pending'`)
       ).rows[0]?.state,
     ).toBe("ready");
-    const shadow = await shadowCrawlDueWork(db, { limit: 5, now: () => NOW });
-
-    expect(shadow.matched).toBe(true);
-    expect(shadow.projectedIds).toEqual([
+    const expectedNodeIds = [
       "release:allowed",
       "release:enabled",
       "release:cold",
       "artist:retry-due",
       "musicbrainz:artist:stale-artist",
-    ]);
-    expect(
-      await db.execute(`select state, cursor from crawl_frontier
-        where id = 'musicbrainz:artist:stale-artist'`),
-    ).toMatchObject({ rows: [{ cursor: -1, state: "pending" }] });
+    ];
+    await promoteCrawlDueWork(db, { limit: 5, now: () => NOW });
 
     const claim = await claimCrawlDueWork(db, {
       claimedBy: "worker-a",
@@ -406,7 +397,7 @@ describe("crawl due-work shadow runtime", () => {
       now: () => NOW,
       token: "claim-a",
     });
-    expect(claim.items.map((row) => row.nodeId)).toEqual(shadow.projectedIds);
+    expect(claim.items.map((row) => row.nodeId)).toEqual(expectedNodeIds);
     expect(claim.items.map((row) => row.claimPosition)).toEqual([0, 1, 2, 3, 4]);
     expect(claim.items.every((row) => row.claimedBy === "worker-a")).toBe(true);
     expect(
@@ -419,7 +410,7 @@ describe("crawl due-work shadow runtime", () => {
           token: "claim-a",
         })
       ).items.map((row) => row.nodeId),
-    ).toEqual(shadow.projectedIds);
+    ).toEqual(expectedNodeIds);
 
     const reclaimed = await claimCrawlDueWork(db, {
       claimedBy: "worker-b",
@@ -429,7 +420,7 @@ describe("crawl due-work shadow runtime", () => {
       token: "claim-b",
     });
     expect(reclaimed.reaped).toBe(5);
-    expect(reclaimed.items.map((row) => row.nodeId)).toEqual(shadow.projectedIds);
+    expect(reclaimed.items.map((row) => row.nodeId)).toEqual(expectedNodeIds);
     const firstClaimedId = reclaimed.items[0]?.nodeId ?? "";
     expect(
       await settleClaimedCrawlFrontierRow(db, {
@@ -447,9 +438,7 @@ describe("crawl due-work shadow runtime", () => {
     ).toBe(true);
   });
 
-  it("starts every steady selector at the intended partial index without a source scan or temp sort", async () => {
-    const release = crawlReleaseReadyQuery(10);
-    const general = crawlGeneralReadyQuery(10);
+  it("starts both claim lanes at the intended partial index without a source scan or temp sort", async () => {
     const claim = crawlClaimStatement({
       claimExpiresAt: "2026-01-10T12:01:00.000Z",
       claimToken: "token",
@@ -457,19 +446,11 @@ describe("crawl due-work shadow runtime", () => {
       limit: 10,
       now: NOW.toISOString(),
     });
-    const releasePlan = planDetails(
-      (await db.execute({ args: release.args, sql: `explain query plan ${release.sql}` })).rows,
-    );
-    const generalPlan = planDetails(
-      (await db.execute({ args: general.args, sql: `explain query plan ${general.sql}` })).rows,
-    );
     const claimPlan = planDetails(
       (await db.execute({ args: claim.args, sql: `explain query plan ${claim.sql}` })).rows,
     );
-    const joined = [...releasePlan, ...generalPlan, ...claimPlan].join("\n");
+    const joined = claimPlan.join("\n");
 
-    expect(releasePlan.join("\n")).toContain("crawl_due_work_release_ready_idx");
-    expect(generalPlan.join("\n")).toContain("crawl_due_work_ready_idx");
     expect(claimPlan.join("\n")).toContain("crawl_due_work_release_ready_idx");
     expect(claimPlan.join("\n")).toContain("crawl_due_work_ready_idx");
     expect(joined).not.toContain("crawl_frontier");

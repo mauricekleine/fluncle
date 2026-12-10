@@ -10,11 +10,8 @@ import {
   parseHubAnchorLeafMeta,
 } from "./hub-page-anchors";
 import { getRequestScopedValue } from "./database-request-scope";
-import { getSetting } from "./settings";
 import { upcomingAfterTodaySql } from "./release-day";
 import { publicTrackWhere } from "../../db/public-track-visibility";
-
-export const PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY = "public_projection_cutover_enabled";
 
 export const PUBLIC_AGGREGATE_DURATION_GENERATION_KEY = "public_aggregate_duration_generation";
 
@@ -106,28 +103,6 @@ export type ProjectedTrackHubAnchors = {
   anchors: HubPageAnchor[];
   total: number;
 };
-
-export async function isPublicProjectionCutoverEnabled(): Promise<boolean> {
-  try {
-    return (await getSetting(PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY)) === "true";
-  } catch {
-    return false;
-  }
-}
-
-export async function isPublicProjectionCutoverEnabledFor(
-  client: PublicProjectionReadClient,
-): Promise<boolean> {
-  try {
-    const result = await client.execute({
-      args: [PUBLIC_PROJECTION_CUTOVER_ENABLED_KEY],
-      sql: `select value from settings where key = ? limit 1`,
-    });
-    return result.rows[0]?.value === "true";
-  } catch {
-    return false;
-  }
-}
 
 function nonNegativeInteger(value: unknown): number | undefined {
   if (
@@ -244,10 +219,6 @@ const ARTIST_READY = `artist_state.state = 'complete'
 export async function readProjectedDefaultTrackTotal(
   client: PublicProjectionReadClient,
 ): Promise<number | undefined> {
-  if (!(await isPublicProjectionCutoverEnabledFor(client))) {
-    return undefined;
-  }
-
   try {
     const result =
       await client.execute(`select aggregate.default_track_total + debt.correction as total
@@ -273,10 +244,6 @@ export async function readProjectedAggregateBuckets(
   kind: "key" | "release_date_bucket",
   today?: string,
 ): Promise<ProjectedAggregateBucket[] | undefined> {
-  if (!(await isPublicProjectionCutoverEnabledFor(client))) {
-    return undefined;
-  }
-
   try {
     const order = kind === "release_date_bucket" ? "desc" : "asc";
     const liveBucket = kind === "key" ? "t.key" : "substr(t.release_date, 1, 4)";
@@ -393,20 +360,19 @@ async function readArtistQualificationSourceEpoch(
   }
 }
 
-async function readLegacyQualifiedArtistIds(
+async function readLiveQualifiedArtistIds(
   client: PublicProjectionReadClient,
-  legacyQualifiedArtistsSql: string,
-  memoize: boolean,
+  liveQualifiedArtistsSql: string,
+  sourceEpoch: string | undefined,
 ): Promise<string[]> {
-  const sourceEpoch = memoize ? await readArtistQualificationSourceEpoch(client) : undefined;
   const key =
-    sourceEpoch === undefined ? undefined : `${sourceEpoch}\u0000${legacyQualifiedArtistsSql}`;
+    sourceEpoch === undefined ? undefined : `${sourceEpoch}\u0000${liveQualifiedArtistsSql}`;
   const memo = readLegacyQualifiedArtistsMemo(client);
   if (key !== undefined && memo?.key === key) {
     return [...memo.artistIds];
   }
   const legacy = await client.execute(
-    `select artist_id from (${legacyQualifiedArtistsSql}) order by artist_id`,
+    `select artist_id from (${liveQualifiedArtistsSql}) order by artist_id`,
   );
   const artistIds = legacy.rows.flatMap((row) =>
     typeof row.artist_id === "string" ? [row.artist_id] : [],
@@ -422,35 +388,39 @@ async function readLegacyQualifiedArtistIds(
 
 export async function readQualifiedArtistIds(
   client: PublicProjectionReadClient,
-  legacyQualifiedArtistsSql: string,
+  liveQualifiedArtistsSql: string,
 ): Promise<string[]> {
-  const cutoverEnabled = await isPublicProjectionCutoverEnabledFor(client);
-  if (cutoverEnabled) {
-    try {
-      const result = await client.execute(`select qualification.artist_id
-        from artist_qualification_state as artist_state
-        left join artist_qualification as qualification
-          indexed by artist_qualification_qualified_idx
-          on qualification.is_qualified = 1
-        where artist_state.scope = 'artists' and ${ARTIST_READY}
-        order by qualification.artist_id`);
-      if (result.rows.length > 0) {
-        const artistIds: string[] = [];
-        for (const row of result.rows) {
-          if (row.artist_id === null) {
-            continue;
-          }
-          if (typeof row.artist_id !== "string") {
-            throw new Error("malformed projected artist id");
-          }
-          artistIds.push(row.artist_id);
+  let sourceEpoch: string | undefined;
+  try {
+    const result = await client.execute(`select qualification.artist_id, artist_state.source_epoch,
+        (${ARTIST_READY}) as projection_ready
+      from artist_qualification_state as artist_state
+      left join artist_qualification as qualification
+        indexed by artist_qualification_qualified_idx
+        on qualification.is_qualified = 1 and (${ARTIST_READY})
+      where artist_state.scope = 'artists'
+      order by qualification.artist_id`);
+    const head = result.rows[0];
+    const epoch = head?.source_epoch;
+    sourceEpoch =
+      typeof epoch === "number" || typeof epoch === "bigint" ? String(epoch) : undefined;
+    if (Number(head?.projection_ready) === 1) {
+      const artistIds: string[] = [];
+      for (const row of result.rows) {
+        if (row.artist_id === null) {
+          continue;
         }
-        return artistIds;
+        if (typeof row.artist_id !== "string") {
+          throw new Error("malformed projected artist id");
+        }
+        artistIds.push(row.artist_id);
       }
-    } catch {}
+      return artistIds;
+    }
+  } catch {
+    sourceEpoch = await readArtistQualificationSourceEpoch(client);
   }
-
-  return readLegacyQualifiedArtistIds(client, legacyQualifiedArtistsSql, cutoverEnabled);
+  return readLiveQualifiedArtistIds(client, liveQualifiedArtistsSql, sourceEpoch);
 }
 
 export const ANCHOR_LEAF_META_VALID_SQL = `coalesce(case when json_valid(shard.fingerprint) then
@@ -596,9 +566,6 @@ export async function readProjectedTrackHubPageStart(
   pageSize: number,
   page: number,
 ): Promise<ProjectedTrackHubPageStart | undefined> {
-  if (!(await isPublicProjectionCutoverEnabledFor(client))) {
-    return undefined;
-  }
   try {
     if (!(await isAggregateDurationReady(client))) {
       return undefined;
@@ -676,60 +643,6 @@ export async function readCurrentProjectedTrackHubAnchors(
   return readProjectedTrackHubAnchorsSnapshot(client, address, pageSize, {
     allowLegacyDocument: false,
   });
-}
-
-export type StoredTrackHubAnchorsForAudit = ProjectedTrackHubAnchors & {
-  leaf: boolean;
-};
-
-export async function readStoredTrackHubAnchorsForAudit(
-  client: PublicProjectionReadClient,
-  address: PublicProjectionAnchorAddress,
-  pageSize: number,
-): Promise<StoredTrackHubAnchorsForAudit | undefined> {
-  try {
-    const result = await client.execute({
-      args: [address.hub, address.clauseHash, PUBLIC_ANCHOR_FORMAT_VERSION],
-      sql: `select aggregate.default_track_total as total, validity.generation,
-          (select ${ANCHOR_LEAF_SUMMARY_SQL} from hub_page_anchors shard
-            where ${ANCHOR_SHARD_RANGE_SQL}) as summary
-        from public_aggregate_state aggregate
-        join hub_page_anchor_validity validity
-          on validity.hub = ? and validity.clause_hash = ? and validity.anchor_format_version = ?
-        where aggregate.scope = 'tracks' limit 1`,
-    });
-    const head = parseAnchorDocumentHead(result.rows[0]);
-    if (head === undefined) {
-      return undefined;
-    }
-    const prefix = `${address.clauseHash}:${head.generation}:`;
-    const documents = await client.execute({
-      args: [address.hub, address.clauseHash, prefix, `${prefix}\uffff`],
-      sql: `select anchors_json, clause_hash from hub_page_anchors
-        where hub = ? and (clause_hash = ? or (clause_hash >= ? and clause_hash < ?))
-        order by clause_hash`,
-    });
-    const shards = documents.rows.filter((row) => row.clause_hash !== address.clauseHash);
-    const selected = shards.length > 0 ? shards : documents.rows;
-    const anchors: HubPageAnchor[] = [];
-    for (const document of selected) {
-      const parsed = parseAnchorDocument(document.anchors_json);
-      if (parsed === undefined) {
-        return undefined;
-      }
-      anchors.push(...parsed);
-    }
-    if (isLeafAnchorDocument(head)) {
-      return isUsableLeafAnchorDocument(head)
-        ? { anchors, leaf: true, total: head.total }
-        : undefined;
-    }
-    return completeAnchorDocument(anchors, pageSize, head.total)
-      ? { anchors, leaf: false, total: head.total }
-      : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 async function readProjectedTrackHubAnchorsSnapshot(

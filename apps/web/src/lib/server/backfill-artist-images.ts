@@ -1,7 +1,7 @@
 import { fetchArtistImages } from "./artist-images";
 import { getDb, typedRow, typedRows } from "./db";
 import { batchDueWorkSourceMutation } from "./due-work";
-import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import { textDueWorkContinuation } from "./due-work-order";
 
 const MAX_BATCH = 20;
@@ -55,50 +55,25 @@ export async function backfillArtistImages(
 ): Promise<ArtistImagesBackfillResult> {
   const db = await getDb();
   const batchLimit = Math.min(Math.max(1, limit), MAX_BATCH);
-  const dueCutoverEnabled = await isTrackWorkDueCutoverEnabled();
 
   let rows: BackfillRow[];
 
-  if (dueCutoverEnabled) {
-    const page = await readPromotedDueWorkPage(db, "artist.image", {
-      continuation: cursor === undefined ? undefined : textDueWorkContinuation(cursor),
-      limit: batchLimit,
-    });
+  const page = await readPromotedDueWorkPage(db, "artist.image", {
+    continuation: cursor === undefined ? undefined : textDueWorkContinuation(cursor),
+    limit: batchLimit,
+  });
 
-    if (page.subjectIds.length === 0) {
-      rows = [];
-    } else {
-      const placeholders = page.subjectIds.map(() => "?").join(", ");
-      const result = await db.execute({
-        args: page.subjectIds,
-        sql: `select id, mbid, name, spotify_artist_id, image_failures,
+  if (page.subjectIds.length === 0) {
+    rows = [];
+  } else {
+    const placeholders = page.subjectIds.map(() => "?").join(", ");
+    const result = await db.execute({
+      args: page.subjectIds,
+      sql: `select id, mbid, name, spotify_artist_id, image_failures,
                      ${DEEZER_TRACK_SELECT} from artists
               where id in (${placeholders})`,
-      });
-      rows = restoreArtistImageOrder(typedRows<BackfillRow>(result.rows), page.subjectIds);
-    }
-  } else {
-    rows = typedRows<BackfillRow>(
-      (
-        await db.execute({
-          args: cursor ? [cursor, batchLimit] : [batchLimit],
-          sql: cursor
-            ? `select id, mbid, name, spotify_artist_id, image_failures,
-                      ${DEEZER_TRACK_SELECT} from artists
-               where image_url is null
-                 and spotify_artist_id is not null
-                 and image_state = 'pending'
-                 and id > ?
-               order by id asc limit ?`
-            : `select id, mbid, name, spotify_artist_id, image_failures,
-                      ${DEEZER_TRACK_SELECT} from artists
-               where image_url is null
-                 and spotify_artist_id is not null
-                 and image_state = 'pending'
-               order by id asc limit ?`,
-        })
-      ).rows,
-    );
+    });
+    rows = restoreArtistImageOrder(typedRows<BackfillRow>(result.rows), page.subjectIds);
   }
 
   const filled: string[] = [];

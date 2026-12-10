@@ -2,7 +2,6 @@ import { type Client } from "@libsql/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  COUNT_UNVERIFIED_CAPTURES_SQL,
   countUnverifiedCaptures,
   listUnverifiedCaptures,
   verifyCapture,
@@ -66,7 +65,7 @@ async function readRow(trackId: string): Promise<Row> {
 const SHA = "a".repeat(64);
 
 beforeEach(async () => {
-  db = await createIntegrationDb();
+  db = await createIntegrationDb({ projectSeedWork: true });
 });
 
 describe("verifyCapture — the verdict routing", () => {
@@ -244,15 +243,5 @@ describe("listUnverifiedCaptures — the backfill's worklist", () => {
     expect(items.find((item) => item.trackId === "cat_pending")?.certified).toBe(false);
 
     expect(await countUnverifiedCaptures()).toBe(2);
-
-    const plan = await db.execute({
-      args: [WRONG_AUDIO_STATUS],
-      sql: `explain query plan ${COUNT_UNVERIFIED_CAPTURES_SQL}`,
-    });
-    const details = plan.rows
-      .map((row) => (typeof row.detail === "string" ? row.detail : ""))
-      .join("\n");
-
-    expect(details).toContain("tracks_capture_verification_verified_at_idx");
   });
 });

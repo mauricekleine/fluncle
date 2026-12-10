@@ -635,7 +635,7 @@ function claimCronDirs(crons: CronDef[]): Map<string, string> {
 }
 
 function carriesConvergenceJudgement(summary: Record<string, unknown>): boolean {
-  return typeof summary.converged === "boolean" || summary.gateState === "disabled";
+  return typeof summary.converged === "boolean";
 }
 
 export function readProjectionMaintenanceState(

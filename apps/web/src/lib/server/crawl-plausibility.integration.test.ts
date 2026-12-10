@@ -1,3 +1,4 @@
+import { writeCrawlFixture } from "./integration-db";
 import { type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -79,7 +80,7 @@ async function seedLabel(foundingDate: null | string): Promise<void> {
 }
 
 async function seedReleaseNode(state: "done" | "pending" = "pending"): Promise<void> {
-  await db.execute({
+  await writeCrawlFixture(db, {
     args: [NODE_ID, RELEASE, LABEL_SLUG, state, NOW, NOW],
     sql: `insert into crawl_frontier
             (id, kind, source, external_id, hop, parent_id, label_slug, state, created_at, updated_at)
@@ -410,7 +411,7 @@ describe("the crawl plausibility hold", () => {
     await seedLabel("2009");
     await seedReleaseNode();
     await crawlOnce();
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [NODE_ID],
       sql: "update crawl_frontier set state = 'failed', failures = 5 where id = ?",
     });

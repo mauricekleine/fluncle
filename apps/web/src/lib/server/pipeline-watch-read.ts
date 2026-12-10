@@ -1,8 +1,6 @@
 import { isCatalogueCaptureOpen } from "./capture-budget";
 import { getDb, typedRows } from "./db";
-import { isTrackWorkDueCutoverEnabled } from "./due-work-cutover";
 import { PENDING_TRACK_SOURCE_MARKERS_SQL } from "./due-work-source-repair";
-import { countTrackWork } from "./track-work";
 
 export type BoundedCount = { atLeast: boolean; count: number };
 
@@ -37,9 +35,6 @@ export async function readPipelineWatch(): Promise<PipelineWatchRead> {
   };
 
   const capture = async (): Promise<BoundedCount | null> => {
-    if (!(await isTrackWorkDueCutoverEnabled())) {
-      return { atLeast: false, count: await countTrackWork({ kind: "capture", scope: "all" }) };
-    }
     const kinds = (await isCatalogueCaptureOpen())
       ? ["capture-findings", "capture-catalogue"]
       : ["capture-findings"];
