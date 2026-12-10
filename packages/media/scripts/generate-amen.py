@@ -1,16 +1,3 @@
-"""The Galaxy intro break — a first-party 8-bit amen breakbeat, DRUMS ONLY (no
-synths). Synthesized from scratch (no sample), so it is clearance-clean (the
-sanctioned "Fluncle-made breakbeat that evokes the amen" option). Kick, snare,
-ghost snares, hats, an opening crash — the percussion kit, matching the game's
-SFX voices.
-
-~6.4s at 174 BPM: the amen groove (the syncopated snare + ghost pattern, with
-the second-bar lean) over a 2-bar cycle, twice. stdlib only → WAV; ffmpeg → mp3.
-
-    UV_CACHE_DIR=/tmp/uv-cache uv run python packages/media/scripts/generate-amen.py
-    ffmpeg -y -i /tmp/amen.wav -ac 1 -b:a 96k apps/web/public/galaxy/amen.mp3
-"""
-
 import math
 import random
 import struct
@@ -22,9 +9,9 @@ SIXTEENTH = (60.0 / BPM) / 4.0
 STEP = int(SR * SIXTEENTH)
 BARS = 4
 STEPS = 16 * BARS
-TOTAL = STEP * STEPS + int(SR * 0.9)  # tail for the last decay
+TOTAL = STEP * STEPS + int(SR * 0.9)
 
-random.seed(1969)  # the Amen, Brother year — for the record
+random.seed(1969)
 buf = [0.0] * TOTAL
 
 
@@ -40,7 +27,6 @@ def kick(dur=0.30):
     out = []
     for i in range(n):
         t = i / SR
-        # Punchy click → sub tail (the D&B kick has weight).
         freq = 48 + 110 * math.exp(-t * 26)
         out.append(math.sin(2 * math.pi * freq * t) * math.exp(-t * 8) * 0.95)
     return out
@@ -73,8 +59,6 @@ def crash(dur=0.7, gain=0.22):
     return out
 
 
-# The amen groove on a 2-bar (32-step) cycle: backbeat snares on 4/12, the
-# kick syncopation, ghost-snare rolls, and the second bar's late-snare lean.
 kick_steps = {0, 10, 16, 19, 26}
 snare_steps = {4, 12, 20, 28, 31}
 ghost_steps = {7, 14, 23, 30}

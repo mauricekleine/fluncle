@@ -1,10 +1,3 @@
-"""Unit tests for rekordbox-plan-export.py pure logic.
-
-No live Rekordbox DB or CLI calls — all external I/O is mocked/stubbed.
-Run with:
-  uv run --with pytest pytest packages/skills/fluncle-mixtapes/scripts/tests/
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -28,11 +21,9 @@ from _cue_formats import (
 
 
 def _import_plan_export():
-    """Import rekordbox-plan-export.py via importlib (hyphen in filename)."""
     path = os.path.join(_SCRIPTS_DIR, "rekordbox-plan-export.py")
     spec = importlib.util.spec_from_file_location("rekordbox_plan_export", path)
     mod = importlib.util.module_from_spec(spec)
-    # Register in sys.modules BEFORE exec so @dataclass can resolve cls.__module__.
     sys.modules["rekordbox_plan_export"] = mod
     spec.loader.exec_module(mod)
     return mod
@@ -43,10 +34,6 @@ _export = _import_plan_export()
 _FLUNCLE_FOLDER_NAME = _export._FLUNCLE_FOLDER_NAME
 match_cues_to_collection = _export.match_cues_to_collection
 
-
-# ---------------------------------------------------------------------------
-# _cue_formats — Python port of @fluncle/contracts/util/tracklist-export.ts.
-# ---------------------------------------------------------------------------
 
 
 class TestFormatArtists:
@@ -85,7 +72,6 @@ class TestBeatportSearchLinks:
     def test_url_encoded(self):
         cues = [{"artists": ["Calibre"], "title": "Spill & Fill"}]
         urls = beatport_search_links(cues)
-        # & must be URL-encoded — the literal '&' must not appear in the query value
         q_value = urls[0].split("?q=")[1]
         assert "&" not in q_value
         assert "%" in q_value
@@ -158,13 +144,8 @@ class TestChecklist:
         assert checklist([]) == ""
 
 
-# ---------------------------------------------------------------------------
-# match_cues_to_collection — resolves plan cues to Rekordbox collection.
-# ---------------------------------------------------------------------------
-
 
 class FakeContent:
-    """Minimal stub of pyrekordbox DjmdContent for testing."""
 
     def __init__(self, artist: str, title: str, content_id: str = "1"):
         self.Title = title
@@ -173,12 +154,11 @@ class FakeContent:
         self.ID = content_id
         self.FolderPath = "/Music/"
         self.FileName = f"{title}.mp3"
-        self.BPM = 17500  # 175.00 BPM (Rekordbox stores BPM * 100)
+        self.BPM = 17500
         self.rb_local_deleted = 0
 
 
 def _make_index(entries: list[tuple[str, str, str]]) -> dict[tuple, list]:
-    """Build a collection index from (artist, title, id) tuples."""
     index: dict[tuple, list] = {}
     for artist, title, cid in entries:
         key = match_key(artist, title)
@@ -225,7 +205,7 @@ class TestMatchCuesToCollection:
         results = match_cues_to_collection(cues, index)
         _, content, reason = results[0]
         assert reason == "ambiguous"
-        assert content is not None  # uses first candidate
+        assert content is not None
 
     def test_multiple_cues_all_returned(self):
         index = _make_index([
@@ -251,12 +231,10 @@ class TestMatchCuesToCollection:
         assert reason == "unmatched"
 
     def test_feat_in_rekordbox_matches_plain_artist(self):
-        # Rekordbox: "Calibre feat. Dbridge"; Fluncle DTO: ["Calibre"]
         index = _make_index([("Calibre feat. Dbridge", "Spill", "c1")])
         cues = [{"artists": ["Calibre"], "title": "Spill"}]
         results = match_cues_to_collection(cues, index)
         _, _, reason = results[0]
-        # feat. is dropped from both sides, so they match
         assert reason == "matched"
 
     def test_retailer_country_qualifier_matches_exactly(self):
@@ -303,10 +281,6 @@ class TestMatchCuesToCollection:
         assert reason == "ambiguous"
         assert content is None
 
-
-# ---------------------------------------------------------------------------
-# External compatibility boundaries.
-# ---------------------------------------------------------------------------
 
 
 class TestFetchPlanFailure:
@@ -470,14 +444,9 @@ class TestExportXmlCompatibility:
         assert "could not export Rekordbox XML" in capsys.readouterr().err
 
 
-# ---------------------------------------------------------------------------
-# Slug → playlist name mapping.
-# ---------------------------------------------------------------------------
-
 
 class TestSlugToPlaylistName:
     def test_slug_is_recording_title_verbatim(self):
-        """The plan's `title` IS the Galaxy-vocab slug — no further transformation."""
         recording = {"title": "liquid-nebula-roller", "tracklist": []}
         slug = str(recording.get("title", ""))
         assert slug == "liquid-nebula-roller"

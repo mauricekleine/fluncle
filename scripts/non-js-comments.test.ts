@@ -195,16 +195,23 @@ const pythonComments = (source: string): number[] => {
 
 const dockerComments = (source: string): number[] => {
   let directives = true;
-  const heredocs: string[] = [];
+  let escape = "\\";
+  let instruction = "";
+  const heredocs: { delimiter: string; stripTabs: boolean }[] = [];
   const found: number[] = [];
-  for (const [index, line] of source.split("\n").entries()) {
-    if (heredocs.length > 0) {
-      if (line.replace(/^\t+/, "") === heredocs[0]) {
+  for (const [index, line] of source.split(/\r?\n/).entries()) {
+    const heredoc = heredocs[0];
+    if (heredoc) {
+      if ((heredoc.stripTabs ? line.replace(/^\t+/, "") : line) === heredoc.delimiter) {
         heredocs.shift();
       }
       continue;
     }
-    if (directives && /^#\s*(?:syntax|escape|check)=\S/i.test(line)) {
+    const directive = directives && /^\s*#\s*(syntax|escape|check)\s*=\s*(\S.*?)\s*$/i.exec(line);
+    if (directive) {
+      if (directive[1]?.toLowerCase() === "escape" && directive[2]) {
+        escape = directive[2];
+      }
       continue;
     }
     directives = false;
@@ -212,9 +219,29 @@ const dockerComments = (source: string): number[] => {
       found.push(index + 1);
       continue;
     }
-    for (const match of line.matchAll(/<<-?\s*["']?([A-Za-z_][A-Za-z0-9_]*)["']?/g)) {
-      if (match[1]) {
-        heredocs.push(match[1]);
+    if (!line.trim()) {
+      continue;
+    }
+    const fragment = line.trimEnd();
+    if (fragment.endsWith(escape) && !fragment.endsWith(escape + escape)) {
+      instruction += fragment.slice(0, -1);
+      continue;
+    }
+    instruction += line;
+    const argumentsText = /^\s*(?:onbuild\s+)?(?:run|copy|add)\s+(.*)$/i.exec(instruction)?.[1];
+    instruction = "";
+    if (!argumentsText || /^(?:--\S+\s+)*\[/.test(argumentsText)) {
+      continue;
+    }
+    for (const [word] of argumentsText.matchAll(
+      /(?:[^\s"'\\]+|\\.|"(?:(?:\\.)|[^"\\])*"|'[^']*')+/g,
+    )) {
+      const marker = /^\d*<<(-?)([^<]+)$/.exec(word);
+      if (marker?.[2]) {
+        heredocs.push({
+          delimiter: marker[2].replace(/\\(.)|"((?:\\.|[^"\\])*)"|'([^']*)'/g, "$1$2$3"),
+          stripTabs: marker[1] === "-",
+        });
       }
     }
   }
@@ -237,6 +264,8 @@ describe("non-JavaScript comments", () => {
 
   test("Python inline script metadata remains available to uv", () => {
     expect(pythonComments('# /// script\n# dependencies = ["pytest"]\n# ///\nx = 1\n')).toEqual([]);
+    expect(pythonComments("# /// script\n# stray comment\nx = 1\n")).toEqual([1, 2]);
+    expect(pythonComments("x = 1\n# coding: utf-8\n")).toEqual([2]);
   });
 
   test("Docker comments are rejected except top parser directives", () => {
@@ -249,6 +278,27 @@ describe("non-JavaScript comments", () => {
 
   test("Docker heredoc bodies may contain hash lines", () => {
     expect(dockerComments("RUN <<EOF\n# shell body\nEOF\n# outside\n")).toEqual([4]);
+    expect(
+      dockerComments(
+        [
+          "# escape=`",
+          "FROM image",
+          "COPY <<-'FILE-1' <<FILE_2 `",
+          "# between instruction lines",
+          "  /dest/",
+          "# first body",
+          "\tFILE-1",
+          "# second body",
+          "FILE_2",
+          "  # outside",
+        ].join("\r\n"),
+      ),
+    ).toEqual([4, 10]);
+    expect(
+      dockerComments(
+        'FROM image\nRUN echo "<<EOF"\n# after quoted text\nENV EXAMPLE=<<EOF\n# after ENV\n',
+      ),
+    ).toEqual([3, 5]);
   });
 
   test("tracked Python files contain no comments or docstrings", () => {

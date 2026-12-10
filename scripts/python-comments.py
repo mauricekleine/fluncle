@@ -8,6 +8,7 @@ import tokenize
 
 def violations(source):
     found = []
+    lines = source.split('\n')
     metadata_lines = set()
     for match in re.finditer(r'^# /// script\r?\n(?:#(?: .*)?\r?\n)*# ///(?:\r?$)', source, re.M):
         start = source.count('\n', 0, match.start()) + 1
@@ -19,9 +20,12 @@ def violations(source):
         line = token.start[0]
         if line in metadata_lines:
             continue
-        if line == 1 and text.startswith('#!'):
+        if token.start == (1, 0) and text.startswith('#!'):
             continue
-        if line <= 2 and re.match(r'^#.*?coding[:=]\s*[-\w.]+', text):
+        if (
+            (line == 1 or (line == 2 and re.match(r'^[ \t\f]*(?:#|$)', lines[0])))
+            and re.match(r'^[ \t\f]*#.*?coding[:=][ \t]*[-\w.]+', lines[line - 1])
+        ):
             continue
         if re.match(r'^#\s*(?:noqa\b|type\s*:|pyright\s*:|pragma\s*:|fmt\s*:\s*(?:off|on)\b)', text, re.I):
             continue

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Validate a Codex /goal prompt draft."""
 
 from __future__ import annotations
 

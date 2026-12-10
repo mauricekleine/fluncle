@@ -1,29 +1,13 @@
-"""Shared pure matching logic — normalized title + artist identity.
-
-The exact fold builds on fluncle-rekordbox-sync's ratified matcher. The mixtape
-scripts also handle retailer qualifiers and add a unique-only tolerant pass for
-credit drift. No external dependencies; no I/O.
-
-`match_key(artists, title)` → (frozenset[str], base_title, descriptor)
-
-Two rows share the same identity iff their `match_key` tuples are equal.  A
-REMIX / VIP / EDIT is a DIFFERENT recording (different descriptor) and will
-never collapse onto the original.
-"""
-
 from __future__ import annotations
 
 import re
 import unicodedata
 
-# Words that promote a parenthetical/dash suffix to a distinct VERSION of the
-# recording — keeps a remix from matching the original.
 _VERSION_WORDS = {
     "remix", "rmx", "vip", "edit", "bootleg", "rework", "refix", "flip",
     "dub", "version", "mix", "instrumental", "extended", "remaster",
 }
 
-# Neutral version descriptors that name a variant but are NOT distinguishing.
 _NEUTRAL_DESCRIPTORS = {
     "original mix",
     "original",
@@ -31,8 +15,6 @@ _NEUTRAL_DESCRIPTORS = {
     "original version",
 }
 
-# Strong version words that stay part of identity even when written bare at the
-# end of a title: "I Can't Do VIP" and "I Can't Do (VIP)" are the same cut.
 _BARE_TRAILING_VERSION_WORDS = {
     "bootleg",
     "instrumental",
@@ -59,18 +41,12 @@ def _strip_accents(text: str) -> str:
 
 
 def _fold(text: str) -> str:
-    """Lowercase, strip accents, fold `&`→`and`, drop punctuation, collapse spaces."""
     folded = _strip_accents(text).lower().replace("&", " and ")
     folded = _PUNCT.sub(" ", folded)
     return _WS.sub(" ", folded).strip()
 
 
 def _normalize_artists(artists: object) -> frozenset[str]:
-    """A set of individual, folded artist names — order- and separator-agnostic.
-
-    Accepts a list (Fluncle DTO) or a single string (Rekordbox `ArtistName`).
-    Drops `feat.` credits so a Rekordbox "A feat. B" matches a Fluncle ["A"].
-    """
     if isinstance(artists, (list, tuple)):
         raw = ", ".join(str(a) for a in artists)
     else:
@@ -83,7 +59,6 @@ def _normalize_artists(artists: object) -> frozenset[str]:
 
 
 def _canonicalize_descriptor(descriptor: str) -> str:
-    """Fold equivalent version spellings to one descriptor."""
     if not descriptor:
         return ""
 
@@ -94,12 +69,9 @@ def _canonicalize_descriptor(descriptor: str) -> str:
 
 
 def _split_title(title: str) -> tuple[str, str]:
-    """(base_title, descriptor) — base with feat./mix suffixes removed + the version
-    descriptor ("" for the original recording)."""
     working = str(title or "")
     descriptor = ""
 
-    # Trailing parenthetical / bracket groups, right to left.
     for match in reversed(list(re.finditer(r"[\(\[]([^\)\]]*)[\)\]]", working))):
         inner = match.group(1)
         folded_inner = _fold(inner)
@@ -108,7 +80,6 @@ def _split_title(title: str) -> tuple[str, str]:
             working = working[: match.start()] + working[match.end():]
             continue
 
-        # A feat. credit in the title is not a version — drop it from the base.
         if re.match(r"^(?:feat|ft|featuring)\b", folded_inner):
             working = working[: match.start()] + working[match.end():]
             continue
@@ -120,11 +91,8 @@ def _split_title(title: str) -> tuple[str, str]:
                 descriptor = folded_inner
             working = working[: match.start()] + working[match.end():]
         else:
-            # A non-version parenthetical (a subtitle) — drop it from base but keep
-            # it non-distinguishing so a stored/absent subtitle still matches.
             working = working[: match.start()] + working[match.end():]
 
-    # A dash-suffixed version: "Song - Calibre Remix".
     dash = re.search(r"\s[-–—]\s(.+)$", working)
 
     if dash:
@@ -136,7 +104,6 @@ def _split_title(title: str) -> tuple[str, str]:
                 descriptor = folded_suffix
             working = working[: dash.start()]
 
-    # Drop an inline feat. from the base title too.
     working = _FEAT_INLINE.sub("", working)
     base = _fold(working)
 
@@ -150,24 +117,14 @@ def _split_title(title: str) -> tuple[str, str]:
 
 
 def match_key(artists: object, title: str) -> tuple[frozenset[str], str, str]:
-    """The identity tuple two rows must share to represent the same recording.
-
-    Returns (artist_set, base_title, version_descriptor).  Pure + deterministic.
-    """
     base, descriptor = _split_title(title)
     return (_normalize_artists(artists), base, descriptor)
 
 
-# Descriptor tokens that name a longer cut of the SAME remix, not a different one —
-# dropped when comparing two descriptors in the tolerant fallback so "Extended Remix"
-# still matches "Remix".
 _NEUTRAL_DESC_TOKENS = {"extended"}
 
 
 def _core_artists(artist_set: frozenset[str], descriptor: str) -> frozenset[str]:
-    """The artist set minus any artist whose folded name is wholly named inside the
-    version descriptor — i.e. the REMIXER, credited as a distinct artist on one side
-    but living in the "(… Remix)" suffix on the other."""
     desc_tokens = set(descriptor.split())
     return frozenset(
         a for a in artist_set if not (set(a.split()) and set(a.split()) <= desc_tokens)
@@ -178,20 +135,11 @@ def tolerant_same_recording(
     key_a: tuple[frozenset[str], str, str],
     key_b: tuple[frozenset[str], str, str],
 ) -> bool:
-    """A LOOSER identity than exact `match_key` equality — for a fallback pass only.
-
-    Closes systematic retailer-credit gaps after an exact miss: a remixer can live
-    in the title on one side and the artist set on the other, and a collaborator can
-    be omitted from one store's artist field. Callers accept this only when the pass
-    finds one candidate. It still requires the same base title and version descriptor
-    and never collapses a remix onto its original.
-    """
     artists_a, base_a, desc_a = key_a
     artists_b, base_b, desc_b = key_b
 
     if base_a != base_b:
         return False
-    # Both a version, or both the original — never a remix onto its original.
     if bool(desc_a) != bool(desc_b):
         return False
     core_a = _core_artists(artists_a, desc_a)

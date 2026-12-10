@@ -1,30 +1,3 @@
-"""Generate a Fluncle pixel sprite, the proven way (the recipe that made the rocket).
-
-An AI render is a MOCK; the on-spec sprite comes from the post-process. The three things
-that make a sprite read as clearly as the reference packs:
-
-  1. PER-SPRITE PALETTE SUBSET. Quantize each sprite to ONLY the colours it should
-     use (a mailbox = cream + black + red, NO gold), never the whole 16-colour set —
-     so an accent can't creep into a highlight. This is the cohesion lever.
-  2. MAGENTA KEY + CROP. Render on flat #FF00FF, key it out, and CROP to the subject's
-     bounding box. No white-buffer trick (that left a halo); the crop trims the edge.
-  3. HD RESOLUTION + OUTLINE. Render at ~40 px logical width (not ~16 — that starves the
-     form) and wrap the silhouette in a deterministic 1 px dark contour (add_outline).
-     The resolution gives the form room; the contour is the "pop" every reference sprite has.
-
-Usage (key from the environment ONLY — never commit a key):
-
-    GEMINI_API_KEY="$(op read 'op://<vault>/GEMINI_API_KEY/credential')" \
-      UV_CACHE_DIR=/tmp/uv-cache uv run --with pillow \
-      python packages/skills/fluncle-sprites/scripts/generate_sprite.py ufo
-
-PNG name == the sprite id; output lands in packages/sprites/assets/<collection>/<id>.png
-(the @fluncle/sprites canonical home; the web build mirrors it to public/). The sprite
-is stored small (its logical width) and the browser upscales it crisply with
-`image-rendering: pixelated`. Always taste-gate the sprite next to its family (view the
-PNGs upscaled with nearest-neighbor) before fanning out.
-"""
-
 import base64
 import io
 import json
@@ -37,26 +10,21 @@ from PIL import Image
 
 MODEL = "gemini-3.1-flash-image"
 URL = f"https://generativelanguage.googleapis.com/v1/models/{MODEL}:generateContent"
-ASSETS = "packages/sprites/assets"  # per-sprite "collection" (default "galaxy") picks the subdir
+ASSETS = "packages/sprites/assets"
 
 
 def hexes(*hs):
     return [tuple(int(h[i : i + 2], 16) for i in (1, 3, 5)) for h in hs]
 
 
-# Canon ramps (DESIGN.md / references/palette.md). Compose a per-sprite SUBSET below.
-CREAMS = hexes("#fffbf2", "#f4ead7", "#b7ab95", "#6e6657")  # the light body
-BLACKS = hexes("#090a0b", "#10100d", "#171611")  # warm outline / shadow
-GOLDS = hexes("#ffd057", "#f5b800", "#b88a00", "#7a5c00")  # eclipse gold (One-Sun accent)
-GOLD1 = hexes("#f5b800")  # a single gold note
-REDS = hexes("#ffa18f", "#ff6b57", "#b23c2e", "#7a2418")  # re-entry red (heat accent)
-COOL = hexes("#46527a")  # cool counter-accent (sparing)
-TEAL = hexes("#3a5f5c")  # cool counter-accent (sparing)
+CREAMS = hexes("#fffbf2", "#f4ead7", "#b7ab95", "#6e6657")
+BLACKS = hexes("#090a0b", "#10100d", "#171611")
+GOLDS = hexes("#ffd057", "#f5b800", "#b88a00", "#7a5c00")
+GOLD1 = hexes("#f5b800")
+REDS = hexes("#ffa18f", "#ff6b57", "#b23c2e", "#7a2418")
+COOL = hexes("#46527a")
+TEAL = hexes("#3a5f5c")
 
-# Shared scaffold — restate ALL constants every prompt (they don't carry). A LOCKED 3/4
-# camera with a PINNED FACING: like a tidy sprite sheet, every object faces the SAME way —
-# front toward the lower-left, receding to the upper-right (a top-right→bottom-left axis).
-# One upper-left light, MAGENTA key (no white buffer — it haloed); the bans kill blur.
 TAIL = (
     ", detailed 16-bit pixel-art game icon, a uniform THREE-QUARTER VIEW where EVERY object "
     "faces the SAME way — angled so its front faces toward the LOWER-LEFT of the frame and the "
@@ -68,9 +36,6 @@ TAIL = (
     "text, no logos, no UI."
 )
 
-# GAMEPLAY exceptions to the 3/4 facing — VERTICAL, head-on, symmetric, NOT angled, because
-# the player moves along that axis: a craft taking off UP gets a front view (pf); the playable
-# ship flies away from the viewer (rear view, pointing up/away, pr).
 TAIL_FRONT = (
     ", detailed 16-bit pixel-art game icon, a FRONT VIEW with the object standing vertically "
     "and pointing straight UP, seen head-on and symmetric with its nose at the top facing the "
@@ -91,10 +56,6 @@ TAIL_REAR = (
     "no UI."
 )
 
-# CELESTIAL exception to the 3/4 facing — a radially SYMMETRIC body (a black hole, an accretion
-# ring) has no front to pin, and 3/4 squashes a circle into an ellipse: the centered orb is the
-# cover art's own motif (DESIGN.md), so it stays a true circle, seen face-on. The one light still
-# comes from the upper-left; only the camera changes.
 TAIL_FACE = (
     ", detailed 16-bit pixel-art game icon, a FACE-ON VIEW seen straight down the axis — a "
     "perfectly ROUND, radially symmetric disc filling the frame as a true circle, NOT tilted into "
@@ -105,33 +66,26 @@ TAIL_FACE = (
     "UI."
 )
 
-# Resolution is the make-or-read lever: ~16 px starves the form, ~40 px lets the outline +
-# shading land (the reference HD-pixel-art look). ADD_OUTLINE dilates the silhouette by 1 px
-# in the shared darkest warm-black — the crisp contour every reference sprite carries.
 ADD_OUTLINE = True
-OUTLINE_RGB = (9, 10, 11)  # #090a0b — the BLACKS spine's darkest, always in every subset
+OUTLINE_RGB = (9, 10, 11)
 
 
 def p(subject):
     return "pixel art game sprite of " + subject + TAIL
 
 
-def pf(subject):  # takeoff craft — front view, pointing straight up (the takeoff axis)
+def pf(subject):
     return "pixel art game sprite of " + subject + TAIL_FRONT
 
 
-def pr(subject):  # playable ship — rear view, pointing straight up/away (the player's POV)
+def pr(subject):
     return "pixel art game sprite of " + subject + TAIL_REAR
 
 
-def pc(subject):  # celestial body — face-on, a true circle (a black hole, a ring)
+def pc(subject):
     return "pixel art game sprite of " + subject + TAIL_FACE
 
 
-# Per-sprite spec: w = logical width (~40 px HD; browser-upscaled crisp); palette = the
-# SUBSET (the gold-creep fix); prompt = subject + its colour story with an explicit
-# "<accent> only on X" / "no gold". Today's set is the Galaxy game's five sprites; new
-# entries follow the same shape (an optional "collection" picks the assets/ subdir).
 SPRITES = {
     "asteroid": {
         "collection": "galaxy",
@@ -162,7 +116,7 @@ SPRITES = {
             "is red"
         ),
     },
-    "ship": {  # PLAYABLE entity — the rear "piloting" camera (pr), nose pointing away
+    "ship": {
         "collection": "galaxy",
         "w": 42,
         "palette": CREAMS + BLACKS + GOLD1 + REDS,
@@ -181,12 +135,6 @@ SPRITES = {
             "top and a row of small dark-teal lights underneath, teal only on the lights"
         ),
     },
-    # ── the `void` collection: the black hole at the empty coordinate (the /404 page) ──
-    # The one place the "dominant cream mass" rule inverts on purpose: a black hole IS the
-    # absence of light, so its body is the darkest black in the ramp and the form is carried
-    # by the RING of light around it. Value contrast still does the work — the ring is the
-    # popping mass, the void is the hole it frames. Each entry gets its OWN brief (parallel
-    # generation converges on one attractor otherwise).
     "event-horizon": {
         "collection": "void",
         "w": 48,
@@ -224,9 +172,6 @@ SPRITES = {
             "drawn line, no blobby mass, no gold and no red on the cable"
         ),
     },
-    # The probes set — figure-tier (wider than the game sprites; they illustrate the
-    # /about probes beat, not a playfield). Ratified winners: probe_voyager
-    # and telescope_reflector, picked from a three-variant contact sheet.
     "probe": {
         "collection": "probes",
         "w": 126,
@@ -275,7 +220,7 @@ def generate(prompt: str) -> bytes:
 
 def is_bg(px) -> bool:
     r, g, b = px[0], px[1], px[2]
-    return r > 150 and b > 120 and g < 110  # magenta-ish
+    return r > 150 and b > 120 and g < 110
 
 
 def nearest(px, palette):
@@ -284,11 +229,6 @@ def nearest(px, palette):
 
 
 def add_outline(img: Image.Image) -> Image.Image:
-    """Wrap the opaque silhouette in a 1 px dark contour (the reference-sprite pop).
-
-    Pads 1 px so the outline isn't clipped, then paints every transparent pixel that
-    touches an opaque one (8-neighbour) in the shared darkest warm-black.
-    """
     pad = Image.new("RGBA", (img.width + 2, img.height + 2), (0, 0, 0, 0))
     pad.paste(img, (1, 1))
     src = pad.load()
@@ -322,7 +262,7 @@ def process(raw: bytes, w: int, palette) -> Image.Image:
                 minx, miny, maxx, maxy = min(minx, x), min(miny, y), max(maxx, x), max(maxy, y)
     if maxx <= minx:
         raise RuntimeError("keyed image is empty — was the background magenta?")
-    img = img.crop((minx, miny, maxx + 1, maxy + 1))  # crop trims any edge halo
+    img = img.crop((minx, miny, maxx + 1, maxy + 1))
     img = img.resize((w, max(1, round(img.height * (w / img.width)))), Image.LANCZOS)
     out = Image.new("RGBA", img.size, (0, 0, 0, 0))
     sp, op = img.load(), out.load()
@@ -331,7 +271,7 @@ def process(raw: bytes, w: int, palette) -> Image.Image:
             r, g, b, a = sp[x, y]
             if a < 110:
                 continue
-            op[x, y] = (*nearest((r, g, b), palette), 255)  # snap to the SUBSET only
+            op[x, y] = (*nearest((r, g, b), palette), 255)
     return add_outline(out) if ADD_OUTLINE else out
 
 

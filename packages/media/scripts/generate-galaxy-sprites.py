@@ -1,20 +1,3 @@
-"""Generate the Galaxy frontier sprites via Gemini image-gen, then quantize each
-to a per-sprite canon-ramp subset and key out the background.
-
-The bespoke 8-bit sprites for Fluncle's Galaxy (apps/web/src/game/*). The
-renderer falls back to procedural sprites until these PNGs land, so this is safe
-to re-run / iterate, and the frames are taste-gated — view them before shipping.
-
-Usage (reads the key from the environment only — never commit a key):
-
-    GEMINI_API_KEY="$(op read 'op://<your-vault>/GEMINI_API_KEY/password')" \
-      UV_CACHE_DIR=/tmp/uv-cache uv run --with pillow \
-      python packages/media/scripts/generate-galaxy-sprites.py [roadster ufo asteroid]
-
-Per-sprite palette subsets keep set-dressing OFF gold (One Sun Rule) and tell
-each body's colour story. See docs/galaxy-sprites.md.
-"""
-
 import base64
 import io
 import json
@@ -27,11 +10,6 @@ from PIL import Image
 API_KEY = os.environ["GEMINI_API_KEY"]
 MODEL = "gemini-3.1-flash-image"
 URL = f"https://generativelanguage.googleapis.com/v1/models/{MODEL}:generateContent"
-# The SOURCE OF TRUTH for sprites — NOT `apps/web/public/galaxy`, which is a GENERATED mirror:
-# `apps/web/scripts/copy-sprites.ts` overwrites it on every `dev` boot and pre-`build`, and
-# .gitignore ignores the PNGs there. Writing to the mirror means your freshly-generated sprite
-# is silently destroyed by the next build and never committed. Write to the package instead;
-# the mirror is produced from it.
 OUT = "packages/sprites/assets/galaxy"
 
 
@@ -105,7 +83,7 @@ def generate(prompt):
 
 def is_bg(px):
     r, g, b = px[0], px[1], px[2]
-    return r > 150 and b > 120 and g < 110  # magenta-ish
+    return r > 150 and b > 120 and g < 110
 
 
 def nearest(px, palette):

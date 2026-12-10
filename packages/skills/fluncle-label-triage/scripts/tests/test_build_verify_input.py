@@ -1,9 +1,3 @@
-"""Offline tests for build-verify-input.py — which verdicts get a second opinion.
-
-No credentials, no network, no database. Run with:
-  uv run --with pytest pytest packages/skills/fluncle-label-triage/scripts/tests/
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -50,7 +44,6 @@ def test_every_medium_and_low_confidence_verdict_is_selected():
 
 
 def test_high_confidence_enables_are_never_sampled():
-    """An enable is reversible and already lands in a tier the operator reads; a disable is not."""
     triage = _round([(f"e{i}", "dnb", "high") for i in range(200)])
     selected = build_verify_input.build(
         triage, _pile([f"e{i}" for i in range(200)]), disable_sample=1.0
@@ -62,7 +55,6 @@ def test_high_confidence_disables_are_sampled_at_about_the_given_rate():
     slugs = [f"d{i}" for i in range(1000)]
     triage = _round([(slug, "not_dnb", "high") for slug in slugs])
     selected = build_verify_input.build(triage, _pile(slugs), disable_sample=0.10)
-    # Binomial around 100; a wide band still proves it is neither none nor all.
     assert 60 <= len(selected) <= 150
     assert all(row["_reason"] == "sampled-disable" for row in selected)
 
@@ -119,8 +111,6 @@ def test_reasons_compose_when_a_label_qualifies_twice():
 
 
 def test_partials_and_unclears_are_never_verified():
-    """Neither writes a seed state the verifier could refute: unclear writes nothing, and a
-    partial's allows are additive on a label that stays out of the seed set."""
     triage = _round([("p", "dnb_partial", "low"), ("u", "unclear", "low")])
     assert build_verify_input.build(triage, _pile(["p", "u"]), disable_sample=1.0) == []
 
@@ -132,7 +122,6 @@ def test_the_mbid_rides_along_so_the_verifier_researches_the_right_entity():
 
 
 def test_a_label_missing_from_the_pile_still_selects_with_a_null_mbid():
-    """The caller warns on these rather than dropping them silently."""
     triage = _round([("ghost", "dnb", "medium")])
     selected = build_verify_input.build(triage, _pile([]), disable_sample=0)
     assert selected[0]["mb_label_id"] is None

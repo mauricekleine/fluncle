@@ -2,72 +2,6 @@
 # requires-python = ">=3.10"
 # dependencies = ["pyrekordbox>=0.4"]
 # ///
-"""Sync your Rekordbox library's DJ-graded key + BPM into Fluncle's archive.
-
-The operator's Rekordbox library is the ground truth for musical key: Rekordbox
-analyses the WHOLE song and a DJ regularly hand-corrects it, whereas Fluncle's
-enrichment DSP only ever hears a 30s preview and leaves `tracks.key` NULL below
-its confidence floor (and its BPM/key estimator has documented mode/relative-key
-confusion). This script reconciles the two on a PERIODIC schedule: it reads every
-Rekordbox key + BPM, matches each to a Fluncle finding by normalized title+artist,
-and writes the graded values back through the `fluncle` CLI's authenticated admin
-update, stamped `--key-source rekordbox` / `--bpm-source rekordbox` so the
-server-side source hierarchy (operator > rekordbox > DSP; apps/web track-update.ts)
-protects them against a later agent-tier DSP pass.
-
-This SUBSUMES the retired one-shot `fluncle-key-backfill` skill: the ported matcher
-+ `normalize_key` live here verbatim, and the sync now covers BPM as well as key
-and runs unattended on a weekly launchd timer, not just on a hand-triggered pass.
-
-The RATIFIED diff rules:
-  - KEY: propose the Rekordbox key ("<Note> major|minor") when the stored key
-    DIFFERS, OR when it MATCHES but `keySource != "rekordbox"` (a protective stamp
-    so a future DSP write can't clobber it). SKIP a row whose `keySource ==
-    "operator"` — a hand-graded value always wins.
-  - BPM: propose the Rekordbox BPM ONLY when the stored BPM is NULL, or when
-    |stored - rb| > 0.5 (a big delta means the DSP value is stale-kept or the
-    capture is suspect; a tiny delta is just rounding and is left alone). SKIP a row
-    whose `bpmSource == "operator"`.
-  - A finding whose Rekordbox matches DISAGREE (two graded copies with different
-    keys, or BPMs more than the tolerance apart) is AMBIGUOUS: it is skipped and
-    listed for the operator, never guessed.
-
-Match discipline (ported from key_backfill.py, unchanged):
-  - Rekordbox ISRC is unreliable, so matching is on normalized title+artist
-    (case/accent-folded, `&`<->`and`, `feat.` credits dropped).
-  - A REMIX / VIP / edit is a DIFFERENT recording with a different key/BPM, so its
-    mix-descriptor is kept as part of the identity: "Song (Calibre Remix)" never
-    matches the original "Song". Only same-descriptor pairs match.
-  - An unrecognisable Rekordbox key normalizes to None and yields no key proposal.
-
-Safety model:
-  - DRY-RUN is the DEFAULT: it prints the diff and writes nothing. `--apply` writes.
-  - `--max-writes N` (default 20) is a FUSE: if the proposed write count exceeds it,
-    the run writes NOTHING and exits non-zero. A blown join or a mass Rekordbox
-    re-grade must fail loudly for an unattended run, not half-apply.
-  - The server-side hierarchy guard is the real backstop: even a buggy `--apply`
-    can never overwrite an operator-graded value (the agent-tier guard drops it).
-
-Prerequisites (one-time, on the M2 mixing Mac), identical to rekordbox-tracklist.py:
-  1. Quit Rekordbox fully - it holds an exclusive lock on master.db.
-  2. pyrekordbox auto-extracts the SQLCipher key from your Rekordbox install when it
-     opens the database - no separate key step. (`python -m pyrekordbox download-key`
-     was removed upstream at AlphaTheta's request; do not re-add it.)
-     If auto-extraction ever fails, cache the key once:
-       from pyrekordbox.config import write_db6_key_cache; write_db6_key_cache("<key>")
-     or pass it directly: Rekordbox6Database(key="<key>")
-
-The `fluncle` CLI must be on PATH and, for `--apply`, authenticated
-(FLUNCLE_API_TOKEN) - the reads/writes go through the admin API, not the DB.
-
-Usage:
-  uv run rekordbox_sync.py                     # dry-run: propose, write nothing
-  uv run rekordbox_sync.py --json              # dry-run, machine-readable summary
-  uv run rekordbox_sync.py --apply             # perform the writes (after eyeballing)
-  uv run rekordbox_sync.py --apply --quiet     # unattended: one-line summary + exit code
-  uv run rekordbox_sync.py --apply --max-writes 40
-  uv run rekordbox_sync.py --self-test         # run the pure-rule checks and exit
-"""
 
 from __future__ import annotations
 
@@ -80,22 +14,10 @@ import tempfile
 import unicodedata
 from dataclasses import dataclass, field
 
-# ---------------------------------------------------------------------------
-# Key normalization - Rekordbox short notation -> the DSP's stored form.
-#
-# The DSP spells notes with SHARPS (analyze-track.ts `NOTES`), so every
-# normalized key MUST use this exact spelling. Keep this array identical to it.
-# (Ported verbatim from the retired fluncle-key-backfill/scripts/key_backfill.py.)
-# ---------------------------------------------------------------------------
-
 NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
-# Natural-note -> semitone index into NOTES.
 _SEMITONE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
-# Camelot / OpenKey-A/B code -> the DSP's final "<NOTE> <quality>" string. Rekordbox
-# stores classical ScaleName by default, but a library configured to Camelot display
-# can surface codes like "8A"; handling them is free reach and fully deterministic.
 _CAMELOT = {
     "1A": "G# minor", "1B": "B major",
     "2A": "D# minor", "2B": "F# major",
@@ -116,13 +38,6 @@ _MAJOR_WORDS = {"", "maj", "major"}
 
 
 def normalize_key(raw: object) -> str | None:
-    """Rekordbox `ScaleName` -> the DSP's stored "<NOTE> major/minor", or None.
-
-    Handles classical short notation ("Am", "F", "Bbm", "C#m", "Gb"), enharmonic
-    flats folded to the DSP's sharps ("Bbm" -> "A# minor"), unicode sharp/flat, and
-    Camelot codes ("8A"). Anything it can't parse confidently returns None so the
-    caller SKIPS it rather than writing a guess.
-    """
     if raw is None:
         return None
 
@@ -131,7 +46,6 @@ def normalize_key(raw: object) -> str | None:
     if not text:
         return None
 
-    # Camelot / OpenKey-A/B (e.g. "8A", "12B") - resolve directly to the final form.
     camelot = _CAMELOT.get(text.upper())
 
     if camelot is not None:
@@ -154,9 +68,6 @@ def normalize_key(raw: object) -> str | None:
     note = NOTES[semitone % 12]
     quality_token = rest.strip()
 
-    # Minor is a lowercase "m" suffix in Rekordbox ("Am"); major carries no suffix.
-    # Compare case-sensitively for the bare "m" so a stray uppercase can't flip it,
-    # but accept the spelled-out words case-insensitively.
     if quality_token == "m" or quality_token.lower() in _MINOR_WORDS:
         quality = "minor"
     elif quality_token == "" or quality_token.lower() in _MAJOR_WORDS:
@@ -167,42 +78,17 @@ def normalize_key(raw: object) -> str | None:
     return f"{note} {quality}"
 
 
-# ---------------------------------------------------------------------------
-# Matching - normalized title + artist, with the mix-descriptor kept as identity.
-# (Ported verbatim from key_backfill.py; also mirrored in the TS track-match.ts and
-# the mixtapes _matching.py.)
-# ---------------------------------------------------------------------------
-
-# Words that mark a parenthetical / dash-suffix as a distinct VERSION of a track
-# (a different recording, hence a different key). Their presence promotes the
-# suffix to the match identity so a remix never folds onto the original.
 _VERSION_WORDS = {
     "remix", "rmx", "vip", "edit", "bootleg", "rework", "refix", "flip",
     "dub", "version", "mix", "instrumental", "extended", "remaster",
 }
 
-# Suffixes that name a version but are NOT distinguishing - they are the original.
-# Mirrors NEUTRAL_DESCRIPTORS in the TS port (apps/web/src/lib/server/track-match.ts) -
-# keep the two in lockstep ("original version" was added there first; a parity run over
-# _split_title catches the drift).
 _NEUTRAL_DESCRIPTORS = {"original mix", "original", "extended mix", "original version"}
 
-# The subset of _VERSION_WORDS strong enough to mark a version even BARE at the end of a
-# title - no parens, no dash ("Paint It Black VIP" vs "Paint It Black (Vip)"; a measured
-# anchor false-miss). Deliberately narrow: dub/mix/version/edit/flip/extended
-# are genuine title-final words in jungle/DnB, and folding one off a real title would let
-# two different recordings match. Mirrors BARE_TRAILING_VERSION_WORDS in the TS port
-# (apps/web/src/lib/server/track-match.ts) - keep the two in lockstep.
 _BARE_TRAILING_VERSION_WORDS = {
     "bootleg", "instrumental", "refix", "remaster", "remix", "rework", "rmx", "vip",
 }
 
-# Token spellings that name the SAME version word. Two platforms writing one recording two
-# ways ("(Air.K & Cephei rmx)" vs "(Air.K & Cephei Remix)") is a measured anchor false-miss
-# so the descriptor's tokens are rewritten to one spelling before it becomes
-# identity. Deliberately tiny - only spellings observed in the wild go in; a new synonym is a
-# one-line addition here. Mirrors DESCRIPTOR_TOKEN_SYNONYMS in the TS port
-# (apps/web/src/lib/server/track-match.ts) - keep the two in lockstep.
 _DESCRIPTOR_TOKEN_SYNONYMS = {"rmx": "remix"}
 
 _ARTIST_SPLIT = re.compile(r"\s*(?:,|&|/|\band\b|\bx\b|\bvs\b|\bversus\b|\bwith\b)\s*")
@@ -217,18 +103,12 @@ def _strip_accents(text: str) -> str:
 
 
 def _fold(text: str) -> str:
-    """Lowercase, strip accents, fold `&`->`and`, drop punctuation, collapse spaces."""
     folded = _strip_accents(text).lower().replace("&", " and ")
     folded = _PUNCT.sub(" ", folded)
     return _WS.sub(" ", folded).strip()
 
 
 def _normalize_artists(artists: object) -> frozenset[str]:
-    """A set of individual, folded artist names - order- and separator-agnostic.
-
-    Accepts Fluncle's list or Rekordbox's single string ("A, B" / "A & B"). Drops
-    `feat.` credits so a Rekordbox "A feat. B" matches a Fluncle ["A"].
-    """
     if isinstance(artists, (list, tuple)):
         raw = ", ".join(str(a) for a in artists)
     else:
@@ -241,22 +121,6 @@ def _normalize_artists(artists: object) -> frozenset[str]:
 
 
 def _canonicalize_descriptor(descriptor: str) -> str:
-    """One spelling for one version.
-
-    Two platforms name the SAME version two ways, and an opaque descriptor makes those
-    permanently un-anchorable - so once a descriptor IS the identity, fold its synonym
-    spellings together:
-      - a token synonym (_DESCRIPTOR_TOKEN_SYNONYMS): `rmx` -> `remix`;
-      - a redundant trailing `mix` after a version word: `instrumental mix` -> `instrumental`,
-        `dub mix` -> `dub` (the `mix` adds nothing the preceding word did not already say).
-
-    Runs LAST, on a descriptor _split_title has already accepted - so the _NEUTRAL_DESCRIPTORS
-    check still reads the raw folded spelling and "Original Mix" keeps folding to the original
-    rather than becoming a distinguishing "original". A bare `mix` is left alone (dropping it
-    would empty the descriptor), and a non-version word before the `mix` is left alone too
-    ("dj mix" stays). Mirrors canonicalizeDescriptor in the TS port
-    (apps/web/src/lib/server/track-match.ts) - keep the two in lockstep.
-    """
     if not descriptor:
         return ""
 
@@ -269,13 +133,9 @@ def _canonicalize_descriptor(descriptor: str) -> str:
 
 
 def _split_title(title: str) -> tuple[str, str]:
-    """(base_title, descriptor) - the base with feat./mix suffixes removed, plus the
-    distinguishing version descriptor ("" for the original), canonicalized to one
-    spelling by _canonicalize_descriptor."""
     working = str(title or "")
     descriptor = ""
 
-    # Trailing parenthetical / bracket groups, right to left.
     for match in reversed(list(re.finditer(r"[\(\[]([^\)\]]*)[\)\]]", working))):
         inner = match.group(1)
         folded_inner = _fold(inner)
@@ -284,7 +144,6 @@ def _split_title(title: str) -> tuple[str, str]:
             working = working[: match.start()] + working[match.end():]
             continue
 
-        # A feat. credit in the title is not a version - drop it from the base.
         if re.match(r"^(?:feat|ft|featuring)\b", folded_inner):
             working = working[: match.start()] + working[match.end():]
             continue
@@ -296,11 +155,8 @@ def _split_title(title: str) -> tuple[str, str]:
                 descriptor = folded_inner
             working = working[: match.start()] + working[match.end():]
         else:
-            # A non-version parenthetical (a subtitle) - drop it from the base but
-            # keep it non-distinguishing so a stored/absent subtitle still matches.
             working = working[: match.start()] + working[match.end():]
 
-    # A dash-suffixed version: "Song - Calibre Remix".
     dash = re.search(r"\s[-–—]\s(.+)$", working)
 
     if dash:
@@ -312,14 +168,9 @@ def _split_title(title: str) -> tuple[str, str]:
                 descriptor = folded_suffix
             working = working[: dash.start()]
 
-    # Drop an inline feat. from the base too.
     working = _FEAT_INLINE.sub("", working)
     base = _fold(working)
 
-    # A BARE trailing strong version word ("Paint It Black VIP") is the same version the
-    # parenthesized spelling names - fold it into the descriptor so the two forms share a
-    # key. Only when no descriptor was found yet, and only when a non-empty base remains
-    # (a title that IS just "VIP" stays a title).
     if not descriptor:
         tokens = base.split(" ")
 
@@ -331,29 +182,18 @@ def _split_title(title: str) -> tuple[str, str]:
 
 
 def match_key(artists: object, title: str) -> tuple[frozenset[str], str, str]:
-    """The identity two rows must share to be the same recording:
-    (artist set, base title, version descriptor). Pure + deterministic."""
     base, descriptor = _split_title(title)
     return (_normalize_artists(artists), base, descriptor)
 
 
-# ---------------------------------------------------------------------------
-# The diff rules (PURE - the unit-tested core).
-# ---------------------------------------------------------------------------
-
-# A stored BPM within this of the Rekordbox BPM is just rounding: left alone. A
-# bigger delta means the DSP value is stale-kept or the capture is suspect - propose.
 BPM_TOLERANCE = 0.5
 
-# The provenance an agent (and this sync) must never overwrite. `operator` is a
-# hand-graded value; the sync skips it. `rekordbox` is already ours (no re-stamp).
 _OPERATOR_SOURCE = "operator"
 _REKORDBOX_SOURCE = "rekordbox"
 
 
 @dataclass
 class RekordboxRow:
-    """One Rekordbox content row: its identity fields + graded key/BPM."""
 
     artist: str
     title: str
@@ -368,18 +208,16 @@ class RekordboxRow:
 
 @dataclass
 class Proposal:
-    """A finding to update, carrying whichever of key/bpm changed (never neither)."""
 
     track_id: str
     artist: str
     title: str
     stored_key: str | None
     stored_bpm: float | None
-    # The value to write + why, set only for the field(s) that changed.
     key: str | None = None
-    key_reason: str | None = None  # "differ" | "stamp"
+    key_reason: str | None = None
     bpm: float | None = None
-    bpm_reason: str | None = None  # "fill" | "delta"
+    bpm_reason: str | None = None
 
     def as_dict(self) -> dict:
         return {
@@ -397,12 +235,11 @@ class Proposal:
 
 @dataclass
 class Ambiguous:
-    """A finding whose Rekordbox matches disagree - skipped, listed for the operator."""
 
     track_id: str
     artist: str
     title: str
-    field: str  # "key" | "bpm"
+    field: str
     detail: str
 
     def as_dict(self) -> dict:
@@ -431,7 +268,6 @@ class DiffResult:
 
 
 def build_index(rekordbox_rows: list[RekordboxRow]) -> dict[tuple, list[RekordboxRow]]:
-    """Group Rekordbox rows by their match identity for O(1) finding lookup."""
     index: dict[tuple, list[RekordboxRow]] = {}
 
     for row in rekordbox_rows:
@@ -458,12 +294,6 @@ def compute_diff(
     fluncle_tracks: list[dict],
     rekordbox_rows: list[RekordboxRow],
 ) -> DiffResult:
-    """Pair each Fluncle finding with its Rekordbox grade and apply the ratified rules.
-
-    PURE + deterministic (the unit-tested core). Emits a Proposal for every finding
-    that needs a key and/or BPM write, an Ambiguous entry for every finding whose
-    Rekordbox copies disagree, and running counts. See the module docstring.
-    """
     index = build_index(rekordbox_rows)
     result = DiffResult()
 
@@ -494,9 +324,8 @@ def compute_diff(
         )
         touched_operator = False
 
-        # ----- KEY -----
         if key_source == _OPERATOR_SOURCE:
-            touched_operator = True  # a hand-graded key always wins - never touch it.
+            touched_operator = True
         else:
             distinct = _distinct_keys(candidates)
 
@@ -511,12 +340,9 @@ def compute_diff(
                     proposal.key = rb_key
                     proposal.key_reason = "differ"
                 elif key_source != _REKORDBOX_SOURCE:
-                    # Matches, but not yet stamped `rekordbox` - a protective stamp so a
-                    # later DSP pass can't downgrade it (the value written == the stored).
                     proposal.key = rb_key
                     proposal.key_reason = "stamp"
 
-        # ----- BPM -----
         if bpm_source == _OPERATOR_SOURCE:
             touched_operator = True
         else:
@@ -549,14 +375,8 @@ def compute_diff(
 
 
 def over_fuse(proposals: list[Proposal], max_writes: int) -> bool:
-    """The write-count FUSE: a blown join / mass re-grade must fail loudly, not
-    half-apply. One update call per proposed finding is the blast-radius unit."""
     return len(proposals) > max_writes
 
-
-# ---------------------------------------------------------------------------
-# Rekordbox read (impure; pyrekordbox lazily imported so the tests stay dep-free).
-# ---------------------------------------------------------------------------
 
 
 def die(message: str, hint: str | None = None) -> None:
@@ -594,8 +414,6 @@ def open_db(db_path: str | None):
 
 
 def _normalize_bpm(raw: object) -> float | None:
-    """Rekordbox `DjmdContent.BPM` -> a human float. It stores BPM x100 (17400 =
-    174.00 BPM); normalize back so it lines up with Fluncle's `tracks.bpm`. 0 -> None."""
     if not raw:
         return None
 
@@ -604,7 +422,6 @@ def _normalize_bpm(raw: object) -> float | None:
 
 
 def read_rekordbox_rows(db) -> list[RekordboxRow]:
-    """Every non-deleted Rekordbox content row carrying a key or a BPM, normalized."""
     rows: list[RekordboxRow] = []
 
     for content in db.get_content():
@@ -635,19 +452,6 @@ def read_rekordbox_rows(db) -> list[RekordboxRow]:
 
 
 def fetch_fluncle_archive(fluncle_bin: str) -> list[dict]:
-    """The ENTIRE findings archive via `admin tracks list --all --json`.
-
-    `--all` pages the whole catalogue via the cursor chain, past the per-request
-    100-row cap - so an archive larger than 100 is never silently cut (the sync must
-    see EVERY finding to propose protective stamps + BPM diffs, not just the missing-
-    key tail). The admin path does NOT strip `keySource`/`bpmSource`, so the diff
-    rules can read the provenance.
-
-    The CLI's JSON stdout is written to a temp FILE, not captured through a pipe: an
-    older `fluncle` binary truncates large stdout at the ~64KB OS pipe buffer when it
-    exits (a Bun stdout-flush-on-exit bug fixed in 0.91.0). A regular file has no such
-    cap, so the full archive always lands regardless of CLI version.
-    """
     cmd = [fluncle_bin, "admin", "tracks", "list", "--all", "--json"]
 
     with tempfile.TemporaryFile("w+b") as out:
@@ -670,10 +474,6 @@ def fetch_fluncle_archive(fluncle_bin: str) -> list[dict]:
 
 
 def apply_proposal(fluncle_bin: str, proposal: Proposal) -> tuple[bool, str]:
-    """Write one finding's changed key/BPM via the CLI's authenticated admin update.
-
-    A SINGLE `update` call carries whichever fields changed, each stamped with its
-    `rekordbox` source so the server hierarchy guard protects it. (ok, detail)."""
     cmd = [fluncle_bin, "admin", "tracks", "update", proposal.track_id]
 
     if proposal.key is not None:
@@ -689,10 +489,6 @@ def apply_proposal(fluncle_bin: str, proposal: Proposal) -> tuple[bool, str]:
 
     return True, result.stdout.strip()
 
-
-# ---------------------------------------------------------------------------
-# Output.
-# ---------------------------------------------------------------------------
 
 
 def _key_cell(p: Proposal) -> str:
@@ -762,16 +558,8 @@ def print_human(result: DiffResult, apply: bool, applied: list[dict], rb_count: 
         print("\nDRY RUN - nothing written. Re-run with --apply to write the proposals above.")
 
 
-# ---------------------------------------------------------------------------
-# Self-test (a pure-rule check runnable without pyrekordbox or the CLI).
-# ---------------------------------------------------------------------------
-
 
 def _self_test() -> int:
-    """A dependency-free smoke over the diff rules; mirrors test_sync_rules.py.
-
-    Returns a process exit code so `--self-test` doubles as CI when pytest isn't
-    handy. The full parametrized suite lives in scripts/test_sync_rules.py."""
     failures: list[str] = []
 
     def check(name: str, cond: bool) -> None:
@@ -784,7 +572,6 @@ def _self_test() -> int:
     def one(track, rows):
         return compute_diff([track], rows)
 
-    # operator key is never touched.
     r = one(
         {"trackId": "t", "title": "Song", "artists": ["A"], "key": "A minor",
          "keySource": "operator", "bpm": None, "bpmSource": None},
@@ -793,7 +580,6 @@ def _self_test() -> int:
     check("operator key skipped", all(p.key is None for p in r.proposals))
     check("operator key still fills bpm", any(p.bpm == 174.0 for p in r.proposals))
 
-    # protective stamp: matches but source not rekordbox.
     r = one(
         {"trackId": "t", "title": "Song", "artists": ["A"], "key": "A minor",
          "keySource": "dsp", "bpm": 174.0, "bpmSource": "dsp"},
@@ -801,7 +587,6 @@ def _self_test() -> int:
     )
     check("protective stamp", len(r.proposals) == 1 and r.proposals[0].key_reason == "stamp")
 
-    # already rekordbox + matching -> no proposal.
     r = one(
         {"trackId": "t", "title": "Song", "artists": ["A"], "key": "A minor",
          "keySource": "rekordbox", "bpm": 174.0, "bpmSource": "rekordbox"},
@@ -809,7 +594,6 @@ def _self_test() -> int:
     )
     check("in-sync no-op", not r.proposals and r.stats.unchanged == 1)
 
-    # bpm fills only on null or big delta.
     r = one(
         {"trackId": "t", "title": "Song", "artists": ["A"], "key": None,
          "keySource": None, "bpm": None, "bpmSource": None},
@@ -831,7 +615,6 @@ def _self_test() -> int:
     )
     check("bpm delta proposes", any(p.bpm == 174.0 for p in r.proposals))
 
-    # ambiguous rekordbox key -> skipped + listed.
     r = one(
         {"trackId": "t", "title": "Song", "artists": ["A"], "key": None,
          "keySource": None, "bpm": None, "bpmSource": None},
@@ -839,7 +622,6 @@ def _self_test() -> int:
     )
     check("ambiguous key skipped", not r.proposals and any(a.field == "key" for a in r.ambiguous))
 
-    # max-writes fuse.
     props = [Proposal("t1", "", "", None, None, key="A minor", key_reason="differ")]
     check("under fuse", not over_fuse(props, 20))
     check("over fuse", over_fuse(props * 21, 20))
@@ -877,14 +659,13 @@ def main() -> None:
     if args.self_test:
         raise SystemExit(_self_test())
 
-    apply = args.apply  # dry-run is the default; --apply is the only way to write.
+    apply = args.apply
 
     fluncle_tracks = fetch_fluncle_archive(args.fluncle_bin)
     db = open_db(args.db)
     rekordbox_rows = read_rekordbox_rows(db)
     result = compute_diff(fluncle_tracks, rekordbox_rows)
 
-    # The FUSE: a blown join / mass re-grade must fail loudly, never half-apply.
     if over_fuse(result.proposals, args.max_writes):
         message = (
             f"{len(result.proposals)} proposed writes exceed --max-writes {args.max_writes}: "

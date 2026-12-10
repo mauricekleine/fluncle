@@ -1,10 +1,3 @@
-"""Offline tests for apply-rulings.py's plan building and its --dry-run call plan.
-
-No credentials, no network: --dry-run reads a fixture standing in for the server's undecided
-list and prints the HTTP calls it WOULD make. Run with:
-  uv run --with pytest pytest packages/skills/fluncle-label-triage/scripts/tests/
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -93,8 +86,6 @@ def live_fixture():
     }
 
 
-# ── plan building ───────────────────────────────────────────────────────────────────────────
-
 
 def test_plan_covers_the_three_writing_buckets_and_never_unclear():
     plan, _ = apply_rulings.build_plan(triage_fixture())
@@ -103,7 +94,6 @@ def test_plan_covers_the_three_writing_buckets_and_never_unclear():
     assert set(by_slug) == {"gutterfunk", "plain-dnb", "yuku", "big-major"}
     assert by_slug["gutterfunk"]["seedState"] == "enabled"
     assert by_slug["big-major"]["seedState"] == "disabled"
-    # dnb_partial keeps the label exactly as it is; only its rules are written.
     assert by_slug["yuku"]["seedState"] is None
     assert by_slug["yuku"]["rules"] == [
         {"artistMbid": MBID_B, "artistName": "Ourman", "verdict": "allow"}
@@ -128,7 +118,6 @@ def test_a_verdict_may_only_carry_its_own_rule_verdict():
 
 
 def test_the_global_only_unlisted_verdict_never_reaches_a_label_put():
-    """`unlisted` is a VISIBILITY ruling, global-only. A round may never write one per label."""
     staged = triage_fixture()
     staged["dnb_partial"][0]["rules"] = [rule(mbid=MBID_B, name="Ourman", verdict="unlisted")]
     plan, notes = apply_rulings.build_plan(staged)
@@ -168,7 +157,6 @@ def test_a_global_suggestion_is_reported_and_never_applied():
 
 
 def test_a_rules_free_round_plans_exactly_as_it_always_did():
-    """Backward compatibility: the pre-rules staged shape produces the same two-bucket plan."""
     staged = {
         "dnb": [{"slug": "a", "name": "A"}],
         "not_dnb": [{"slug": "b", "name": "B"}],
@@ -182,8 +170,6 @@ def test_a_rules_free_round_plans_exactly_as_it_always_did():
     ]
     assert notes == []
 
-
-# ── the dry-run call plan ───────────────────────────────────────────────────────────────────
 
 
 def run_dry(tmp_path, mode="apply", triage=None, live=None, extra=()):
@@ -208,7 +194,6 @@ def test_dry_run_apply_prints_every_planned_call(tmp_path):
     assert "WOULD PATCH /api/v1/admin/labels/lbl_major" in out
     assert "WOULD PUT /api/v1/admin/labels/lbl_yuku/artists" in out
     assert out.count('"source": "triage"') == 2
-    # dnb_partial never touches the seed state, and unclear is never written at all.
     assert "WOULD PATCH /api/v1/admin/labels/lbl_yuku" not in out
     assert "lbl_held" not in out
     assert "DONE ok=4 fail=0" in out
@@ -371,8 +356,6 @@ def test_rescope_reports_stamp_failures_separately_and_fails_the_run(
     assert not (tmp_path / "rescope-drift.json").exists()
 
 
-# ── the ratification page ───────────────────────────────────────────────────────────────────
-
 
 def test_the_page_leads_with_the_rule_proposals_and_flags_the_inert_one():
     page = render_ratification.render(triage_fixture())
@@ -380,7 +363,6 @@ def test_the_page_leads_with_the_rule_proposals_and_flags_the_inert_one():
     assert page.index("Artist rules") < page.index("Enable")
     assert "Jus Now" in page and MBID_A in page
     assert "inert — will be dropped" in page
-    # A label with no rules still renders, in its plain bucket.
     assert "Plain DnB" in page
 
 
