@@ -3,7 +3,7 @@ import { liveSurfaces } from "@fluncle/registry";
 import { tool } from "ai";
 import { type z } from "zod";
 import { logPageUrl } from "../../fluncle-links";
-import { isLogId, isMixtapeLogId } from "../../log-id";
+import { isLogId, isMixtapeLogId } from "@fluncle/contracts/log-id";
 import { MAX_SET_LENGTH, mixReasonLabel, serializeSet, setToken } from "../../mix-set";
 import { type MixtapeDTO, mixtapeDisplayTitle } from "../../mixtapes";
 import { albumSlug, getAlbumBySlug, listAlbumsBrowsePage } from "../albums";

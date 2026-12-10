@@ -50,7 +50,7 @@ import {
   MixableOrderError,
   searchTracks,
 } from "../tracks";
-import { isLogId } from "../../log-id";
+import { isLogId } from "@fluncle/contracts/log-id";
 import { type VideoArtifact, artifactByField, readRenderManifestStamps } from "../video-bundle";
 import { type Implementer, parseLimit, requireTrack, toFault } from "./_shared";
 
