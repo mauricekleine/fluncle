@@ -501,7 +501,7 @@ const CrawlPhaseInputSchema = z.discriminatedUnion("phase", [
 const CrawlPhaseOutputSchema = z.discriminatedUnion("phase", [
   z.object({
     initialization: CrawlPhaseInitializationSchema,
-    kind: z.enum(["initialized", "unavailable"]),
+    kind: z.literal("initialized"),
     ok: z.literal(true),
     phase: z.literal("initialize"),
   }),
@@ -520,7 +520,7 @@ const CrawlPhaseOutputSchema = z.discriminatedUnion("phase", [
         }),
       )
       .max(MAX_CRAWL_PREPARE_LIMIT),
-    kind: z.enum(["drained", "prepared", "unavailable"]),
+    kind: z.enum(["drained", "prepared"]),
     ok: z.literal(true),
     phase: z.literal("prepare"),
     storableReady: z.boolean().nullable().optional(),

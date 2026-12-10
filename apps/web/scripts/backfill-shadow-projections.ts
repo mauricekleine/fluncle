@@ -6,7 +6,6 @@ import {
   fanOutCrawlProjectionRepairs,
   rebuildCrawlDueWork,
   repairCrawlDueNodes,
-  shadowCrawlDueWork,
   type CrawlDueClient,
 } from "../src/lib/server/crawl-due-work";
 import { loadLocalEnv, readEnv } from "../src/lib/server/env";
@@ -83,13 +82,10 @@ export async function backfillShadowProjections(
   }
   const crawl = repairLimit > 0 ? await auditCrawlDueWork(client) : crawlAudit;
   const finalPublicAudit = repairLimit > 0 ? await auditPublicProjections(client) : publicAudit;
-  const [crawlShadow, publicShadow] = await Promise.all([
-    shadowCrawlDueWork(client, { limit }),
-    shadowPublicProjections(client),
-  ]);
+  const publicShadow = await shadowPublicProjections(client);
   return {
     artistMatched: finalPublicAudit.artistMatched && publicShadow.qualifiedArtistsMatched,
-    crawlMatched: crawl.matched && crawlShadow.matched,
+    crawlMatched: crawl.matched,
     publicAggregatesMatched:
       finalPublicAudit.aggregatesMatched &&
       publicShadow.aggregateBucketsMatched &&
@@ -99,7 +95,7 @@ export async function backfillShadowProjections(
     rebuilt,
     repaired,
     scheduled,
-    shadowMatched: crawlShadow.matched && publicShadow.matched,
+    shadowMatched: publicShadow.matched,
   };
 }
 

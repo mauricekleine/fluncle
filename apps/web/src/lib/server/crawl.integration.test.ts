@@ -1,3 +1,4 @@
+import { writeCrawlFixture } from "./integration-db";
 import { type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -305,7 +306,7 @@ async function seedFrontierNode(node: {
   source?: "fluncle" | "musicbrainz";
   state?: "done" | "failed" | "pending" | "skipped";
 }): Promise<void> {
-  await db.execute({
+  await writeCrawlFixture(db, {
     args: [
       node.id,
       node.kind,
@@ -438,7 +439,7 @@ describe("the catalogue crawler", () => {
     const first = await drain();
     expect(first.tracksWritten).toBe(2);
 
-    await db.execute("update crawl_frontier set state = 'pending', cursor = 0");
+    await writeCrawlFixture(db, "update crawl_frontier set state = 'pending', cursor = 0");
 
     const second = await drain();
 
@@ -1300,7 +1301,7 @@ describe("the allowed-artist re-arm", () => {
       labelSlug: "old-provenance",
       state: "failed",
     });
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [NOW],
       sql: `update crawl_frontier
             set cursor = 73, failures = 2, attempted_at = ?,
@@ -1409,7 +1410,7 @@ describe("the allowed-artist re-arm", () => {
         state: "done",
       });
     }
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [before],
       sql: "update crawl_frontier set done_at = ? where state = 'done'",
     });
@@ -1461,7 +1462,7 @@ describe("the allowed-artist re-arm", () => {
       labelSlug: null,
       state: "done",
     });
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [before],
       sql: "update crawl_frontier set done_at = ? where state = 'done'",
     });
@@ -1524,7 +1525,7 @@ describe("the allowed-artist re-arm", () => {
       labelSlug: "old-provenance",
       state: "done",
     });
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [before],
       sql: "update crawl_frontier set done_at = ? where state = 'done'",
     });
@@ -1582,7 +1583,7 @@ describe("the allowed-artist re-arm", () => {
       labelSlug: "medschool",
       state: "done",
     });
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [before],
       sql: `update crawl_frontier set done_at = ?
         where id = 'musicbrainz:artist:artist-skipped-replay'`,
@@ -1596,9 +1597,12 @@ describe("the allowed-artist re-arm", () => {
       labelSlug: "medschool",
       state: "skipped",
     });
-    await db.execute(`update crawl_frontier
+    await writeCrawlFixture(
+      db,
+      `update crawl_frontier
       set release_label_slug = 'anjunabeats', note = 'disabled own label at terminal hop'
-      where id = 'musicbrainz:release:release-skipped-replay'`);
+      where id = 'musicbrainz:release:release-skipped-replay'`,
+    );
     vi.stubGlobal(
       "fetch",
       vi.fn(() =>
@@ -1854,7 +1858,7 @@ describe("the scoped label re-arm — a widened ruling replays refused releases"
     const tracks = await db.execute("select count(*) as n from tracks");
     expect(Number(tracks.rows[0]?.n)).toBe(0);
 
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [BEFORE_SCOPE, SCOPED_LABEL_NODE, SCOPED_RELEASE_NODE],
       sql: `update crawl_frontier set done_at = ? where id in (?, ?)`,
     });
@@ -1935,7 +1939,7 @@ describe("the scoped label re-arm — a widened ruling replays refused releases"
   it("the re-arm resets hop and label_slug so revived nodes are picked", async () => {
     const { crawlCatalogue } = await import("./crawl");
     await prepareRefusedRelease();
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [SCOPED_RELEASE_NODE],
       sql: `update crawl_frontier set hop = 2, label_slug = 'old-disabled-provenance' where id = ?`,
     });
@@ -1997,7 +2001,7 @@ describe("the scoped label re-arm — a widened ruling replays refused releases"
         state: "done",
       });
     }
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [BEFORE_SCOPE],
       sql: "update crawl_frontier set done_at = ? where state = 'done'",
     });
@@ -2051,7 +2055,7 @@ describe("the scoped label re-arm — a widened ruling replays refused releases"
     expect(paginating.rows[0]?.done_at).toBe(BEFORE_SCOPE);
     expect(paginating.rows[0]?.state).toBe("pending");
 
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [BEFORE_SCOPE],
       sql: `update crawl_frontier
             set state = 'done', done_at = ?
@@ -2127,7 +2131,8 @@ describe("the frontier drain — releases never starve behind a discovery wave",
       kind: "release",
       labelSlug: "anjunabeats",
     });
-    await db.execute(
+    await writeCrawlFixture(
+      db,
       `update crawl_frontier
        set parent_id = 'musicbrainz:artist:artist-allowed-order'
        where id = 'mb:release:allowed-subtree-second'`,
@@ -2272,13 +2277,13 @@ describe("the frontier drain — releases never starve behind a discovery wave",
     const newer = new Date().toISOString();
 
     for (let i = 0; i < 6; i += 1) {
-      await db.execute({
+      await writeCrawlFixture(db, {
         args: [`mb:artist:starver-${i}`, `starver-${i}`, old, old],
         sql: `insert into crawl_frontier (id, kind, source, external_id, hop, parent_id, label_slug, created_at, updated_at)
               values (?, 'artist', 'musicbrainz', ?, 1, null, 'medschool', ?, ?)`,
       });
     }
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [`mb:release:${SEED_RELEASE}`, SEED_RELEASE, newer, newer],
       sql: `insert into crawl_frontier (id, kind, source, external_id, hop, parent_id, label_slug, created_at, updated_at)
             values (?, 'release', 'musicbrainz', ?, 2, null, 'medschool', ?, ?)`,
@@ -2342,7 +2347,7 @@ describe("the seed re-arm (release freshness) — an enabled label is a subscrip
   async function ageSeedLabelNodes(): Promise<void> {
     const old = drainedBeforeLastPass();
 
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [old],
       sql: `update crawl_frontier set done_at = ?
             where kind = 'label' and source = 'musicbrainz' and state = 'done'`,
@@ -2401,7 +2406,7 @@ describe("the seed re-arm (release freshness) — an enabled label is a subscrip
     await db.execute("update labels set seed_state = 'disabled'");
     const old = drainedBeforeLastPass();
 
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: ["musicbrainz:label:mb-anjuna", "mb-anjuna", old, old, old],
       sql: `insert into crawl_frontier
               (id, kind, source, external_id, hop, parent_id, label_slug, state, done_at, created_at, updated_at)
@@ -2409,7 +2414,7 @@ describe("the seed re-arm (release freshness) — an enabled label is a subscrip
     });
 
     await db.execute("update labels set seed_state = 'enabled' where slug = 'medschool'");
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: ["musicbrainz:label:mb-failed", "mb-failed", old, old, old],
       sql: `insert into crawl_frontier
               (id, kind, source, external_id, hop, parent_id, label_slug, state, failures, done_at, created_at, updated_at)
@@ -2441,7 +2446,7 @@ describe("the seed re-arm (release freshness) — an enabled label is a subscrip
       const slug = `cohort-${String(i).padStart(2, "0")}`;
 
       await seedLabel(`Cohort ${i}`, slug, "enabled");
-      await db.execute({
+      await writeCrawlFixture(db, {
         args: [`musicbrainz:label:mb-${slug}`, `mb-${slug}`, slug, old, old, old],
         sql: `insert into crawl_frontier
                 (id, kind, source, external_id, hop, parent_id, label_slug, state, done_at, created_at, updated_at)
@@ -2462,7 +2467,7 @@ describe("the seed re-arm (release freshness) — an enabled label is a subscrip
     const MB_NODE = `musicbrainz:label:${LABEL_MBID}`;
 
     async function drainedAt(doneAt: string): Promise<void> {
-      await db.execute({
+      await writeCrawlFixture(db, {
         args: [doneAt, doneAt, MB_NODE],
         sql: `update crawl_frontier set state = 'done', cursor = 0, done_at = ?, updated_at = ?
               where id = ?`,
@@ -2624,7 +2629,7 @@ describe("the namesake seal — the ruled mb_label_id is the resolver's authorit
     const old = drainedBeforeLastPass();
 
     const plantNode = async (slug: string, mbid: string): Promise<void> => {
-      await db.execute({
+      await writeCrawlFixture(db, {
         args: [`musicbrainz:label:${mbid}`, mbid, slug, old, old, old],
         sql: `insert into crawl_frontier
                 (id, kind, source, external_id, hop, parent_id, label_slug, state, done_at, created_at, updated_at)
@@ -2806,7 +2811,7 @@ describe("the tail-first re-arm — a subscription reads only the NEW end of the
   }
 
   async function planDrainedLabel(knownCount: number): Promise<void> {
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [MB_LABEL_NODE, LABEL_MBID, "medschool", AGED, AGED, AGED],
       sql: `insert into crawl_frontier
               (id, kind, source, external_id, hop, parent_id, label_slug, state, cursor, done_at, created_at, updated_at)
@@ -2815,7 +2820,7 @@ describe("the tail-first re-arm — a subscription reads only the NEW end of the
 
     for (let i = 0; i < knownCount; i += 1) {
       const id = releaseId(i);
-      await db.execute({
+      await writeCrawlFixture(db, {
         args: [`musicbrainz:release:${id}`, id, "medschool", AGED, AGED, AGED],
         sql: `insert into crawl_frontier
                 (id, kind, source, external_id, hop, parent_id, label_slug, state, cursor, done_at, created_at, updated_at)
@@ -2923,7 +2928,7 @@ describe("the tail-first re-arm — a subscription reads only the NEW end of the
     await db.execute("update labels set seed_state = 'disabled'");
     const all = Array.from({ length: 250 }, (_, i) => releaseId(i));
     stubPaginated(() => ({ count: all.length, ids: all }));
-    await db.execute({
+    await writeCrawlFixture(db, {
       args: [MB_LABEL_NODE, LABEL_MBID, "medschool", NOW, NOW],
       sql: `insert into crawl_frontier
               (id, kind, source, external_id, hop, parent_id, label_slug, state, cursor, created_at, updated_at)
@@ -2938,10 +2943,5 @@ describe("the tail-first re-arm — a subscription reads only the NEW end of the
     );
     expect(node.rows[0]?.state).toBe("pending");
     expect(Number(node.rows[0]?.cursor)).toBe(100);
-  });
-
-  it("keeps the allowed-artist tail on its own DAILY cadence, not the labels' schedule", async () => {
-    const { ALLOWED_ARTIST_REARM_AFTER_DAYS } = await import("./crawl");
-    expect(ALLOWED_ARTIST_REARM_AFTER_DAYS).toBe(1);
   });
 });

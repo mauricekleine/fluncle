@@ -84,20 +84,21 @@ export const DOMINANT_REGRESSION_INVENTORY = freezeInventory([
   {
     compatibility: {
       description:
-        "The crawl due-work cutover is default-off; the old source selector remains the rollback path.",
+        "Crawl claims retain storable-first release slots and fill the remaining slots in general frontier order.",
       source: {
         file: "apps/web/src/lib/server/crawl-cutover.ts",
-        marker: "CRAWL_DUE_CUTOVER_ENABLED_KEY",
+        marker: "claimCrawlFrontierRows",
       },
       test: {
         file: "apps/web/src/lib/server/crawl-cutover.integration.test.ts",
-        marker: "is default-off, exact-literal-true, and fail-closed on a settings read error",
+        marker:
+          "claims the two maintained lanes and hydrates only claimed PKs in claim_position order",
       },
     },
     finalImplementation: [
       {
-        file: "apps/web/src/lib/server/crawl.ts",
-        marker: "rearmStaleAllowedArtists",
+        file: "apps/web/src/lib/server/crawl-due-work.ts",
+        marker: "promoteCrawlDueWork",
       },
       {
         file: "apps/web/src/lib/server/crawl-cutover.ts",

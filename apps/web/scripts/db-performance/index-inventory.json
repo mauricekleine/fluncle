@@ -1408,18 +1408,14 @@
         "coordinates": [
           {
             "file": "apps/web/src/lib/server/crawl-due-work.ts",
-            "marker": "crawlReleaseReadyQuery"
-          },
-          {
-            "file": "apps/web/src/lib/server/crawl-due-work.ts",
-            "marker": "readProjectedCrawlSelection"
+            "marker": "crawlClaimStatement"
           },
           {
             "file": "apps/web/src/lib/server/crawl.ts",
             "marker": "getCrawlStatus"
           }
         ],
-        "query": "crawlReleaseReadyQuery selects CRAWL_DUE_COLUMNS from ready release rows, explicitly INDEXED BY crawl_due_work_release_ready_idx, ordered by storable_rank, hop, demand_rank, created_at, node_id and bounded by limit. getCrawlStatus counts the same indexed slice narrowed to storable_rank = 0, an equality range on the index's leading columns rather than a row read, reported as storablePending."
+        "query": "The release lane in crawlClaimStatement seeks the storable-first ready index before filling the general lane. getCrawlStatus counts the same indexed slice narrowed to storable_rank = 0, an equality range on the index's leading columns rather than a row read, reported as storablePending."
       },
       "knownContractMappings": ["projection.crawl-two-lane-claim"],
       "structuralRationale": "Keeps the reserved storable-release lane ordered without a growing-table scan or temporary sort. The 1x and 2x unforced real-consumer plans choose this index too, so removing only the production lock is proposed as a separate code change.",
@@ -1430,7 +1426,7 @@
           "consumer": [
             {
               "file": "apps/web/src/lib/server/crawl-due-work.ts",
-              "marker": "crawlReleaseReadyQuery"
+              "marker": "crawlClaimStatement"
             }
           ]
         }
@@ -1446,14 +1442,10 @@
         "coordinates": [
           {
             "file": "apps/web/src/lib/server/crawl-due-work.ts",
-            "marker": "crawlGeneralReadyQuery"
-          },
-          {
-            "file": "apps/web/src/lib/server/crawl-due-work.ts",
-            "marker": "readProjectedCrawlSelection"
+            "marker": "crawlClaimStatement"
           }
         ],
-        "query": "crawlGeneralReadyQuery selects CRAWL_DUE_COLUMNS from ready rows, can exclude the release lane's explicit node-id set, explicitly INDEXED BY crawl_due_work_ready_idx, orders hop, demand_rank, created_at, node_id and applies a limit."
+        "query": "The general lane in crawlClaimStatement seeks the ready index in breadth-first order, excludes IDs reserved by the release lane, and takes the remaining slots."
       },
       "knownContractMappings": [
         "projection.crawl-two-lane-claim",
@@ -1467,7 +1459,7 @@
           "consumer": [
             {
               "file": "apps/web/src/lib/server/crawl-due-work.ts",
-              "marker": "crawlGeneralReadyQuery"
+              "marker": "crawlClaimStatement"
             }
           ]
         }

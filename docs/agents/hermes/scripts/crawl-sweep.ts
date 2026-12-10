@@ -46,7 +46,7 @@ function sleepSync(ms: number): void {
 
 type JsonObject = Record<string, unknown>;
 type PhaseEnvelope = JsonObject & {
-  kind?: "initialized" | "unavailable";
+  kind?: "initialized";
   ok?: boolean;
   phase?: string;
 };
@@ -61,7 +61,7 @@ type PrepareEnvelope = Omit<PhaseEnvelope, "kind"> & {
     nodeKind?: "artist" | "label" | "release";
     preparedToken: string;
   }[];
-  kind?: "drained" | "prepared" | "unavailable";
+  kind?: "drained" | "prepared";
 };
 type FetchEnvelope = PhaseEnvelope & {
   commitToken?: string;
@@ -1022,13 +1022,6 @@ export async function main(): Promise<void> {
     }
     if (initialized.ok !== true || initialized.phase !== "initialize") {
       throw new Error("crawl initialization returned an invalid phase envelope");
-    }
-    if (initialized.kind === "unavailable") {
-      summary.admissionOutcome = "cutover-disabled";
-      summary.gateState = "disabled";
-      summary.reason = "crawl_due_cutover_disabled";
-      finishSummary(summary);
-      return;
     }
     if (initialized.kind !== "initialized") {
       throw new Error(`crawl initialization is ${initialized.kind ?? "invalid"}`);

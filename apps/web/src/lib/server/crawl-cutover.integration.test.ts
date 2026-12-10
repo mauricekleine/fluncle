@@ -18,9 +18,7 @@ import { rebuildCrawlDueWork } from "./crawl-due-work";
 import {
   CRAWL_CLAIM_REPAIR_DRAIN_BUDGET,
   CRAWL_CLAIM_SOURCE_MARKER_DRAIN_CAPACITY,
-  CRAWL_DUE_CUTOVER_ENABLED_KEY,
   claimCrawlFrontierRows,
-  isCrawlDueCutoverEnabled,
   settleClaimedCrawlFrontierRow,
   type CrawlClaimRepairDrainBudget,
 } from "./crawl-cutover";
@@ -50,14 +48,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => db.close());
-
-async function setCutover(value: string): Promise<void> {
-  await db.execute({
-    args: [CRAWL_DUE_CUTOVER_ENABLED_KEY, value],
-    sql: `insert into settings (key, value) values (?, ?)
-      on conflict(key) do update set value = excluded.value`,
-  });
-}
 
 async function seedLabel(slug: string, enabled: boolean): Promise<void> {
   await db.execute({
@@ -135,23 +125,6 @@ async function seedAllowedRule(artistMbid: string, rearmedAt: null | string = OL
 }
 
 describe("crawl runtime cutover", () => {
-  it("is default-off, exact-literal-true, and fail-closed on a settings read error", async () => {
-    expect(await isCrawlDueCutoverEnabled()).toBe(false);
-    await setCutover("false");
-    expect(await isCrawlDueCutoverEnabled()).toBe(false);
-    await setCutover("1");
-    expect(await isCrawlDueCutoverEnabled()).toBe(false);
-    await setCutover("true");
-    expect(await isCrawlDueCutoverEnabled()).toBe(true);
-
-    holder.db = {
-      execute: async () => {
-        throw new Error("settings unavailable");
-      },
-    } as unknown as Client;
-    expect(await isCrawlDueCutoverEnabled()).toBe(false);
-  });
-
   it("claims the two maintained lanes and hydrates only claimed PKs in claim_position order", async () => {
     await seedLabel("enabled", true);
     await seedLabel("off", false);
@@ -298,7 +271,6 @@ describe("crawl runtime cutover", () => {
       source: "fluncle",
     });
     await rebuildCrawlDueWork(db, { generation: "crawl-open", limit: 10 });
-    await setCutover("true");
 
     const statements: string[] = [];
     const guarded = {
@@ -334,7 +306,6 @@ describe("crawl runtime cutover", () => {
         where id = 'musicbrainz:artist:stale-allowed'`,
     });
     await rebuildCrawlDueWork(db, { generation: "crawl-stale-rearm", limit: 10 });
-    await setCutover("true");
 
     expect(
       (
@@ -465,7 +436,6 @@ describe("crawl runtime cutover", () => {
   it("drains multiple bounded rule fanouts before claiming", async () => {
     await seedAllowedRule("forward-a", null);
     await seedAllowedRule("forward-b", null);
-    await setCutover("true");
 
     const pass = await crawlCatalogue({ limit: 0 });
     expect(pass.artistsRearmed).toBe(2);
@@ -491,7 +461,6 @@ describe("crawl runtime cutover", () => {
       await seedAllowedRule(`absorb-${index}`, null);
     }
     const ids = await seedRepairableLabel("absorb");
-    await setCutover("true");
 
     const initialization = await initializeCrawlPhase();
     expect(initialization.artistsRearmed).toBe(rules);

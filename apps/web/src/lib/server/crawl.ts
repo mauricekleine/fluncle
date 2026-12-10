@@ -29,7 +29,6 @@ import {
   claimCrawlFrontierRows,
   isClaimedCrawlFrontierRowCurrent,
   isCrawlBoxFetchEnabled,
-  isCrawlDueCutoverEnabled,
   settleClaimedCrawlFrontierRow,
 } from "./crawl-cutover";
 import {
@@ -93,8 +92,6 @@ function descendOffset(cursor: number): number {
   return -cursor - 2;
 }
 
-const MAX_FAILURES = 5;
-
 function throttledSettlement(node: { cursor: number; failures: number }): {
   cursor: number;
   failures: number;
@@ -108,8 +105,6 @@ function throttledSettlement(node: { cursor: number; failures: number }): {
     state: "pending",
   };
 }
-
-export const ALLOWED_ARTIST_REARM_AFTER_DAYS = 1;
 
 export const REARM_BATCH = 10;
 
@@ -140,9 +135,6 @@ if (CRAWL_COMMIT_BATCH_NODE_MARKER_MINT_BOUND >= CRAWL_CLAIM_NODE_MARKER_DRAIN_C
 }
 
 const ARTIST_RULE_MEMO_LIMIT = 10_000;
-
-const RETRY_BASE_MS = 15 * 60 * 1000;
-const RETRY_MAX_MS = 24 * 60 * 60 * 1000;
 
 const VARIOUS_ARTISTS_MBID = "89ad4ac3-39f7-470e-963a-56509c546377";
 
@@ -342,111 +334,6 @@ async function enqueueMany(nodes: readonly EnqueueNode[], client?: CrawlDbClient
   }
   const results = await batchDueWorkMutationGroups(db, groups, MAX_CRAWL_DUE_CHUNK_SIZE);
   return results.reduce((count, group) => count + (group[0]?.rowsAffected ?? 0), 0);
-}
-
-async function settle(
-  id: string,
-  state: CrawlNodeState,
-  patch: { cursor?: number; failures?: number; note?: string } = {},
-  client?: CrawlDbClient,
-): Promise<void> {
-  const db = client ?? (await getDb());
-  const now = new Date().toISOString();
-
-  await db.batch(
-    [
-      {
-        args: [
-          state,
-          state,
-          state === "done" ? now : null,
-          state,
-          patch.cursor ?? 0,
-          patch.failures ?? 0,
-          patch.note ?? null,
-          now,
-          now,
-          id,
-        ],
-        sql: `update crawl_frontier
-              set state = ?,
-                  done_at = case
-                    when ? = 'done' then ?
-                    when ? in ('pending', 'failed') and done_at is not null then done_at
-                    else null
-                  end,
-                  cursor = ?, failures = ?, note = ?,
-                  attempts = attempts + 1, attempted_at = ?, updated_at = ?
-              where id = ?`,
-      },
-      markCrawlNodeRepairStatement(id, `crawl-settle:${crypto.randomUUID()}`, {
-        now,
-        onlyIfPreviousStatementChanged: true,
-      }),
-    ],
-    "write",
-  );
-}
-
-async function pickNodes(limit: number): Promise<FrontierRow[]> {
-  const db = await getDb();
-  const now = Date.now();
-
-  const cutoff = (failures: number): string =>
-    new Date(now - Math.min(RETRY_BASE_MS * 2 ** failures, RETRY_MAX_MS)).toISOString();
-
-  const eligible = `(state = 'pending'
-             or (state = 'failed'
-                 and failures < ?
-                 and attempted_at <= (case failures
-                                        when 1 then ?
-                                        when 2 then ?
-                                        when 3 then ?
-                                        else ? end)))`;
-  const releaseShare = Math.ceil(limit / 2);
-  const cutoffs = [MAX_FAILURES, cutoff(1), cutoff(2), cutoff(3), cutoff(4)];
-
-  const releases = await db.execute({
-    args: [...cutoffs, releaseShare],
-    sql: `select crawl_frontier.id, kind, source, external_id, hop, cursor, failures, label_slug,
-                release_label_slug,
-                crawl_frontier.done_at,
-                case
-                  when provenance_label.seed_state = 'enabled' then 1
-                  when crawl_frontier.parent_id in (
-                    select 'musicbrainz:artist:' || artist_mbid
-                    from artist_rules where verdict = 'allow'
-                  ) then 1
-                  else 0
-                end as is_storable
-          from crawl_frontier
-          left join labels as provenance_label
-            on provenance_label.slug = ${crawlRankLabelSlugSql("crawl_frontier.")}
-          where kind = 'release' and ${eligible}
-          order by is_storable desc, crawl_frontier.hop asc, demand_rank asc,
-                   crawl_frontier.created_at asc, crawl_frontier.id asc
-          limit ?`,
-  });
-  const releaseRows = typedRows<FrontierRow>(releases.rows);
-  const remainder = limit - releaseRows.length;
-
-  if (remainder <= 0) {
-    return releaseRows;
-  }
-
-  const placeholders = releaseRows.map(() => "?").join(", ");
-  const rest = await db.execute({
-    args: [...cutoffs, ...releaseRows.map((row) => row.id), remainder],
-    sql: `select id, kind, source, external_id, hop, cursor, failures, label_slug,
-                 release_label_slug, done_at
-          from crawl_frontier
-          where ${eligible}
-            ${releaseRows.length > 0 ? `and id not in (${placeholders})` : ""}
-          order by hop asc, demand_rank asc, created_at asc, id asc
-          limit ?`,
-  });
-
-  return [...releaseRows, ...typedRows<FrontierRow>(rest.rows)];
 }
 
 async function canonicalLabelRow(
@@ -787,70 +674,6 @@ async function rearmAllowedArtists(): Promise<number> {
 
   logEvent("info", "crawl.artists-rearmed", { count: artistMbids.length, mode: "forward" });
   return artistMbids.length;
-}
-
-async function rearmStaleAllowedArtists(): Promise<number> {
-  const db = await getDb();
-  const cutoff = new Date(
-    Date.now() - ALLOWED_ARTIST_REARM_AFTER_DAYS * 24 * 60 * 60 * 1000,
-  ).toISOString();
-  const now = new Date().toISOString();
-  const selected = await db.execute({
-    args: [cutoff, REARM_ALLOWED_BATCH],
-    sql: `select node.id from crawl_frontier as node
-          where node.kind = 'artist' and node.source = 'musicbrainz'
-            and node.state = 'done' and node.done_at is not null and node.done_at < ?
-            and exists (
-              select 1 from artist_rules
-              where artist_rules.artist_mbid = node.external_id
-                and artist_rules.verdict = 'allow'
-            )
-            and not exists (
-              select 1 from artist_rules as outstanding
-              where outstanding.artist_mbid = node.external_id
-                and outstanding.verdict = 'allow' and outstanding.rearmed_at is null
-            )
-          order by node.done_at asc, node.id asc limit ?`,
-  });
-  const nodeIds = typedRows<{ id: string }>(selected.rows).map((row) => row.id);
-  if (nodeIds.length === 0) {
-    return 0;
-  }
-  const placeholders = nodeIds.map(() => "?").join(", ");
-  const results = await db.batch(
-    [
-      {
-        args: [REARM_TAIL, now, ...nodeIds, cutoff],
-        sql: `update crawl_frontier
-              set state = 'pending', cursor = ?, updated_at = ?
-              where id in (${placeholders}) and kind = 'artist' and source = 'musicbrainz'
-                and state = 'done' and done_at is not null and done_at < ?
-                and exists (
-                  select 1 from artist_rules
-                  where artist_rules.artist_mbid = crawl_frontier.external_id
-                    and artist_rules.verdict = 'allow'
-                )
-                and not exists (
-                  select 1 from artist_rules as outstanding
-                  where outstanding.artist_mbid = crawl_frontier.external_id
-                    and outstanding.verdict = 'allow' and outstanding.rearmed_at is null
-                )`,
-      },
-      markCrawlNodeRepairsByUpdatedAtStatement(
-        nodeIds,
-        `crawl-artist-tail-rearm:${crypto.randomUUID()}`,
-        now,
-      ),
-    ],
-    "write",
-  );
-  const rearmed = results[0]?.rowsAffected ?? 0;
-
-  if (rearmed > 0) {
-    logEvent("info", "crawl.artists-rearmed", { count: rearmed, mode: "tail" });
-  }
-
-  return rearmed;
 }
 
 async function writeCatalogueTracks(
@@ -2494,7 +2317,7 @@ export type CrawlPhasePrepareResult = {
     nodeKind: CrawlNodeKind;
     preparedToken: string;
   }[];
-  kind: "drained" | "prepared" | "unavailable";
+  kind: "drained" | "prepared";
   storableReady: boolean | null;
 };
 
@@ -2629,17 +2452,12 @@ function emptyCrawlPhaseInitialization(): CrawlPhaseInitialization {
   return { artistsRearmed: 0, releasesRearmed: 0, seeded: 0, seedsRearmed: 0 };
 }
 
-async function initializeCrawlPhaseState(
-  cutoverEnabled: boolean,
-): Promise<CrawlPhaseInitialization> {
+async function initializeCrawlPhaseState(): Promise<CrawlPhaseInitialization> {
   const seed = await seedFromEnabledLabels();
   const releasesRearmed = await rearmScopedLabelReleases();
-  let artistsRearmed = await rearmAllowedArtists();
+  const artistsRearmed = await rearmAllowedArtists();
   await rearmNoLongerBlockedFrontier();
   const seedsRearmed = await rearmSeedLabels();
-  if (!cutoverEnabled) {
-    artistsRearmed += await rearmStaleAllowedArtists();
-  }
   const initialization: CrawlPhaseInitialization = {
     artistsRearmed,
     releasesRearmed,
@@ -2650,13 +2468,9 @@ async function initializeCrawlPhaseState(
 }
 
 export async function initializeCrawlPhase(): Promise<
-  CrawlPhaseInitialization & { kind: "initialized" | "unavailable" }
+  CrawlPhaseInitialization & { kind: "initialized" }
 > {
-  const cutoverEnabled = await isCrawlDueCutoverEnabled();
-  if (!cutoverEnabled) {
-    return { ...emptyCrawlPhaseInitialization(), kind: "unavailable" };
-  }
-  return { ...(await initializeCrawlPhaseState(true)), kind: "initialized" };
+  return { ...(await initializeCrawlPhaseState()), kind: "initialized" };
 }
 
 const CRAWL_STORABLE_REPAIR_SAMPLE_LIMIT = 200;
@@ -2715,16 +2529,6 @@ export async function prepareCrawlPhase({
     );
   }
   const boxFetch = await isCrawlBoxFetchEnabled();
-  if (!(await isCrawlDueCutoverEnabled())) {
-    return {
-      boxFetch,
-      ...(await frontierPending()),
-      initialization: emptyCrawlPhaseInitialization(),
-      items: [],
-      kind: "unavailable",
-      storableReady: null,
-    };
-  }
 
   await rearmSkippedDisabledReleases(maxHop);
   await rearmReleasedHolds();
@@ -3103,36 +2907,26 @@ export async function crawlCatalogue({
     };
   }
 
-  const cutoverEnabled = await isCrawlDueCutoverEnabled();
-  const initialization = await initializeCrawlPhaseState(cutoverEnabled);
+  const initialization = await initializeCrawlPhaseState();
   await rearmSkippedDisabledReleases(hopLimit);
   await rearmReleasedHolds();
   pass.seeded = initialization.seeded;
   pass.releasesRearmed = initialization.releasesRearmed;
   pass.artistsRearmed = initialization.artistsRearmed;
   pass.seedsRearmed = initialization.seedsRearmed;
-  const claimToken = cutoverEnabled ? crypto.randomUUID() : undefined;
-  const claimed =
-    cutoverEnabled && claimToken !== undefined
-      ? await claimCrawlFrontierRows(await getDb(), {
-          claimedBy: CRAWL_CATALOGUE_CLAIM_OWNER,
-          leaseMs: CRAWL_CATALOGUE_LEASE_MS,
-          limit,
-          token: claimToken,
-        })
-      : undefined;
-  pass.artistsRearmed += claimed?.artistsRearmed ?? 0;
-  const nodes: FrontierRow[] = claimed?.rows ?? (await pickNodes(limit));
+  const claimed = await claimCrawlFrontierRows(await getDb(), {
+    claimedBy: CRAWL_CATALOGUE_CLAIM_OWNER,
+    leaseMs: CRAWL_CATALOGUE_LEASE_MS,
+    limit,
+    token: crypto.randomUUID(),
+  });
+  pass.artistsRearmed += claimed.artistsRearmed;
 
   const settleNode = async (
     node: FrontierRow,
     state: CrawlNodeState,
     patch: { cursor?: number; failures?: number; note?: string },
   ): Promise<boolean> => {
-    if (claimed === undefined) {
-      await settle(node.id, state, patch);
-      return true;
-    }
     return settleClaimedCrawlFrontierRow(await getDb(), {
       claimToken: claimed.claimToken,
       id: node.id,
@@ -3141,7 +2935,7 @@ export async function crawlCatalogue({
     });
   };
 
-  for (const node of nodes) {
+  for (const node of claimed.rows) {
     let expansion: Expansion;
     try {
       expansion = await expandNode(node, hopLimit);
