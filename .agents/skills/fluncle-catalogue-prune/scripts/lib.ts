@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 
 import { $ } from "bun";
 import { createClient, type Client, type Row } from "@libsql/client/web";
+import { slugify as canonicalSlugify } from "@fluncle/contracts/util/galaxy-slug";
 
 import {
   edgeCacheUrl,
@@ -37,12 +38,8 @@ export async function getDb(): Promise<Client> {
   );
 }
 
-export const slugify = (s: string | null | undefined): string =>
-  (s || "")
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
+export const slugify = (value: string | null | undefined): string =>
+  canonicalSlugify(value ?? "") ?? "";
 
 export type Catalogue = {
   db: Client;
@@ -52,12 +49,19 @@ export type Catalogue = {
   tracks: {
     track_id: string;
     label: string | null;
+    label_id?: string | null;
     title: string | null;
     album_id: string | null;
   }[];
   trackById: Map<
     string,
-    { track_id: string; label: string | null; title: string | null; album_id: string | null }
+    {
+      track_id: string;
+      label: string | null;
+      label_id?: string | null;
+      title: string | null;
+      album_id: string | null;
+    }
   >;
   edges: { artist_id: string; track_id: string }[];
   findingTrackIds: Set<string>;
@@ -65,9 +69,9 @@ export type Catalogue = {
   artistById: Map<string, { id: string; name: string; slug: string; spotify_url: string | null }>;
   albumName: Map<string, string>;
 
-  trackEnabled: (t: { label: string | null }) => boolean;
+  trackEnabled: (t: { label: string | null; label_id?: string | null }) => boolean;
 
-  trackDisabled: (t: { label: string | null }) => boolean;
+  trackDisabled: (t: { label: string | null; label_id?: string | null }) => boolean;
 };
 
 export function rowString(row: Row, column: string): string {
@@ -91,8 +95,8 @@ function rowNullableString(row: Row, column: string): string | null {
   return value;
 }
 
-export async function loadCatalogue(): Promise<Catalogue> {
-  const db = await getDb();
+export async function loadCatalogue(client?: Client): Promise<Catalogue> {
+  const db = client ?? (await getDb());
   const rows = async (sql: string): Promise<Row[]> => (await db.execute(sql)).rows;
   const labels = (await rows(`select id, slug, name, seed_state from labels`)).map((row) => ({
     id: rowString(row, "id"),
@@ -104,12 +108,17 @@ export async function loadCatalogue(): Promise<Catalogue> {
   const disabledSlugs = new Set(
     labels.filter((l) => l.seed_state === "disabled").map((l) => l.slug),
   );
-  const tracks = (await rows(`select track_id, label, title, album_id from tracks`)).map((row) => ({
-    album_id: rowNullableString(row, "album_id"),
-    label: rowNullableString(row, "label"),
-    title: rowNullableString(row, "title"),
-    track_id: rowString(row, "track_id"),
-  }));
+  const enabledIds = new Set(labels.filter((l) => l.seed_state === "enabled").map((l) => l.id));
+  const disabledIds = new Set(labels.filter((l) => l.seed_state === "disabled").map((l) => l.id));
+  const tracks = (await rows(`select track_id, label, label_id, title, album_id from tracks`)).map(
+    (row) => ({
+      album_id: rowNullableString(row, "album_id"),
+      label: rowNullableString(row, "label"),
+      label_id: rowNullableString(row, "label_id"),
+      title: rowNullableString(row, "title"),
+      track_id: rowString(row, "track_id"),
+    }),
+  );
   const trackById = new Map(tracks.map((t) => [t.track_id, t]));
   const edges = (await rows(`select artist_id, track_id from track_artists`)).map((row) => ({
     artist_id: rowString(row, "artist_id"),
@@ -142,8 +151,14 @@ export async function loadCatalogue(): Promise<Catalogue> {
     findingTrackIds,
     labels,
     trackById,
-    trackDisabled: (t) => Boolean(t.label && disabledSlugs.has(slugify(t.label))),
-    trackEnabled: (t) => Boolean(t.label && enabledSlugs.has(slugify(t.label))),
+    trackDisabled: (t) =>
+      t.label_id != null
+        ? disabledIds.has(t.label_id)
+        : Boolean(t.label && disabledSlugs.has(slugify(t.label))),
+    trackEnabled: (t) =>
+      t.label_id != null
+        ? enabledIds.has(t.label_id)
+        : Boolean(t.label && enabledSlugs.has(slugify(t.label))),
     tracks,
   };
 }
