@@ -56,7 +56,7 @@ Keep object keys **alphabetically sorted** (the `sort-keys` lint rule enforces i
 
 When you add or change a surface, these are everywhere it shows up. The selectors live in `packages/registry/src/index.ts`:
 
-- **`liveSurfaces()`** — the catalog minus `pending` (pre-staged, dark) and `dormant` (parked) surfaces. Every other selector reads through it, so a `pending` surface reaches no consumer (see step 4 of the runbook). A raw-catalog consumer should iterate this, not `SURFACES`.
+- **`liveSurfaces()`** — the catalog minus `pending` (pre-staged, dark) surfaces. Every other selector reads through it, so a `pending` surface reaches no consumer (see step 4 of the runbook). A raw-catalog consumer should iterate this, not `SURFACES`.
 - **`surfacesForContext(ctx)`** — surfaces displayed in `ctx`, sorted loudest-first. The per-context menu/nav builder.
 - **`surfacesByWeight(ctx, weight)`** — one tier within a context.
 - **`surfacesByKind(kind)`**, **`statusProbes()`** (probeConfig-bearing, type-narrowed), **`cronSurfaces()`**.

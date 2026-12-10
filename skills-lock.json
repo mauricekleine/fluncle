@@ -18,7 +18,7 @@
       "sourceType": "local"
     },
     "fluncle-box-restore": {
-      "computedHash": "c3cefb84256289ecea3de9db284adcca0606d7e9f9c83cdffa19a945978d2d86",
+      "computedHash": "6aae99eb8be26dd1527a359b2cc70a06f2e283758e27f544fbdc4d6349db5536",
       "source": "./packages/skills/fluncle-box-restore",
       "sourceType": "local"
     },
@@ -38,7 +38,7 @@
       "sourceType": "local"
     },
     "fluncle-hermes-operator": {
-      "computedHash": "9aea79e2840bbf33d955dcf8e4341fc9fa78a029055245d9f0d4fdb6d03119bf",
+      "computedHash": "1ff088d9d450974c7ba9e9fd5df7bb7940050be3c427d4bbf0e4a1cd6001954b",
       "source": "./packages/skills/fluncle-hermes-operator",
       "sourceType": "local"
     },
@@ -93,7 +93,7 @@
       "sourceType": "local"
     },
     "fluncle-surfaces": {
-      "computedHash": "fa91b3847cc4b25bb60bd65807b6db78674e836ea9b70f5b15138ccba0904355",
+      "computedHash": "f8ac0d78524d0f451c44a690b2523b9387142a8bb5c294fe0ddd15bfaa6e7aa6",
       "source": "./packages/skills/fluncle-surfaces",
       "sourceType": "local"
     },

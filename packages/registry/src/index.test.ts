@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 
 import {
   cronSurfaces,
-  dormantSurfaces,
   operatorOnlySurfaces,
   publicStatusCronSurfaces,
   liveSurfaces,
@@ -163,8 +162,8 @@ assert.ok(
 const live = liveSurfaces();
 assert.equal(
   live.length,
-  SURFACES.filter((surface) => surface.pending !== true && surface.dormant === undefined).length,
-  "liveSurfaces is the catalog minus pending and dormant surfaces",
+  SURFACES.filter((surface) => surface.pending !== true).length,
+  "liveSurfaces is the catalog minus pending surfaces",
 );
 
 const operatorOnly = operatorOnlySurfaces();
@@ -176,11 +175,6 @@ for (const surface of operatorOnly) {
   assert.ok(
     (surface.operatorOnly ?? "").trim().length > 20,
     `${surface.name}: an operator-only surface says why in a sentence`,
-  );
-  assert.equal(
-    surface.dormant,
-    undefined,
-    `${surface.name}: operator-only and dormant are exclusive`,
   );
   assert.ok(
     surface.title === undefined && surface.statusDescription === undefined,
@@ -212,36 +206,6 @@ assert.equal(
   "the public status crons are the cron roster minus the operator-only crons",
 );
 
-for (const surface of dormantSurfaces()) {
-  assert.ok(
-    (surface.dormant ?? "").trim().length > 20,
-    `${surface.name}: a dormant surface says why in a sentence`,
-  );
-  assert.notEqual(surface.pending, true, `${surface.name}: dormant and pending are exclusive`);
-  assert.ok(
-    !liveSurfaces().some((s) => s.name === surface.name),
-    `${surface.name}: a dormant surface is absent from liveSurfaces`,
-  );
-  assert.ok(
-    !statusProbes().some((s) => s.name === surface.name),
-    `${surface.name}: a dormant surface is never probed on /status`,
-  );
-  assert.ok(
-    !cronSurfaces().some((s) => s.name === surface.name),
-    `${surface.name}: a dormant cron leaves the cron roster`,
-  );
-  const unit = surface.probeConfig?.cronName;
-  assert.ok(
-    unit === undefined || !ledgerWriterNames.includes(unit),
-    `${surface.name}: a dormant cron is never an expected run-ledger writer`,
-  );
-  for (const ctx of contexts) {
-    assert.ok(
-      !surfacesForContext(ctx).some((s) => s.name === surface.name),
-      `${surface.name}: a dormant surface is absent from surfacesForContext("${ctx}")`,
-    );
-  }
-}
 assert.ok(
   live.every((surface) => surface.pending !== true),
   "liveSurfaces excludes every pending surface",
