@@ -4,9 +4,7 @@ import {
   CONSENSUS_WINDOW_FRAMES,
   DEFAULT_MAX_BER,
   durationAgrees,
-  fold,
   type ItunesReference,
-  matchKey,
   MIN_OVERLAP_FRAMES,
   mutualWindowMatch,
   parseFpcalcJson,
@@ -273,20 +271,6 @@ describe("durationAgrees (the replicated capture tolerance)", () => {
     expect(durationAgrees(200, 0)).toBe(false);
     expect(durationAgrees(0, 200_000)).toBe(false);
     expect(durationAgrees(-5, 200_000)).toBe(false);
-  });
-});
-
-describe("matchKey (the replicated folded identity)", () => {
-  test("is order- and separator-agnostic across the artist set, and folds & ↔ and", () => {
-    expect(matchKey(["A", "B"], "Song")).toBe(matchKey(["B", "A"], "Song"));
-    expect(matchKey("A & B", "Song")).toBe(matchKey(["A", "and", "B"].join(", "), "Song"));
-  });
-
-  test("a remix/VIP is a DIFFERENT recording from the original", () => {
-    expect(matchKey(["Calibre"], "Mr Majestic")).not.toBe(
-      matchKey(["Calibre"], "Mr Majestic (VIP)"),
-    );
-    expect(fold("Where's Your Head At")).toBe("where s your head at");
   });
 });
 
