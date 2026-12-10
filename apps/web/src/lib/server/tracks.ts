@@ -64,7 +64,12 @@ import {
   tasteSubScore,
   toMixTrack,
 } from "./mixability";
-import { type Camelot, keyToCamelotCode, parseKey, toCamelot } from "@fluncle/contracts/util/key-camelot";
+import {
+  type Camelot,
+  keyToCamelotCode,
+  parseKey,
+  toCamelot,
+} from "@fluncle/contracts/util/key-camelot";
 import { extractYoutubeChannelId } from "./youtube";
 import { catalogueTrackPublicWhere, publicTrackWhere } from "../../db/public-track-visibility";
 
