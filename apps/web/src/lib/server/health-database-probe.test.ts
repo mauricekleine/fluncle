@@ -6,7 +6,10 @@ import {
 import { HEALTH_DATABASE_BUDGET_MS, probeHealthDatabase } from "./health-database-probe";
 
 const execute = vi.hoisted(() => vi.fn());
-vi.mock("@libsql/client/web", () => ({ createClient: () => ({ execute }) }));
+vi.mock("@libsql/client/web", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@libsql/client/web")>()),
+  createClient: () => ({ execute }),
+}));
 vi.mock("./env", () => ({
   readEnvs: async () => ({
     TURSO_AUTH_TOKEN: "test",

@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { optionalPageData } from "./optional-page-data";
 import { takeWaitUntilPromises } from "../../test/cloudflare-workers-stub";
+import {
+  libsqlGatewayError,
+  libsqlStatementError,
+  libsqlStorageFailures,
+} from "../../test/libsql-errors";
 
 import {
   WORKER_DB_ADMISSION_POLL_MAX_MS,
@@ -50,7 +55,8 @@ vi.mock("@sentry/core", () => {
   };
 });
 
-vi.mock("@libsql/client/web", () => ({
+vi.mock("@libsql/client/web", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@libsql/client/web")>()),
   createClient,
 }));
 
@@ -68,13 +74,25 @@ const {
   getTelemetryDb,
   noteTransientDatabaseFailure,
   requestSawTransientDatabaseFailure,
+  retryRunEventInsert,
 } = await import("./db");
 const { runWithDatabaseRequestScope } = await import("./database-request-scope");
+const { withTransientDatabaseFailure } = await import("./transient-failure");
+
+const gatewayErrors = new Map(
+  await Promise.all(
+    [400, 401, 404, 429, 502, 503, 504, 520, 522, 524, 525, 530].map(
+      async (status) => [status, await libsqlGatewayError(status)] as const,
+    ),
+  ),
+);
 
 function gatewayError(status: number) {
-  return new Error(`SERVER_ERROR: Server returned HTTP status ${status}`, {
-    cause: Object.assign(new Error(`server returned HTTP status ${status}`), { status }),
-  });
+  const error = gatewayErrors.get(status);
+  if (!error) {
+    throw new Error(`Missing HTTP ${status} fixture`);
+  }
+  return error;
 }
 
 describe("classifyDatabaseFailure", () => {
@@ -1241,6 +1259,41 @@ describe("getDb transient-gateway retry", () => {
     runWithDatabaseRequestScope(() => {
       expect(requestSawTransientDatabaseFailure()).toBe(false);
     });
+  });
+
+  it.each(libsqlStorageFailures)(
+    "returns a public 503 after a single attempt for %s (%s)",
+    async (code, message, isBatch) => {
+      const error = await libsqlStatementError(code, message, isBatch);
+      const driverOperation = isBatch ? batch : execute;
+      driverOperation.mockRejectedValue(error);
+      await runWithDatabaseRequestScope(async () => {
+        const db = await getDb();
+        const pending = isBatch ? db.batch(["select 1"], "read") : db.execute("select 1");
+        expect(await rejectionAfterTimers(pending)).toBe(error);
+        expect(driverOperation).toHaveBeenCalledOnce();
+
+        const request = new Request("https://example.invalid/track/fixture");
+        const response = withTransientDatabaseFailure(
+          request,
+          new Response(null, { status: 500 }),
+          true,
+        );
+        expect(response.status).toBe(503);
+        expect(response.headers.get("Retry-After")).toBe("60");
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+      });
+    },
+  );
+
+  it("does not retry a write, including a replay-safe ledger append, on a storage failure", async () => {
+    const error = await libsqlStatementError("SQLITE_IOERR", "disk I/O error");
+    execute.mockRejectedValue(error);
+    const db = await getDb();
+    const insert = vi.fn(() => db.execute("insert into settings (key, value) values ('x', 'y')"));
+    expect(await rejectionAfterTimers(retryRunEventInsert(insert))).toBe(error);
+    expect(insert).toHaveBeenCalledOnce();
+    expect(execute).toHaveBeenCalledOnce();
   });
 
   it("does not mark a read that recovers on retry", async () => {
