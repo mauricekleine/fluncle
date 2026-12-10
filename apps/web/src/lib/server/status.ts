@@ -13,7 +13,6 @@ import {
 } from "@fluncle/registry";
 import { SELF_POSTED_AUTOMATION_ORDER } from "../status-services";
 import { getDb, typedRows } from "./db";
-import { logEvent } from "./log";
 import {
   digestOperationRequest,
   executeReceiptBackedOperation,
@@ -324,7 +323,6 @@ async function writeHealthSnapshot(
   db: HealthSnapshotWriteClient,
   at: string,
   checks: HealthCheckInput[],
-  strictSamples: boolean,
 ): Promise<void> {
   for (const check of checks) {
     await db.execute({
@@ -350,34 +348,22 @@ async function writeHealthSnapshot(
       });
     }
 
-    const appendSample = async () => {
-      await db.execute({
-        args: [randomUUID(), check.service, check.status, check.latencyMs, at],
-        sql: `insert into service_check_samples (id, service, status, latency_ms, at)
-                values (?, ?, ?, ?, ?)`,
-      });
-      await db.execute({
-        args: [check.service, check.service, SERVICE_CHECK_SAMPLES_KEEP],
-        sql: `delete from service_check_samples
-                where service = ?
-                  and id not in (
-                    select id from service_check_samples
-                    where service = ?
-                    order by at desc, id desc
-                    limit ?
-                  )`,
-      });
-    };
-
-    if (strictSamples) {
-      await appendSample();
-    } else {
-      try {
-        await appendSample();
-      } catch (error) {
-        logEvent("error", "status.health-snapshot-write-failed", { error });
-      }
-    }
+    await db.execute({
+      args: [randomUUID(), check.service, check.status, check.latencyMs, at],
+      sql: `insert into service_check_samples (id, service, status, latency_ms, at)
+              values (?, ?, ?, ?, ?)`,
+    });
+    await db.execute({
+      args: [check.service, check.service, SERVICE_CHECK_SAMPLES_KEEP],
+      sql: `delete from service_check_samples
+              where service = ?
+                and id not in (
+                  select id from service_check_samples
+                  where service = ?
+                  order by at desc, id desc
+                  limit ?
+                )`,
+    });
   }
 
   await db.execute({
@@ -389,17 +375,6 @@ async function writeHealthSnapshot(
               limit ?
             )`,
   });
-}
-
-export async function recordHealthSnapshotFor(
-  db: Client,
-  at: string,
-  checks: HealthCheckInput[],
-): Promise<void> {
-  const snapshot = normalizeHealthSnapshot(at, checks);
-
-  await writeHealthSnapshot(db, snapshot.at, snapshot.checks, false);
-  await pruneRateLimitsAfterHealthSnapshot(db, snapshot.at);
 }
 
 export async function recordHealthSnapshotWithReceiptFor(
@@ -414,7 +389,7 @@ export async function recordHealthSnapshotWithReceiptFor(
   return executeReceiptBackedOperation({
     client,
     effect: async (transaction) => {
-      await writeHealthSnapshot(transaction, snapshot.at, snapshot.checks, true);
+      await writeHealthSnapshot(transaction, snapshot.at, snapshot.checks);
       await pruneRateLimitCountersInSnapshot(transaction, snapshot.at);
       return {
         result: { at: snapshot.at },
@@ -428,26 +403,13 @@ export async function recordHealthSnapshotWithReceiptFor(
   });
 }
 
-async function pruneRateLimitsAfterHealthSnapshot(db: Client, at: string): Promise<void> {
-  try {
-    const pruned = await pruneRateLimitCountersInSnapshot(db, at);
-
-    if (pruned > 0) {
-      logEvent("info", "status.rate-limit-counters-pruned", { rows: pruned });
-    }
-  } catch (error) {
-    logEvent("error", "status.rate-limit-prune-failed", { error });
-  }
-}
-
 async function pruneRateLimitCountersInSnapshot(
   db: Pick<Client, "execute">,
   at: string,
-): Promise<number> {
+): Promise<void> {
   const cutoff = new Date(Date.parse(at) - RATE_LIMIT_COUNTER_RETENTION_MS).toISOString();
-  const result = await db.execute({
+  await db.execute({
     args: [cutoff],
     sql: "delete from rate_limit_counters where window_start < ?",
   });
-  return result.rowsAffected;
 }

@@ -114,7 +114,6 @@ async function run(
   options: {
     breakerFailures?: number;
     env?: NodeJS.ProcessEnv;
-    failClosed?: boolean;
     home?: string;
     maxWaitSecs?: number;
     phase?: boolean;
@@ -179,7 +178,6 @@ function runnerEnvironment(
   options: {
     breakerFailures?: number;
     env?: NodeJS.ProcessEnv;
-    failClosed?: boolean;
     home?: string;
     maxWaitSecs?: number;
     pollSecs?: string | null;
@@ -190,7 +188,6 @@ function runnerEnvironment(
   const home = options.home ?? directory;
   const environment: NodeJS.ProcessEnv = {
     DATABASE_ADMISSION_BREAKER_FAILURES: String(options.breakerFailures ?? 1000),
-    DATABASE_ADMISSION_FAIL_CLOSED: options.failClosed === true ? "true" : "false",
     DATABASE_ADMISSION_HTTP_TIMEOUT_SECS: "1",
     DATABASE_ADMISSION_KILL_GRACE_SECS: "1",
     DATABASE_ADMISSION_MAX_WAIT_SECS: String(options.maxWaitSecs ?? SUCCESS_MAX_WAIT_SECS),
@@ -355,13 +352,12 @@ async function stopProcessGroup(groupPid: number): Promise<void> {
   );
 }
 
-const SHADOW_RESPONSE = `echo '{"contenderId":"fluncle-enrich:run","enforced":false,"fencingToken":null,"heavyRead":false,"heartbeatAfterMs":30000,"holdMs":0,"lane":"write","leaseExpiresAtMs":null,"operationId":"track.enrich","outcome":"shadow-acquire","queueAgeMs":0,"recovered":false,"waitMs":0,"yieldReason":null}'`;
-const ACQUIRED_RESPONSE = `echo '{"contenderId":"fluncle-enrich:run","enforced":true,"fencingToken":7,"heavyRead":false,"heartbeatAfterMs":1,"holdMs":0,"lane":"write","leaseExpiresAtMs":91000,"operationId":"track.enrich","outcome":"acquired","queueAgeMs":12,"recovered":false,"waitMs":12,"yieldReason":null}'`;
-const QUEUED_RESPONSE = `echo '{"contenderId":"fluncle-enrich:run","enforced":true,"fencingToken":null,"heavyRead":false,"heartbeatAfterMs":30000,"holdMs":0,"lane":"write","leaseExpiresAtMs":null,"operationId":"track.enrich","outcome":"queued","queueAgeMs":12,"recovered":false,"waitMs":12,"yieldReason":"queue"}'`;
-const PUBLIC_LATENCY_RESPONSE = `echo '{"contenderId":"fluncle-enrich:run","enforced":true,"fencingToken":null,"heavyRead":false,"heartbeatAfterMs":30000,"holdMs":0,"lane":"write","leaseExpiresAtMs":null,"operationId":"track.enrich","outcome":"queued","queueAgeMs":12,"recovered":false,"waitMs":12,"yieldReason":"public-latency"}'`;
+const ACQUIRED_RESPONSE = `echo '{"contenderId":"fluncle-enrich:run","fencingToken":7,"heavyRead":false,"heartbeatAfterMs":1,"holdMs":0,"lane":"write","leaseExpiresAtMs":91000,"operationId":"track.enrich","outcome":"acquired","queueAgeMs":12,"recovered":false,"waitMs":12,"yieldReason":null}'`;
+const QUEUED_RESPONSE = `echo '{"contenderId":"fluncle-enrich:run","fencingToken":null,"heavyRead":false,"heartbeatAfterMs":30000,"holdMs":0,"lane":"write","leaseExpiresAtMs":null,"operationId":"track.enrich","outcome":"queued","queueAgeMs":12,"recovered":false,"waitMs":12,"yieldReason":"queue"}'`;
+const PUBLIC_LATENCY_RESPONSE = `echo '{"contenderId":"fluncle-enrich:run","fencingToken":null,"heavyRead":false,"heartbeatAfterMs":30000,"holdMs":0,"lane":"write","leaseExpiresAtMs":null,"operationId":"track.enrich","outcome":"queued","queueAgeMs":12,"recovered":false,"waitMs":12,"yieldReason":"public-latency"}'`;
 const STALL_TOLERANT_GRANT = (leaseRemainingMs: number, heartbeatAfterMs: number) =>
-  `echo '{"contenderId":"fluncle-enrich:run","enforced":true,"fencingToken":7,"heavyRead":false,"heartbeatAfterMs":${heartbeatAfterMs},"holdMs":0,"lane":"write","leaseExpiresAtMs":91000,"leaseRemainingMs":${leaseRemainingMs},"operationId":"track.enrich","outcome":"acquired","queueAgeMs":12,"recovered":false,"retryAfterMs":null,"waitMs":12,"yieldReason":null}'`;
-const MALFORMED_YIELD_QUEUED_RESPONSE = `echo '{"contenderId":"fluncle-enrich:run","enforced":true,"fencingToken":null,"heavyRead":false,"heartbeatAfterMs":30000,"holdMs":0,"lane":"write","leaseExpiresAtMs":null,"operationId":"track.enrich","outcome":"queued","queueAgeMs":12,"recovered":false,"waitMs":12,"yieldReason":"queue\\\\malformed"}'`;
+  `echo '{"contenderId":"fluncle-enrich:run","fencingToken":7,"heavyRead":false,"heartbeatAfterMs":${heartbeatAfterMs},"holdMs":0,"lane":"write","leaseExpiresAtMs":91000,"leaseRemainingMs":${leaseRemainingMs},"operationId":"track.enrich","outcome":"acquired","queueAgeMs":12,"recovered":false,"retryAfterMs":null,"waitMs":12,"yieldReason":null}'`;
+const MALFORMED_YIELD_QUEUED_RESPONSE = `echo '{"contenderId":"fluncle-enrich:run","fencingToken":null,"heavyRead":false,"heartbeatAfterMs":30000,"holdMs":0,"lane":"write","leaseExpiresAtMs":null,"operationId":"track.enrich","outcome":"queued","queueAgeMs":12,"recovered":false,"waitMs":12,"yieldReason":"queue\\\\malformed"}'`;
 
 function queuedWithPosition(
   aheadCount: number | null,
@@ -619,63 +615,20 @@ ${response}`);
     },
   );
 
-  it(
-    "hard-stops a hung fixture instead of waiting for its TERM handler",
-    PROCESS_TEST_OPTIONS,
-    async () => {
-      await expect(
-        run(["bash", "-c", 'trap "" TERM; exec sleep 30'], { token: "" }, 250),
-      ).rejects.toThrow(/deadline=250ms.*signal=SIGKILL/);
-    },
-  );
+  it("does not start a payload without coordinator credentials", PROCESS_TEST_OPTIONS, async () => {
+    const payloadMarker = join(directory, "payload-started");
+    const result = await run(["bash", "-c", `printf started > "${payloadMarker}"`], { token: "" });
+
+    expect(result.status).toBe(0);
+    expect(existsSync(payloadMarker)).toBe(false);
+    expect(markerSummary()).toMatchObject({
+      admissionOutcome: "acquisition-unavailable",
+      payloadStarted: false,
+    });
+  });
 
   it(
-    "allows a slow fixture response without weakening the shadow behavior assertion",
-    PROCESS_TEST_OPTIONS,
-    async () => {
-      fakeCurl(`sleep 5.1\n${SHADOW_RESPONSE}`);
-      const result = await run(["bash", "-c", "printf shadow"]);
-      expect(result.status).toBe(0);
-      expect(result.stdout).toBe("shadow");
-      expect(result.stderr).toContain('"outcome":"shadow"');
-    },
-  );
-
-  it(
-    "preserves old execution when shadow mode or the dark endpoint is unavailable",
-    PROCESS_TEST_OPTIONS,
-    async () => {
-      fakeCurl(SHADOW_RESPONSE);
-      const shadow = await run(["bash", "-c", "printf shadow"]);
-      expect(shadow.status).toBe(0);
-      expect(shadow.stdout).toBe("shadow");
-
-      const unavailable = await run(["bash", "-c", "printf fallback"], { token: "" });
-      expect(unavailable.status).toBe(0);
-      expect(unavailable.stdout).toBe("fallback");
-    },
-  );
-
-  it.each([
-    ["an edge 5xx", `printf '%s\\n%s\\n' '{}' '503'`],
-    ["a request past the ceiling", "sleep 1.1\nexit 28"],
-  ])(
-    "fails open at once in shadow mode when the coordinator answers %s",
-    async (_label, response) => {
-      fakeCurl(response);
-      const result = await run(["bash", "-c", "printf shadow"]);
-
-      expect(result.status).toBe(0);
-      expect(result.stdout).toBe("shadow");
-      expect(result.stderr).toContain('"outcome":"shadow-unavailable"');
-      expect(result.stderr).not.toContain('"outcome":"acquire-retry"');
-      expect(readFileSync(curlLog, "utf8").match(/"action":"acquire"/g)?.length ?? 0).toBe(1);
-    },
-    PROCESS_TEST_TIMEOUT_MS,
-  );
-
-  it(
-    "fails closed after the whole window when the locally armed coordinator never answers",
+    "fails closed after the whole window when the coordinator never answers",
     PROCESS_TEST_OPTIONS,
     async () => {
       fakeCurl(`
@@ -687,7 +640,6 @@ printf '{}'
 `);
       const payloadMarker = join(directory, "payload-started");
       const result = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {
-        failClosed: true,
         maxWaitSecs: 3,
       });
 
@@ -730,7 +682,6 @@ ${ACQUIRED_RESPONSE}
 `);
       const payloadMarker = join(directory, "payload-started");
       const result = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {
-        failClosed: true,
         maxWaitSecs: 15,
       });
 
@@ -759,7 +710,6 @@ ${ACQUIRED_RESPONSE}
 `);
       const payloadMarker = join(directory, "payload-started");
       const result = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {
-        failClosed: true,
         maxWaitSecs: 10,
       });
 
@@ -779,9 +729,7 @@ ${ACQUIRED_RESPONSE}
     async () => {
       fakeCurl(`printf '%s\\n%s\\n' '{"code":"invalid_request"}' '400'`);
       const payloadMarker = join(directory, "payload-started");
-      const result = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {
-        failClosed: true,
-      });
+      const result = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {});
 
       expect(result.status).toBe(0);
       expect(existsSync(payloadMarker)).toBe(false);
@@ -808,7 +756,7 @@ echo '{}'
       "bash",
       [RUNNER, "fluncle-enrich", "--", "bash", "-c", `printf started > "${payloadMarker}"`],
       {
-        env: runnerEnvironment({ failClosed: true }),
+        env: runnerEnvironment(),
         stdio: ["ignore", "ignore", "pipe"],
       },
     );
@@ -848,60 +796,16 @@ echo '{}'
   });
 
   it(
-    "fails closed before payload start while a locally armed unit still sees shadow mode",
+    "fails closed before payload start when the coordinator returns an unexpected outcome",
     PROCESS_TEST_OPTIONS,
     async () => {
-      fakeCurl(SHADOW_RESPONSE);
-      const payloadMarker = join(directory, "payload-started");
-      const result = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {
-        failClosed: true,
-      });
-
-      expect(result.status).toBe(0);
-      expect(existsSync(payloadMarker)).toBe(false);
-      expect(result.stderr).toContain('"outcome":"enforcement-not-active"');
-    },
-  );
-
-  it(
-    "loads fail-closed readiness from the container secrets file before deriving config",
-    PROCESS_TEST_OPTIONS,
-    async () => {
-      writeFileSync(
-        join(directory, ".fluncle-secrets.env"),
-        "DATABASE_ADMISSION_FAIL_CLOSED=true\n",
-      );
-      fakeCurl(SHADOW_RESPONSE);
+      fakeCurl(`echo '{"outcome":"unexpected"}'`);
       const payloadMarker = join(directory, "payload-started");
       const result = await run(["bash", "-c", `printf started > "${payloadMarker}"`]);
 
       expect(result.status).toBe(0);
       expect(existsSync(payloadMarker)).toBe(false);
-      expect(result.stderr).toContain('"outcome":"enforcement-not-active"');
-    },
-  );
-
-  it(
-    "keeps enforcement sticky when a queued firing later receives a shadow response",
-    PROCESS_TEST_OPTIONS,
-    async () => {
-      fakeCurl(`
-if [ "$(wc -l < "${curlLog}")" -eq 1 ]; then
-  ${QUEUED_RESPONSE}
-else
-  ${SHADOW_RESPONSE}
-fi
-`);
-      const payloadMarker = join(directory, "payload-started");
-
-      const result = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {
-        maxWaitSecs: 10,
-      });
-
-      expect(result.status).toBe(0);
-      expect(existsSync(payloadMarker)).toBe(false);
-      expect(result.stderr).toContain('"outcome":"enforcement-not-active"');
-      expect(result.stderr).toContain('"enforced":true');
+      expect(result.stderr).toContain('"outcome":"invalid-grant"');
     },
   );
 
@@ -1328,11 +1232,13 @@ printf 'non-critical\\n' >> "$2"
     },
   );
 
-  it(
-    "releases a completed payload with the exact fencing token",
-    PROCESS_TEST_OPTIONS,
-    async () => {
-      fakeCurl(ACQUIRED_RESPONSE);
+  it.each([
+    ["with", ACQUIRED_RESPONSE.replace('"fencingToken"', '"enforced":true,"fencingToken"')],
+    ["without", ACQUIRED_RESPONSE],
+  ])(
+    "releases a completed payload with the exact fencing token %s the compatibility field",
+    async (_variant, response) => {
+      fakeCurl(response);
       const result = await run(["bash", "-c", "printf complete"]);
 
       expect(result.status).toBe(0);
@@ -1342,10 +1248,10 @@ printf 'non-critical\\n' >> "$2"
       expect(calls).toContain('"action":"release"');
       expect(calls).toContain('"fencingToken":7');
       expect(result.stderr).toContain('"outcome":"released"');
-      expect(result.stderr).toContain('"enforced":true');
       expect(result.stderr).toContain('"operation_id":"track.enrich"');
       expect(result.stderr).toContain('"run_id":"');
     },
+    PROCESS_TEST_TIMEOUT_MS,
   );
 
   it(
@@ -1434,7 +1340,6 @@ esac`);
       expect(result.status).toBe(0);
       expect(result.stdout).toBe("fallback");
       expect(result.stderr).toContain('"outcome":"released"');
-      expect(result.stderr).toContain('"enforced":true');
     },
   );
 
@@ -1621,7 +1526,7 @@ fi
 exec /usr/bin/date "$@"`,
       );
       fakeCurl(
-        `echo '{"contenderId":"fluncle-enrich:run","enforced":true,"fencingToken":7,"heavyRead":false,"heartbeatAfterMs":30000,"holdMs":0,"lane":"write","leaseExpiresAtMs":91000,"operationId":"track.enrich","outcome":"acquired","queueAgeMs":12,"recovered":false,"waitMs":12,"yieldReason":null}'`,
+        `echo '{"contenderId":"fluncle-enrich:run","fencingToken":7,"heavyRead":false,"heartbeatAfterMs":30000,"holdMs":0,"lane":"write","leaseExpiresAtMs":91000,"operationId":"track.enrich","outcome":"acquired","queueAgeMs":12,"recovered":false,"waitMs":12,"yieldReason":null}'`,
       );
       const runner = spawn(
         "bash",
@@ -1770,19 +1675,19 @@ exec "$@"`,
   );
 
   it(
-    "fences a running payload when an enforced heartbeat downgrades to shadow",
+    "fences a running payload when the coordinator returns an unexpected heartbeat outcome",
     PROCESS_TEST_OPTIONS,
     async () => {
       fakeCurl(`
 if printf '%s' "$*" | grep -q '"action":"heartbeat"'; then
-  ${SHADOW_RESPONSE}
+  echo '{"outcome":"unexpected"}'
   exit 0
 fi
 ${ACQUIRED_RESPONSE}
 `);
       const result = await run(["bash", "-c", "while :; do sleep 1; done"]);
       expect(result.status).toBe(75);
-      expect(result.stderr).toContain('"yield_reason":"enforcement-not-active"');
+      expect(result.stderr).toContain('"outcome":"fenced"');
     },
   );
 
@@ -1847,7 +1752,6 @@ advance-virtual-clock "${clock}" "$1" > /dev/null`,
       );
       fakeCurl("exit 28");
       const result = await run(["bash", "-c", "exit 0"], {
-        failClosed: true,
         maxWaitSecs: 120,
         pollSecs: "2",
       });
@@ -1872,7 +1776,7 @@ if printf '%s' "$*" | grep -q '"action":"acquire"' && [ "$(grep -c '"action":"ac
 fi
 ${ACQUIRED_RESPONSE}
 `);
-    const result = await run(["bash", "-c", "printf done"], { failClosed: true, maxWaitSecs: 10 });
+    const result = await run(["bash", "-c", "printf done"], { maxWaitSecs: 10 });
 
     expect(result.status).toBe(0);
     expect(result.stdout).toBe("done");
@@ -1952,7 +1856,6 @@ ${STALL_TOLERANT_GRANT(7_500, 1_000)}
       const payloadMarker = join(directory, "payload-started");
       const first = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {
         breakerFailures: 2,
-        failClosed: true,
         maxWaitSecs: 120,
       });
 
@@ -1978,7 +1881,6 @@ ${STALL_TOLERANT_GRANT(7_500, 1_000)}
 
       const second = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {
         breakerFailures: 2,
-        failClosed: true,
       });
       expect(second.status).toBe(0);
       expect(acquireCount()).toBe(2);
@@ -1987,30 +1889,11 @@ ${STALL_TOLERANT_GRANT(7_500, 1_000)}
 
       const phase = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {
         breakerFailures: 2,
-        failClosed: true,
         phase: true,
       });
       expect(phase.status).toBe(75);
       expect(phase.stderr).toMatch(/"outcome":"breaker-open"[^\n]*"phase_scoped":true/);
       expect(acquireCount()).toBe(2);
-    },
-  );
-
-  it(
-    "keeps shadow firings on their fail-open path while the breaker is open",
-    PROCESS_TEST_OPTIONS,
-    async () => {
-      advancingVirtualSleep(fakeVirtualClock(1_000_000));
-      fakeCurl("exit 28");
-      await run(["bash", "-c", "exit 0"], { breakerFailures: 1, failClosed: true });
-      expect(breakerState()).not.toBeNull();
-
-      const shadow = await run(["bash", "-c", "printf fallback"], { breakerFailures: 1 });
-      expect(shadow.stdout).toBe("fallback");
-      expect(shadow.stderr).toMatch(
-        /"outcome":"shadow-unavailable"[^\n]*"yield_reason":"breaker-open"/,
-      );
-      expect(acquireCount()).toBe(1);
     },
   );
 
@@ -2023,7 +1906,6 @@ ${STALL_TOLERANT_GRANT(7_500, 1_000)}
       fakeCurl("exit 28");
       const stoodAside = await run(["bash", "-c", "exit 0"], {
         breakerFailures: 2,
-        failClosed: true,
         maxWaitSecs: 120,
       });
       const stoodAsideRunId = runIdOf(stoodAside.stderr);
@@ -2035,7 +1917,7 @@ ${STALL_TOLERANT_GRANT(7_500, 1_000)}
         join(directory, ".database-admission", "breaker-probe"),
         `${(opened?.untilMs ?? 0) + 1} in-flight-prober\n`,
       );
-      const blocked = await run(["bash", "-c", "exit 0"], { breakerFailures: 2, failClosed: true });
+      const blocked = await run(["bash", "-c", "exit 0"], { breakerFailures: 2 });
       expect(blocked.stderr).toMatch(/"outcome":"breaker-open"/);
       expect(acquireCount()).toBe(2);
       rmSync(join(directory, ".database-admission", "breaker-probe"));
@@ -2044,7 +1926,6 @@ ${STALL_TOLERANT_GRANT(7_500, 1_000)}
       const payloadMarker = join(directory, "payload-started");
       const probe = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {
         breakerFailures: 2,
-        failClosed: true,
       });
 
       expect(probe.status).toBe(0);
@@ -2068,14 +1949,13 @@ ${STALL_TOLERANT_GRANT(7_500, 1_000)}
       fakeCurl("exit 28");
       await run(["bash", "-c", "exit 0"], {
         breakerFailures: 2,
-        failClosed: true,
         maxWaitSecs: 120,
       });
       const opened = breakerState();
       expect(opened).toMatchObject({ cooldownMs: 60_000 });
 
       writeFileSync(clock, `${(opened?.untilMs ?? 0) + 1}\n`);
-      const probe = await run(["bash", "-c", "exit 0"], { breakerFailures: 2, failClosed: true });
+      const probe = await run(["bash", "-c", "exit 0"], { breakerFailures: 2 });
 
       expect(probe.status).toBe(0);
       expect(probe.stderr).toContain('"state":"half-open"');
@@ -2107,7 +1987,6 @@ ${STALL_TOLERANT_GRANT(7_500, 1_000)}
 
       const result = await run(["bash", "-c", `printf started > "${payloadMarker}"`], {
         breakerFailures: 2,
-        failClosed: true,
       });
 
       expect(result.status).toBe(0);
@@ -2153,7 +2032,6 @@ exec /bin/rm "$@"`,
 
       const result = await run(["bash", "-c", "exit 0"], {
         breakerFailures: 2,
-        failClosed: true,
       });
 
       expect(result.status).toBe(0);
@@ -2181,7 +2059,6 @@ ${ACQUIRED_RESPONSE}
 
       const result = await run(["bash", "-c", "exit 0"], {
         breakerFailures: 2,
-        failClosed: true,
       });
 
       expect(result.status).toBe(0);
@@ -2286,7 +2163,6 @@ esac`,
           DATABASE_ADMISSION_BREAKER_MAX_COOLDOWN_SECS: "120",
           DATABASE_ADMISSION_HTTP_TIMEOUT_SECS: "10",
         },
-        failClosed: true,
         maxWaitSecs: 120,
       };
       const holderMarker = join(directory, "holder-finished");

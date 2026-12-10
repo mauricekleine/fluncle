@@ -10,7 +10,6 @@ OnFailure=fluncle-sweep-failure@%n.service
 
 [Service]
 Type=oneshot
-EnvironmentFile=-/etc/fluncle/database-admission.env
 # The host unit runs as root (to drive the Docker daemon); `docker exec -u hermes` runs the
 # in-container embed WORK as the UNPRIVILEGED hermes user (hermes owns the 0600 secrets file
 # the .sh sources). The .sh/.ts/.py trio is BAKED into the image at /opt/hermes-scripts/
@@ -24,7 +23,7 @@ EnvironmentFile=-/etc/fluncle/database-admission.env
 # fetch and MuQ inference hold none. The admission environment rides the `docker exec` so it
 # reaches the runner inside the container. Install this unit only after the image carries the
 # phased script (the README's rollout order).
-ExecStart=/usr/bin/docker exec -e DATABASE_ADMISSION_FAIL_CLOSED -e DATABASE_ADMISSION_POLL_SECS=2 -u hermes -e HOME=/opt/data/home -e FLUNCLE_EMBED_BATCH=3 hermes bash /opt/hermes-scripts/embed-sweep.sh
+ExecStart=/usr/bin/docker exec -e DATABASE_ADMISSION_FAIL_CLOSED=true -e DATABASE_ADMISSION_POLL_SECS=2 -u hermes -e HOME=/opt/data/home -e FLUNCLE_EMBED_BATCH=3 hermes bash /opt/hermes-scripts/embed-sweep.sh
 # The batch cap and this timeout are ONE decision, re-derived whenever FLUNCLE_EMBED_BATCH moves:
 #
 #   TimeoutStartSec = 120 (the worklist window's admission ceiling, paid ONCE per tick)

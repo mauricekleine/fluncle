@@ -2,7 +2,6 @@ import { type InferContractRouterInputs } from "@orpc/contract";
 import { type Client } from "@libsql/client";
 import { type contract } from "@fluncle/contracts/orpc";
 import { getDb } from "../db";
-import { getHealthSnapshotReceiptCutoverDispositionFor } from "../health-receipt-cutover";
 import { adminAuth } from "../orpc-auth";
 import { ApiError } from "../api-error";
 import {
@@ -10,7 +9,6 @@ import {
   healthSnapshotRequestDigest,
   type HealthCheckInput,
   normalizeHealthSnapshot,
-  recordHealthSnapshotFor,
   recordHealthSnapshotWithReceiptFor,
 } from "../status";
 import { type Implementer, toFault } from "./_shared";
@@ -33,69 +31,6 @@ export async function recordHealthSnapshotRequestFor(
   input: RecordHealthInput,
 ): Promise<void> {
   const snapshot = normalizeHealthSnapshot(input.at, input.checks.map(normalizeCheck));
-  const cutover = await getHealthSnapshotReceiptCutoverDispositionFor(db);
-  const metadata = [input.operationKey, input.producer, input.requestDigest];
-  const metadataCount = metadata.filter((value) => value !== undefined).length;
-
-  if (metadataCount === 0) {
-    if (cutover === "enabled") {
-      throw new ApiError(
-        "operation_receipt_required",
-        "Receipt metadata is required for health snapshot writes.",
-        400,
-      );
-    }
-
-    if (cutover === "unavailable") {
-      throw new ApiError(
-        "operation_receipt_cutover_unavailable",
-        "The health snapshot write path could not be selected safely.",
-        503,
-      );
-    }
-
-    await recordHealthSnapshotFor(db, snapshot.at, snapshot.checks);
-    return;
-  }
-
-  if (
-    metadataCount === 1 &&
-    input.operationKey !== undefined &&
-    input.producer === undefined &&
-    input.requestDigest === undefined
-  ) {
-    if (cutover === "enabled") {
-      throw new ApiError(
-        "operation_receipt_required",
-        "Producer and request digest are required when receipt-backed writes are enabled.",
-        400,
-      );
-    }
-
-    if (cutover === "unavailable") {
-      throw new ApiError(
-        "operation_receipt_cutover_unavailable",
-        "The health snapshot write path could not be selected safely.",
-        503,
-      );
-    }
-
-    await recordHealthSnapshotFor(db, snapshot.at, snapshot.checks);
-    return;
-  }
-
-  if (
-    input.operationKey === undefined ||
-    input.producer === undefined ||
-    input.requestDigest === undefined
-  ) {
-    throw new ApiError(
-      "operation_receipt_incomplete",
-      "Operation key, producer, and request digest are required together.",
-      400,
-    );
-  }
-
   const expectedOperationKey = healthSnapshotOperationKey(input.producer, snapshot.at);
   if (input.operationKey !== expectedOperationKey) {
     throw new ApiError(
@@ -116,19 +51,6 @@ export async function recordHealthSnapshotRequestFor(
       "The request digest does not identify this health snapshot.",
       409,
     );
-  }
-
-  if (cutover === "unavailable") {
-    throw new ApiError(
-      "operation_receipt_cutover_unavailable",
-      "The health snapshot write path could not be selected safely.",
-      503,
-    );
-  }
-
-  if (cutover === "disabled") {
-    await recordHealthSnapshotFor(db, snapshot.at, snapshot.checks);
-    return;
   }
 
   const outcome = await recordHealthSnapshotWithReceiptFor(

@@ -165,6 +165,7 @@ jobs:
       - name: Install ffmpeg for the video gate fixtures
         if: matrix.leg == 'packages' && contains(fromJSON(steps.classify.outputs.packages), '@fluncle/video')
         run: |
+          sudo bash scripts/quality/ensure-apt-sources.sh
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
           ffmpeg -hide_banner -encoders | grep -q libx264
@@ -188,6 +189,7 @@ jobs:
         if: matrix.leg == 'scripts' && (steps.classify.outputs.scripts == 'true')
         run: |
           if ! ffmpeg -version >/dev/null 2>&1; then
+            sudo bash scripts/quality/ensure-apt-sources.sh
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
@@ -363,7 +365,9 @@ jobs:
       - name: Install Playwright Chromium
         if: steps.classify.outputs.e2e == 'true'
         working-directory: apps/web
-        run: bunx playwright install --with-deps chromium
+        run: |
+          sudo bash ../../scripts/quality/ensure-apt-sources.sh
+          bunx playwright install --with-deps chromium
 
       - name: Run the full deterministic public-web contract
         if: steps.classify.outputs.e2e == 'true'
