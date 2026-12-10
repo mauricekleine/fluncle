@@ -754,7 +754,7 @@ export const INCIDENT_MUTATION_POLICIES = {
     rationale: "Only allowed rows without the current rearm stamp are changed.",
     reconciliation: "Read the artist's rearm stamp before repeating the bounded rearm.",
   },
-  stripCrawlerPrefixes: {
+  stripProjectedCrawlerPrefixes: {
     kind: "replay-safe-idempotent",
     rationale: "Only crawler-prefixed rows with null MBID are filled from stable identity.",
     reconciliation: "Read the recording MBID before repeating the prefix fill.",
@@ -2605,7 +2605,7 @@ export const DATABASE_OPERATION_REGISTRY: readonly RecurringDatabaseOperation[] 
     heavy: false,
     incidents: [
       incident(
-        "stripCrawlerPrefixes",
+        "stripProjectedCrawlerPrefixes",
         "backfill.recording-mbids",
         "write",
         "apps/web/src/lib/server/recording-mbids.ts",

@@ -292,7 +292,9 @@ describe("due-work producer maintenance inventory", () => {
       entry.producers.map((producer) => `${entry.file}:${producer}`),
     ).sort();
     const sources = await productionSourceTexts();
-    const calls = sources.flatMap(({ file, sourceText }) => maintenanceCalls(file, sourceText));
+    const calls = sources.flatMap(({ file, sourceText }) =>
+      file === "integration-db.ts" ? [] : maintenanceCalls(file, sourceText),
+    );
     const actual = [...new Set(calls.map((call) => `${call.file}:${call.producer}`))].sort();
 
     expect(actual).toEqual(expected);

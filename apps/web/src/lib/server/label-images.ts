@@ -9,15 +9,13 @@ import {
 } from "./discogs";
 import { getDb, typedRows } from "./db";
 import { markDueWorkSourceMaintenanceFromSelectStatements } from "./due-work";
-import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import { textDueWorkContinuation } from "./due-work-order";
 import { readOptionalEnv } from "./env";
 import { logEvent } from "./log";
 import { MB_USER_AGENT, mbFetch } from "./musicbrainz";
 
 const MAX_BATCH = 4;
-
-const COOLDOWN_MS = 6 * 60 * 60 * 1000;
 
 const LABEL_LOGO_CACHE_CONTROL = "public, max-age=604800, immutable";
 
@@ -279,34 +277,6 @@ async function listProjectedLabels(
   return restoreLabelImageOrder(typedRows<LabelWorkRow>(result.rows), page.subjectIds);
 }
 
-async function listPendingLabels(
-  limit: number,
-  cursor: string | undefined,
-  slugs?: string[],
-): Promise<LabelWorkRow[]> {
-  if (slugs?.length === 0) {
-    return [];
-  }
-
-  const db = await getDb();
-  const cooldownBefore = new Date(Date.now() - COOLDOWN_MS).toISOString();
-  const slugFilter = slugs ? `and slug in (${slugs.map(() => "?").join(", ")})` : "";
-  const cursorFilter = cursor ? "and slug > ?" : "";
-
-  const result = await db.execute({
-    args: [cooldownBefore, ...(slugs ?? []), ...(cursor ? [cursor] : []), limit],
-    sql: `select slug, name, mb_label_id, discogs_label_id, image_failures
-         from labels
-         where image_state = 'pending'
-           and (image_attempted_at is null or image_attempted_at < ?)
-           ${slugFilter}
-           ${cursorFilter}
-         order by slug asc limit ?`,
-  });
-
-  return typedRows<LabelWorkRow>(result.rows);
-}
-
 async function persistLabelMbLabelIdInternal(
   slug: string,
   mbLabelId: string,
@@ -556,9 +526,7 @@ export async function resolveLabelImages(
 
   const selectedCursor = candidateSlugs && candidateSlugs.length > 0 ? undefined : cursor;
   const selectedSlugs = candidateSlugs && candidateSlugs.length > 0 ? candidateSlugs : undefined;
-  const rows = (await isTrackWorkDueCutoverEnabled())
-    ? await listProjectedLabels(batchLimit, selectedCursor, selectedSlugs)
-    : await listPendingLabels(batchLimit, selectedCursor, selectedSlugs);
+  const rows = await listProjectedLabels(batchLimit, selectedCursor, selectedSlugs);
 
   const discogsWork: DiscogsLabelWork[] = [];
   const resolved: string[] = [];

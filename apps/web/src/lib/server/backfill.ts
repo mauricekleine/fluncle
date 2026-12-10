@@ -29,7 +29,7 @@ import {
   isDueWorkMaintenancePending,
 } from "./due-work";
 import { lookupDeezerTrackByIsrc } from "./deezer";
-import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import { encodeDueWorkOrder } from "./due-work-order";
 import {
   type DiscogsEnrichment,
@@ -42,13 +42,7 @@ import {
 } from "./discogs";
 import { readOptionalEnv } from "./env";
 import { lastfmLove } from "./lastfm";
-import {
-  decodeTrackCursor,
-  encodeTrackCursor,
-  getTracksByIds,
-  listTracks,
-  type TrackListItem,
-} from "./tracks";
+import { decodeTrackCursor, encodeTrackCursor, getTracksByIds, type TrackListItem } from "./tracks";
 
 const PAGE_SIZE = 48;
 
@@ -238,64 +232,6 @@ async function readFindingBeforeCatalogue<T>(
   }
 }
 
-async function runPublishedFindingPass(
-  workKind: "apple-finding" | "beatport-finding" | "discogs-track" | "lastfm-track",
-  startCursor: string | undefined,
-  limit: number,
-
-  visit: (track: TrackListItem) => Promise<boolean | "stop">,
-): Promise<string | null> {
-  if (await isTrackWorkDueCutoverEnabled()) {
-    return runProjectedPublishedFindingPass(workKind, startCursor, limit, visit);
-  }
-
-  let cursor = startCursor;
-  let handled = 0;
-  let lastVisited: { addedAt: string; trackId: string } | undefined;
-
-  while (handled < limit) {
-    const page = await listTracks({
-      cursor: decodeTrackCursor(cursor ?? null),
-      limit: PAGE_SIZE,
-      order: "desc",
-    });
-
-    for (const track of page.tracks) {
-      if (handled >= limit) {
-        break;
-      }
-
-      if (!isPublishedFinding(track)) {
-        continue;
-      }
-
-      lastVisited = { addedAt: track.addedAt, trackId: track.trackId };
-
-      const outcome = await visit(track);
-
-      if (outcome === "stop") {
-        return lastVisited ? encodeTrackCursor(lastVisited) : (cursor ?? null);
-      }
-
-      if (outcome) {
-        handled += 1;
-      }
-    }
-
-    if (handled >= limit) {
-      return lastVisited ? encodeTrackCursor(lastVisited) : (page.nextCursor ?? null);
-    }
-
-    if (!page.nextCursor) {
-      return null;
-    }
-
-    cursor = page.nextCursor;
-  }
-
-  return lastVisited ? encodeTrackCursor(lastVisited) : (cursor ?? null);
-}
-
 function findingDueContinuation(
   cursor: ReturnType<typeof decodeTrackCursor>,
 ): { sortKey: string; subjectId: string } | undefined {
@@ -312,7 +248,7 @@ function findingDueContinuation(
   };
 }
 
-async function runProjectedPublishedFindingPass(
+async function runPublishedFindingPass(
   workKind: "apple-finding" | "beatport-finding" | "discogs-track" | "lastfm-track",
   startCursor: string | undefined,
   limit: number,
@@ -572,21 +508,16 @@ export async function backfillDiscogsIds(
   if (options.discogsCandidates !== undefined) {
     const suppliedIds = [...suppliedByTrack.keys()];
     let selectedIds: string[];
-    const cutoverEnabled = await isTrackWorkDueCutoverEnabled();
 
-    if (cutoverEnabled) {
-      if (suppliedIds.length === 0) {
-        selectedIds = [];
-      } else {
-        const db = await getDb();
-        const page = await readPromotedDueWorkPage(db, "discogs-track", {
-          limit: suppliedIds.length,
-          subjectIds: suppliedIds,
-        });
-        selectedIds = page.subjectIds;
-      }
+    if (suppliedIds.length === 0) {
+      selectedIds = [];
     } else {
-      selectedIds = suppliedIds;
+      const db = await getDb();
+      const page = await readPromotedDueWorkPage(db, "discogs-track", {
+        limit: suppliedIds.length,
+        subjectIds: suppliedIds,
+      });
+      selectedIds = page.subjectIds;
     }
 
     const tracks = await getTracksByIds(selectedIds);
@@ -1245,79 +1176,42 @@ async function beatportCatalogueLimit(): Promise<number> {
 async function listBeatportCatalogueWork(limit: number): Promise<BeatportCatalogueCandidate[]> {
   const db = await getDb();
 
-  if (await isTrackWorkDueCutoverEnabled()) {
-    const page = await readPromotedDueWorkPage(db, "beatport-catalogue", { limit });
-    if (page.subjectIds.length === 0) {
-      return [];
-    }
-    const placeholders = page.subjectIds.map(() => "?").join(", ");
-    const result = await db.execute({
-      args: page.subjectIds,
-      sql: `select t.track_id, t.isrc, t.title, t.artists_json,
+  const page = await readPromotedDueWorkPage(db, "beatport-catalogue", { limit });
+  if (page.subjectIds.length === 0) {
+    return [];
+  }
+  const placeholders = page.subjectIds.map(() => "?").join(", ");
+  const result = await db.execute({
+    args: page.subjectIds,
+    sql: `select t.track_id, t.isrc, t.title, t.artists_json,
                    t.backfill_beatport_attempted_at as attempted_at,
                    t.backfill_beatport_failures as failures
             from tracks t
             where t.track_id in (${placeholders})`,
-    });
-    const byId = new Map(
-      typedRows<{
-        artists_json: null | string;
-        attempted_at: null | string;
-        failures: null | number;
-        isrc: string;
-        title: string;
-        track_id: string;
-      }>(result.rows).map((row) => [
-        row.track_id,
-        {
-          artists: parseArtistsJson(row.artists_json ?? "[]"),
-          attemptedAt: row.attempted_at,
-          failures: typeof row.failures === "number" ? row.failures : 0,
-          isrc: row.isrc,
-          title: row.title,
-          trackId: row.track_id,
-        },
-      ]),
-    );
-    return page.subjectIds
-      .map((trackId) => byId.get(trackId))
-      .filter((candidate): candidate is BeatportCatalogueCandidate => candidate !== undefined);
-  }
-
-  const cutoff = new Date(Date.now() - COOLDOWN_BASE_MS).toISOString();
-  const result = await db.execute({
-    args: [cutoff, limit],
-
-    sql: `select t.track_id, t.isrc, t.title, t.artists_json,
-                 t.backfill_beatport_attempted_at as attempted_at,
-                 t.backfill_beatport_failures as failures
-          from tracks t
-          where t.is_catalogue = 1
-            and t.beatport_url is null
-            and t.isrc is not null and trim(t.isrc) <> ''
-            and t.backfill_beatport_done_at is null
-            and (t.backfill_beatport_attempted_at is null
-                 or (t.backfill_beatport_failures > 0
-                     and t.backfill_beatport_attempted_at < ?))
-          order by t.capture_priority desc, t.track_id desc
-          limit ?`,
   });
-
-  return typedRows<{
-    artists_json: null | string;
-    attempted_at: null | string;
-    failures: null | number;
-    isrc: string;
-    title: string;
-    track_id: string;
-  }>(result.rows).map((row) => ({
-    artists: parseArtistsJson(row.artists_json ?? "[]"),
-    attemptedAt: row.attempted_at,
-    failures: typeof row.failures === "number" ? row.failures : 0,
-    isrc: row.isrc,
-    title: row.title,
-    trackId: row.track_id,
-  }));
+  const byId = new Map(
+    typedRows<{
+      artists_json: null | string;
+      attempted_at: null | string;
+      failures: null | number;
+      isrc: string;
+      title: string;
+      track_id: string;
+    }>(result.rows).map((row) => [
+      row.track_id,
+      {
+        artists: parseArtistsJson(row.artists_json ?? "[]"),
+        attemptedAt: row.attempted_at,
+        failures: typeof row.failures === "number" ? row.failures : 0,
+        isrc: row.isrc,
+        title: row.title,
+        trackId: row.track_id,
+      },
+    ]),
+  );
+  return page.subjectIds
+    .map((trackId) => byId.get(trackId))
+    .filter((candidate): candidate is BeatportCatalogueCandidate => candidate !== undefined);
 }
 
 async function drainBeatportCatalogue(dryRun: boolean): Promise<{
@@ -1414,76 +1308,40 @@ const CATALOGUE_FACTS_MAX_PER_PASS = 10;
 async function listCatalogueAppleWork(limit: number): Promise<CatalogueAppleCandidate[]> {
   const db = await getDb();
 
-  if (await isTrackWorkDueCutoverEnabled()) {
-    const page = await readPromotedDueWorkPage(db, "apple-catalogue", { limit });
-    if (page.subjectIds.length === 0) {
-      return [];
-    }
-    const placeholders = page.subjectIds.map(() => "?").join(", ");
-    const result = await db.execute({
-      args: page.subjectIds,
-      sql: `select t.track_id, t.isrc, t.album_id,
+  const page = await readPromotedDueWorkPage(db, "apple-catalogue", { limit });
+  if (page.subjectIds.length === 0) {
+    return [];
+  }
+  const placeholders = page.subjectIds.map(() => "?").join(", ");
+  const result = await db.execute({
+    args: page.subjectIds,
+    sql: `select t.track_id, t.isrc, t.album_id,
                    t.backfill_apple_music_attempted_at as attempted_at,
                    t.backfill_apple_music_failures as failures
             from tracks t
             where t.track_id in (${placeholders})`,
-    });
-    const byId = new Map(
-      typedRows<{
-        album_id: null | string;
-        attempted_at: null | string;
-        failures: null | number;
-        isrc: string;
-        track_id: string;
-      }>(result.rows).map((row) => [
-        row.track_id,
-        {
-          albumId: row.album_id,
-          attemptedAt: row.attempted_at,
-          failures: typeof row.failures === "number" ? row.failures : 0,
-          isrc: row.isrc,
-          trackId: row.track_id,
-        },
-      ]),
-    );
-    return page.subjectIds
-      .map((trackId) => byId.get(trackId))
-      .filter((candidate): candidate is CatalogueAppleCandidate => candidate !== undefined);
-  }
-
-  const cutoff = new Date(Date.now() - COOLDOWN_BASE_MS).toISOString();
-  const result = await db.execute({
-    args: [cutoff, limit],
-    sql: `select t.track_id, t.isrc, t.album_id,
-                 t.backfill_apple_music_attempted_at as attempted_at,
-                 t.backfill_apple_music_failures as failures
-          from tracks t
-          where t.is_catalogue = 1
-            and t.apple_music_url is null
-            and t.isrc is not null and trim(t.isrc) <> ''
-            and t.backfill_apple_music_done_at is null
-            and (t.backfill_apple_music_attempted_at is null
-                 or t.backfill_apple_music_attempted_at < ?)
-          -- The full tracks_vendor_worklist_idx includes nullable capture priorities and carries
-          -- this exact is_catalogue/order/tiebreak shape. Never-ranked NULL rows remain eligible and
-          -- sort last without restoring the redundant capture-priority singleton.
-          order by t.capture_priority desc, t.track_id desc
-          limit ?`,
   });
-
-  return typedRows<{
-    album_id: null | string;
-    attempted_at: null | string;
-    failures: null | number;
-    isrc: string;
-    track_id: string;
-  }>(result.rows).map((row) => ({
-    albumId: row.album_id,
-    attemptedAt: row.attempted_at,
-    failures: typeof row.failures === "number" ? row.failures : 0,
-    isrc: row.isrc,
-    trackId: row.track_id,
-  }));
+  const byId = new Map(
+    typedRows<{
+      album_id: null | string;
+      attempted_at: null | string;
+      failures: null | number;
+      isrc: string;
+      track_id: string;
+    }>(result.rows).map((row) => [
+      row.track_id,
+      {
+        albumId: row.album_id,
+        attemptedAt: row.attempted_at,
+        failures: typeof row.failures === "number" ? row.failures : 0,
+        isrc: row.isrc,
+        trackId: row.track_id,
+      },
+    ]),
+  );
+  return page.subjectIds
+    .map((trackId) => byId.get(trackId))
+    .filter((candidate): candidate is CatalogueAppleCandidate => candidate !== undefined);
 }
 
 export async function backfillAppleMusicCatalogue(
@@ -1679,14 +1537,6 @@ const DEEZER_MAX_BATCH = 25;
 
 const DEEZER_DELAY_MS = 250;
 
-const DEEZER_MAX_FAILURES = 3;
-
-const DEEZER_WORK_GATE = `t.deezer_track_id is null
-  and t.backfill_deezer_attempted_at is null
-  and t.backfill_deezer_failures < ?
-  and t.isrc is not null and trim(t.isrc) <> ''
-  and t.duration_ms > 0`;
-
 async function listDeezerWork(
   limit: number,
 ): Promise<{ candidates: DeezerCandidate[]; findingPending?: DueWorkMaintenancePendingError }> {
@@ -1699,66 +1549,34 @@ async function listDeezerWork(
       trackId: row.track_id,
     }));
 
-  if (await isTrackWorkDueCutoverEnabled()) {
-    const { pending: findingPending, result: findingPage } = await readFindingBeforeCatalogue(
-      readPromotedDueWorkPage(db, "deezer-finding", { emptyPageUnderDebt: "serve", limit }),
-    );
-    const subjectIds = [...(findingPage?.subjectIds ?? [])];
-    const remaining = limit - subjectIds.length;
-    if (remaining > 0) {
-      const cataloguePage = await readPromotedDueWorkPage(db, "deezer-catalogue", {
-        limit: remaining,
-      });
-      subjectIds.push(...cataloguePage.subjectIds);
-    }
-    if (subjectIds.length === 0) {
-      return { candidates: [], findingPending };
-    }
-    const placeholders = subjectIds.map(() => "?").join(", ");
-    const result = await db.execute({
-      args: subjectIds,
-      sql: `select t.track_id, t.isrc, t.duration_ms
+  const { pending: findingPending, result: findingPage } = await readFindingBeforeCatalogue(
+    readPromotedDueWorkPage(db, "deezer-finding", { emptyPageUnderDebt: "serve", limit }),
+  );
+  const subjectIds = [...(findingPage?.subjectIds ?? [])];
+  const remaining = limit - subjectIds.length;
+  if (remaining > 0) {
+    const cataloguePage = await readPromotedDueWorkPage(db, "deezer-catalogue", {
+      limit: remaining,
+    });
+    subjectIds.push(...cataloguePage.subjectIds);
+  }
+  if (subjectIds.length === 0) {
+    return { candidates: [], findingPending };
+  }
+  const placeholders = subjectIds.map(() => "?").join(", ");
+  const result = await db.execute({
+    args: subjectIds,
+    sql: `select t.track_id, t.isrc, t.duration_ms
             from tracks t
             where t.track_id in (${placeholders})`,
-    });
-    const byId = new Map(
-      toCandidates(result.rows).map((candidate) => [candidate.trackId, candidate]),
-    );
-    const candidates = subjectIds
-      .map((trackId) => byId.get(trackId))
-      .filter((candidate): candidate is DeezerCandidate => candidate !== undefined);
-    return { candidates, findingPending };
-  }
-
-  const certified = await db.execute({
-    args: [DEEZER_MAX_FAILURES, limit],
-
-    sql: `select t.track_id, t.isrc, t.duration_ms
-          from findings f
-          join tracks t on t.track_id = f.track_id
-          where ${DEEZER_WORK_GATE}
-          order by f.added_at desc, t.track_id
-          limit ?`,
   });
-
-  const candidates = toCandidates(certified.rows);
-
-  if (candidates.length >= limit) {
-    return { candidates };
-  }
-
-  const catalogue = await db.execute({
-    args: [DEEZER_MAX_FAILURES, limit - candidates.length],
-
-    sql: `select t.track_id, t.isrc, t.duration_ms
-          from tracks t
-          where t.is_catalogue = 1
-            and ${DEEZER_WORK_GATE}
-          order by t.capture_priority desc, t.track_id desc
-          limit ?`,
-  });
-
-  return { candidates: [...candidates, ...toCandidates(catalogue.rows)] };
+  const byId = new Map(
+    toCandidates(result.rows).map((candidate) => [candidate.trackId, candidate]),
+  );
+  const candidates = subjectIds
+    .map((trackId) => byId.get(trackId))
+    .filter((candidate): candidate is DeezerCandidate => candidate !== undefined);
+  return { candidates, findingPending };
 }
 
 async function setDeezerTrackId(trackId: string, deezerTrackId: string): Promise<void> {

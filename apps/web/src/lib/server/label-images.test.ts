@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const execute = vi.fn();
+const readPromotedDueWorkPage = vi.fn();
 const mbFetch = vi.fn();
 const fetchDiscogsLabelImage = vi.fn();
 const readOptionalEnv = vi.fn();
@@ -24,7 +25,7 @@ vi.mock("./db", async () => {
   };
 });
 
-vi.mock("./due-work-cutover", () => ({ isTrackWorkDueCutoverEnabled: async () => false }));
+vi.mock("./due-work-cutover", () => ({ readPromotedDueWorkPage }));
 
 vi.mock("./musicbrainz", async () => {
   const actual = await vi.importActual<typeof import("./musicbrainz")>("./musicbrainz");
@@ -52,9 +53,12 @@ function fakeBucket() {
   return { bucket: { put } as unknown as Pick<R2Bucket, "put">, put };
 }
 
-function seedWorklist(rows: unknown[]): void {
-  execute.mockResolvedValueOnce({ rows });
+function seedWorklist<Row extends { slug: string }>(rows: Row[]): void {
+  readPromotedDueWorkPage.mockResolvedValueOnce({ subjectIds: rows.map((row) => row.slug) });
   execute.mockResolvedValue({ rows: [] });
+  if (rows.length > 0) {
+    execute.mockResolvedValueOnce({ rows });
+  }
 }
 
 const HOSPITAL = {
@@ -71,6 +75,7 @@ function writtenSql(): string[] {
 
 beforeEach(() => {
   execute.mockReset();
+  readPromotedDueWorkPage.mockReset().mockResolvedValue({ subjectIds: [] });
   mbFetch.mockReset();
   fetchDiscogsLabelImage.mockReset();
   readOptionalEnv.mockReset();
@@ -336,7 +341,7 @@ describe("resolveLabelImages — the fallback ladder", () => {
   });
 
   it("previews the eligible worklist on a dry run without any vendor call or write", async () => {
-    execute.mockResolvedValueOnce({ rows: [HOSPITAL] });
+    seedWorklist([HOSPITAL]);
 
     const { bucket, put } = fakeBucket();
     const result = await resolveLabelImages(bucket, 50, true);

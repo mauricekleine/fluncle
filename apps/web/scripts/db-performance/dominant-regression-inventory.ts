@@ -47,14 +47,15 @@ export const DOMINANT_REGRESSION_INVENTORY = freezeInventory([
   {
     compatibility: {
       description:
-        "The due-work read flag remains default-off while the legacy selector is retained.",
+        "Artist-credit resolution hydrates the selected track IDs from the due-work queue.",
       source: {
         file: "apps/web/src/lib/server/due-work-cutover.ts",
-        marker: "TRACK_WORK_DUE_CUTOVER_ENABLED_KEY",
+        marker: "readPromotedDueWorkPage",
       },
       test: {
         file: "apps/web/src/lib/server/due-work-cutover.integration.test.ts",
-        marker: "keeps the legacy selector when the flag is unset, malformed, or unreadable",
+        marker:
+          "reads ready due rows in bounded order, hydrates only their IDs, and keeps the wire exact",
       },
     },
     finalImplementation: [
@@ -208,15 +209,15 @@ export const DOMINANT_REGRESSION_INVENTORY = freezeInventory([
   },
   {
     compatibility: {
-      description:
-        "The track-work due cutover remains default-off and keeps legacy selectors available until each consumer is cut over.",
+      description: "Worklist readers hydrate bounded pages of due IDs from source rows.",
       source: {
         file: "apps/web/src/lib/server/due-work-cutover.ts",
-        marker: "isTrackWorkDueCutoverEnabled",
+        marker: "readPromotedDueWorkPage",
       },
       test: {
         file: "apps/web/src/lib/server/due-work-cutover.integration.test.ts",
-        marker: "keeps the legacy selector when the flag is unset, malformed, or unreadable",
+        marker:
+          "reads ready due rows in bounded order, hydrates only their IDs, and keeps the wire exact",
       },
     },
     finalImplementation: [

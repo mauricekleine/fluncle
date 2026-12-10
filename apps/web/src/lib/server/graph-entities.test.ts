@@ -25,7 +25,7 @@ import { listArtistsHubPage, listArtistsMissingBio, upsertTrackArtists } from ".
 import { flattenArtistGroups, listLabelCatalogue } from "./catalogue-groups";
 import { readClientProperty } from "./db";
 import { LONG_FORM_MS } from "../catalogue-eligibility";
-import { createIntegrationDb, syncHubCounts } from "./integration-db";
+import { markSeedWork, createIntegrationDb, syncHubCounts } from "./integration-db";
 import { getGraphPreview } from "./graph-preview";
 import {
   getLabelBySlug,
@@ -91,7 +91,7 @@ async function reconcile(): Promise<void> {
 }
 
 beforeEach(async () => {
-  db = await createIntegrationDb();
+  db = await createIntegrationDb({ projectSeedWork: true });
   holder.db = db;
 });
 
@@ -1059,6 +1059,9 @@ describe("the bio worklist is catalogue-aware (indexable findings-free entities 
       sql: `update artists set bio = ? where slug = ?`,
     });
 
+    if (deep) {
+      await markSeedWork(db, "artist", deep.id);
+    }
     const after = await listArtistsMissingBio(100);
     expect(after.map((entry) => entry.name)).not.toContain("Deep Artist");
   });
@@ -1096,6 +1099,9 @@ describe("the bio worklist is catalogue-aware (indexable findings-free entities 
       sql: `update labels set bio = ? where slug = ?`,
     });
 
+    if (deep) {
+      await markSeedWork(db, "label", deep.id);
+    }
     const after = await listLabelsMissingBio(100);
     expect(after.map((entry) => entry.name)).not.toContain("Deep Catalogue");
   });
@@ -1130,6 +1136,9 @@ describe("the bio worklist is catalogue-aware (indexable findings-free entities 
       sql: `update albums set bio = ? where slug = ?`,
     });
 
+    if (deep) {
+      await markSeedWork(db, "album", deep.id);
+    }
     const after = await listAlbumsMissingBio(100);
     expect(after.map((entry) => entry.name)).not.toContain("Deep Record");
   });

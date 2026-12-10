@@ -10,11 +10,7 @@ import { type CatalogueCaptureState, isCatalogueCaptureOpen } from "./capture-bu
 import { LONG_FORM_MS, MIN_TRACK_MS } from "./catalogue";
 import { parseArtistsJson } from "./artists";
 import { getDb, typedRows } from "./db";
-import {
-  countTrackWorkDue,
-  isTrackWorkDueCutoverEnabled,
-  readTrackWorkDueIds,
-} from "./due-work-cutover";
+import { countTrackWorkDue, readTrackWorkDueIds } from "./due-work-cutover";
 import { type DueWorkClient } from "./due-work";
 import {
   CAPTURE_FAILED_COOLDOWN_MS,
@@ -23,12 +19,6 @@ import {
 } from "./tracks";
 
 export type { TrackWorkItem, TrackWorkKind, TrackWorkScope };
-
-export const ISRC_RECOVERY_REASK_AFTER_DAYS = 21;
-
-export const YOUTUBE_PROVENANCE_REASK_AFTER_DAYS = 90;
-
-export const YOUTUBE_PROVENANCE_MAX_FAILURES = 5;
 
 type WorkRow = {
   analyzed_from: null | string;
@@ -55,25 +45,10 @@ const WORK_SELECT = `t.track_id, t.title, t.artists_json, t.isrc, t.label, t.dur
   f.log_id as log_id,
   (f.track_id is not null) as certified`;
 
-function workOrder(kind: TrackWorkKind, half: Exclude<TrackWorkScope, "all">): string {
-  const catalogueCapture = kind === "capture" && half === "catalogue";
-  const capturePriority = catalogueCapture
-    ? "t.capture_priority"
-    : "coalesce(t.capture_priority, 0)";
-  const anchored = catalogueCapture ? "\n  (t.spotify_uri is not null) desc," : "";
-
-  return `order by ${capturePriority} desc,${anchored}
-  coalesce(t.demand_score, 0) desc,
-  coalesce(f.added_at, '') desc,
-  t.track_id desc`;
-}
-
 const ANCHOR_ORDER = `order by t.has_isrc desc,
   t.has_embedding desc,
   t.nearest_finding_score desc,
   t.track_id desc`;
-
-const REVERDICT_ORDER = `order by t.youtube_verified_at asc, t.track_id asc`;
 
 export function scopeClause(scope: TrackWorkScope): string {
   if (scope === "findings") {
@@ -96,51 +71,7 @@ export function workHalfClause(kind: TrackWorkKind, half: Exclude<TrackWorkScope
   return `${scopeClause(half)} and t.is_catalogue = ${half === "catalogue" ? 1 : 0}${captureSeek}`;
 }
 
-export function kindClause(kind: TrackWorkKind): { args: string[]; sql: string } {
-  if (kind === "youtube-provenance") {
-    const cutoff = new Date(
-      Date.now() - YOUTUBE_PROVENANCE_REASK_AFTER_DAYS * 24 * 60 * 60 * 1000,
-    ).toISOString();
-
-    return {
-      args: [cutoff],
-      sql: `t.source_audio_key is not null
-            and t.youtube_video_id is null
-            and t.source_verification is null
-            and coalesce(t.capture_status, '') <> 'wrong-audio'
-            and coalesce(t.youtube_provenance_failures, 0) < ${YOUTUBE_PROVENANCE_MAX_FAILURES}
-            and (t.youtube_verified_at is null or t.youtube_verified_at < ?)`,
-    };
-  }
-
-  if (kind === "youtube-reverdict") {
-    return {
-      args: [],
-      sql: `t.youtube_video_id is not null
-            and coalesce(t.youtube_video_official, 0) <> 1`,
-    };
-  }
-
-  if (kind === "isrc-recovery") {
-    const cutoff = new Date(
-      Date.now() - ISRC_RECOVERY_REASK_AFTER_DAYS * 24 * 60 * 60 * 1000,
-    ).toISOString();
-
-    return {
-      args: [cutoff],
-
-      sql: `f.track_id is null
-            and t.spotify_uri is null
-            and t.has_isrc = 0
-            and t.spotify_anchor_attempted_at is null
-            and t.duration_ms > 0
-            and t.dismissed_at is null
-            and t.duplicate_of_track_id is null
-            and ${ANCHOR_RULED_OUT_LABEL_CLAUSE}
-            and (t.isrc_recovery_attempted_at is null or t.isrc_recovery_attempted_at < ?)`,
-    };
-  }
-
+export function kindClause(kind: "anchor" | "capture" | "embed"): { args: string[]; sql: string } {
   if (kind === "anchor") {
     const cutoff = new Date(
       Date.now() - ANCHOR_REASK_AFTER_DAYS * 24 * 60 * 60 * 1000,
@@ -181,16 +112,6 @@ export function kindClause(kind: TrackWorkKind): { args: string[]; sql: string }
                   and t.duration_ms >= ${MIN_TRACK_MS}
                   and t.duration_ms < ${LONG_FORM_MS})
             )`,
-    };
-  }
-
-  if (kind === "analyze") {
-    return {
-      args: [],
-
-      sql: `t.source_audio_key is not null
-            and t.capture_status <> 'wrong-audio'
-            and (t.analyzed_at is null or t.analyzed_from is null or t.analyzed_from <> 'full')`,
     };
   }
 
@@ -254,7 +175,6 @@ export async function listTrackWork(options: {
   const effectiveScope: TrackWorkScope = catalogueShut ? "findings" : scope;
 
   const db = await getDb();
-  const dueCutoverEnabled = await isTrackWorkDueCutoverEnabled();
 
   let rows: WorkRow[];
 
@@ -275,57 +195,13 @@ export async function listTrackWork(options: {
       db,
       typedRows<{ track_id: string }>(result.rows).map((row) => row.track_id),
     );
-  } else if (dueCutoverEnabled) {
+  } else {
     const selectedIds = await readTrackWorkDueIds(db, {
       kind,
       limit: page,
       scope: effectiveScope,
     });
     rows = await hydrateWorkRows(db, selectedIds);
-  } else {
-    const kindWhere = kindClause(kind);
-
-    const specialistOrder =
-      kind === "anchor" || kind === "isrc-recovery"
-        ? ANCHOR_ORDER
-        : kind === "youtube-reverdict"
-          ? REVERDICT_ORDER
-          : null;
-
-    const readRows = async (where: string, order: string, limit: number): Promise<WorkRow[]> => {
-      const result = await db.execute({
-        args: [...kindWhere.args, limit],
-
-        sql: `select ${WORK_SELECT}
-              from tracks t${order === ANCHOR_ORDER ? " indexed by tracks_anchor_order_idx" : ""}
-              left join findings f on f.track_id = t.track_id
-              where ${where} and ${kindWhere.sql}
-              ${order}
-              limit ?`,
-      });
-
-      return typedRows<WorkRow>(result.rows);
-    };
-
-    if (specialistOrder !== null) {
-      rows = await readRows(scopeClause(effectiveScope), specialistOrder, page);
-    } else {
-      const halves: Exclude<TrackWorkScope, "all">[] =
-        effectiveScope === "all" ? ["findings", "catalogue"] : [effectiveScope];
-      rows = [];
-
-      for (const half of halves) {
-        const remaining = page - rows.length;
-
-        if (remaining === 0) {
-          break;
-        }
-
-        rows.push(
-          ...(await readRows(workHalfClause(kind, half), workOrder(kind, half), remaining)),
-        );
-      }
-    }
   }
 
   const items: TrackWorkItem[] = rows.map((row) => {
@@ -454,21 +330,5 @@ export async function countTrackWork(options: {
     return Number(typedRows<{ queued: number }>(result.rows)[0]?.queued ?? 0);
   }
 
-  if (await isTrackWorkDueCutoverEnabled()) {
-    return countTrackWorkDue(db, { kind, scope: effectiveScope });
-  }
-
-  const kindWhere = kindClause(kind);
-  const where = `${scopeClause(effectiveScope)} and ${kindWhere.sql}`;
-
-  const needsFindings = where.includes("f.");
-  const result = await db.execute({
-    args: kindWhere.args,
-    sql: `select count(*) as queued
-          from tracks t
-          ${needsFindings ? "left join findings f on f.track_id = t.track_id" : ""}
-          where ${where}`,
-  });
-
-  return Number(typedRows<{ queued: number }>(result.rows)[0]?.queued ?? 0);
+  return countTrackWorkDue(db, { kind, scope: effectiveScope });
 }

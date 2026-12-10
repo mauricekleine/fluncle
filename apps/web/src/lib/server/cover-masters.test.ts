@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const execute = vi.fn();
+const readPromotedDueWorkPage = vi.fn();
 
 vi.mock("./db", async () => {
   const actual = await vi.importActual<typeof import("./db")>("./db");
@@ -21,7 +22,7 @@ vi.mock("./db", async () => {
   };
 });
 
-vi.mock("./due-work-cutover", () => ({ isTrackWorkDueCutoverEnabled: async () => false }));
+vi.mock("./due-work-cutover", () => ({ readPromotedDueWorkPage }));
 
 vi.mock("./log", () => ({ logEvent: vi.fn() }));
 
@@ -65,9 +66,12 @@ function fakeBucket() {
   return { bucket: { put } as unknown as Pick<R2Bucket, "put">, put };
 }
 
-function seedWorklist(rows: unknown[]): void {
-  execute.mockResolvedValueOnce({ rows });
+function seedWorklist<Row extends { slug: string }>(rows: Row[]): void {
+  readPromotedDueWorkPage.mockResolvedValueOnce({ subjectIds: rows.map((row) => row.slug) });
   execute.mockResolvedValue({ rows: [] });
+  if (rows.length > 0) {
+    execute.mockResolvedValueOnce({ rows });
+  }
 }
 
 function stubImageFetch(png: ArrayBuffer, contentType = "image/png") {
@@ -91,6 +95,7 @@ const APPLE_TEMPLATE = "https://is1-ssl.mzstatic.com/image/thumb/abc/{w}x{h}bb.j
 
 beforeEach(() => {
   execute.mockReset();
+  readPromotedDueWorkPage.mockReset().mockResolvedValue({ subjectIds: [] });
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => new Response(null, { status: 404 })),
@@ -378,19 +383,17 @@ describe("resolveCoverMasters — the artist floor + the shared cap", () => {
 
 describe("resolveCoverMasters — sweep discipline", () => {
   it("previews the worklist on a dry run without any fetch or write", async () => {
-    execute.mockResolvedValueOnce({
-      rows: [
-        {
-          artwork_height: null,
-          artwork_url_template: null,
-          artwork_width: null,
-          caa_cover_url: null,
-          image_failures: 0,
-          slug: "dry-album",
-          spotify_cover_url: "https://i.scdn.co/image/ab67616d00001e02abc",
-        },
-      ],
-    });
+    seedWorklist([
+      {
+        artwork_height: null,
+        artwork_url_template: null,
+        artwork_width: null,
+        caa_cover_url: null,
+        image_failures: 0,
+        slug: "dry-album",
+        spotify_cover_url: "https://i.scdn.co/image/ab67616d00001e02abc",
+      },
+    ]);
     const fetchMock = stubImageFetch(pngBytes(640, 640));
 
     const { bucket, put } = fakeBucket();

@@ -4,7 +4,7 @@ import {
   DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID,
   markDueWorkSourceMaintenanceStatements,
 } from "./due-work";
-import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import { textDueWorkContinuation } from "./due-work-order";
 import { adoptArtistMbid, mintArtistByMbid } from "./artists";
 import { buildArtistFoldMap, loadAliases, loadArtists } from "./backfill-artist-edges";
@@ -153,38 +153,6 @@ type WorkRow = {
   track_id: string;
 };
 
-async function listWork(
-  db: Awaited<ReturnType<typeof getDb>>,
-  limit: number,
-  cursor: string | undefined,
-): Promise<WorkRow[]> {
-  const result = await db.execute({
-    args: cursor ? [cursor, limit] : [limit],
-    sql: cursor
-      ? `select t.track_id, t.mb_recording_id, t.is_catalogue,
-                t.key is not null and t.has_embedding = 1 as is_rankable
-         from tracks t
-         left join track_artists ta on ta.track_id = t.track_id
-         where ta.track_id is null
-           and t.artist_edges_backfilled_at is not null
-           and t.artist_credits_backfilled_at is null
-           and t.track_id > ?
-         order by t.track_id asc
-         limit ?`
-      : `select t.track_id, t.mb_recording_id, t.is_catalogue,
-                t.key is not null and t.has_embedding = 1 as is_rankable
-         from tracks t
-         left join track_artists ta on ta.track_id = t.track_id
-         where ta.track_id is null
-           and t.artist_edges_backfilled_at is not null
-           and t.artist_credits_backfilled_at is null
-         order by t.track_id asc
-         limit ?`,
-  });
-
-  return typedRows<WorkRow>(result.rows);
-}
-
 async function hydrateProjectedWork(
   db: Awaited<ReturnType<typeof getDb>>,
   trackIds: readonly string[],
@@ -272,18 +240,14 @@ export async function resolveArtistCredits(
 ): Promise<ArtistCreditsBackfillResult> {
   const db = await getDb();
   const batchLimit = Math.max(1, Math.min(limit, MAX_BATCH));
-  const dueWorkCutoverEnabled = await isTrackWorkDueCutoverEnabled();
+
   let rows: WorkRow[];
 
-  if (dueWorkCutoverEnabled) {
-    const page = await readPromotedDueWorkPage(db, "artist-credits", {
-      continuation: cursor ? textDueWorkContinuation(cursor) : undefined,
-      limit: batchLimit,
-    });
-    rows = await hydrateProjectedWork(db, page.subjectIds);
-  } else {
-    rows = await listWork(db, batchLimit, cursor);
-  }
+  const page = await readPromotedDueWorkPage(db, "artist-credits", {
+    continuation: cursor ? textDueWorkContinuation(cursor) : undefined,
+    limit: batchLimit,
+  });
+  rows = await hydrateProjectedWork(db, page.subjectIds);
 
   let scanned = 0;
   let mintedArtists = 0;

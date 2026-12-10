@@ -76,7 +76,10 @@ describe("track_duplicate_keys writer inventory", () => {
       isrcWriterFiles.filter((file) => {
         const contents = source(file);
 
-        return !contents.includes("TrackDuplicate") || !contents.includes("db.batch(");
+        return (
+          !contents.includes("TrackDuplicate") ||
+          (!contents.includes("db.batch(") && !contents.includes("batchDueWorkSourceMutation("))
+        );
       }),
     ).toEqual([]);
   });

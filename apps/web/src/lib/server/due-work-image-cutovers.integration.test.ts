@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createIntegrationDb } from "./integration-db";
 import { upsertDueWork, type DueWorkProjection, type DueWorkSubjectType } from "./due-work";
 import { encodeDueWorkOrder } from "./due-work-order";
-import { deleteSetting, setSetting } from "./settings";
 
 const holder = vi.hoisted(() => ({ db: undefined as Client | undefined }));
 
@@ -17,7 +16,6 @@ vi.mock("./db", async (importOriginal) => {
 
 import { backfillArtistImages } from "./backfill-artist-images";
 import { resolveCoverMasters } from "./cover-masters";
-import { TRACK_WORK_DUE_CUTOVER_ENABLED_KEY } from "./due-work-cutover";
 import { resolveLabelImages } from "./label-images";
 
 let db: Client;
@@ -98,7 +96,7 @@ afterEach(() => {
 });
 
 describe("Goal C cover and image selector cutovers", () => {
-  it("keeps the default-off album selector, then promotes, bounds, orders, and resumes the projection", async () => {
+  it("promotes, bounds, orders, and resumes the projection", async () => {
     await seedAlbum("legacy-only");
     await seedAlbum("alpha");
     await seedAlbum("beta");
@@ -106,10 +104,7 @@ describe("Goal C cover and image selector cutovers", () => {
     await project("album.cover-master", "album", "alpha");
 
     const bucket = fakeBucket();
-    const legacy = await resolveCoverMasters(bucket, "album", 10, true);
-    expect(legacy.resolved).toEqual(["alpha", "beta", "legacy-only"]);
 
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
     const execute = vi.spyOn(db, "execute");
     const first = await resolveCoverMasters(bucket, "album", 1, true);
     expect(first.resolved).toEqual(["alpha"]);
@@ -132,8 +127,6 @@ describe("Goal C cover and image selector cutovers", () => {
     expect(second.resolved).toEqual(["beta"]);
     expect(second.nextCursor).toBe("beta");
     expect(second.resolved).not.toContain("legacy-only");
-
-    await deleteSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY);
   });
 
   it("hydrates artist cover masters only from their projected slug page", async () => {
@@ -141,7 +134,6 @@ describe("Goal C cover and image selector cutovers", () => {
     await seedArtist("artist-a", "alpha", { imageUrl: "https://i.scdn.co/image/alpha" });
     await project("artist.cover-master", "artist", "zulu");
     await project("artist.cover-master", "artist", "alpha");
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
 
     const result = await resolveCoverMasters(fakeBucket(), "artist", 1, true);
     expect(result.resolved).toEqual(["alpha"]);
@@ -154,7 +146,6 @@ describe("Goal C cover and image selector cutovers", () => {
     await seedLabel("not-projected");
     await project("label.image", "label", "beta");
     await project("label.image", "label", "alpha");
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
 
     const result = await resolveLabelImages(fakeBucket(), 4, true, "zulu", {
       discogsCandidates: [discogsCandidate("beta"), discogsCandidate("not-projected")],
@@ -172,7 +163,6 @@ describe("Goal C cover and image selector cutovers", () => {
     });
     await project("artist.image", "artist", "artist-z");
     await project("artist.image", "artist", "artist-a");
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
 
     const result = await backfillArtistImages(1, true);
     expect(result.filled).toEqual(["artist-a"]);

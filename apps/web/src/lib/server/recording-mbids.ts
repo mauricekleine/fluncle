@@ -1,9 +1,6 @@
 import { getDb, typedRows } from "./db";
-import {
-  batchDueWorkSourceMutation,
-  markDueWorkSourceMaintenanceFromSelectStatements,
-} from "./due-work";
-import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { batchDueWorkSourceMutation } from "./due-work";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import { textDueWorkContinuation } from "./due-work-order";
 import { FILL_ISRC_SQL } from "./isrc";
 import { logEvent } from "./log";
@@ -15,8 +12,6 @@ const CRAWLER_TRACK_ID_PREFIX = "mb_";
 const PREFIX_STRIP_BATCH = 500;
 
 const MAX_API_BATCH = 25;
-
-const ISRC_REFRESH_AFTER_DAYS = 21;
 
 const MAX_ISRC_REFRESH_BATCH = 25;
 
@@ -87,44 +82,6 @@ type IsrcWorkRow = { isrc: string; track_id: string };
 
 type IsrcRefreshRow = { mb_recording_id: string; track_id: string };
 
-async function stripCrawlerPrefixes(): Promise<number> {
-  const db = await getDb();
-
-  const source = {
-    args: [CRAWLER_TRACK_ID_PREFIX, PREFIX_STRIP_BATCH],
-    sql: `select track_id as subject_id from tracks indexed by tracks_mb_recording_id_queue_idx
-          where mb_recording_id is null
-            and mb_recording_id_attempted_at is null
-            and substr(track_id, 1, 3) = ?
-          order by track_id asc
-          limit ?`,
-  };
-  const results = await db.batch(
-    [
-      ...markDueWorkSourceMaintenanceFromSelectStatements("track", source, {
-        producer: "recording-mbid-prefix-strip",
-      }),
-      {
-        args: [CRAWLER_TRACK_ID_PREFIX, PREFIX_STRIP_BATCH],
-        sql: `update tracks
-              set mb_recording_id = substr(track_id, 4)
-              where track_id in (
-                select track_id from tracks indexed by tracks_mb_recording_id_queue_idx
-                where mb_recording_id is null
-                  and mb_recording_id_attempted_at is null
-                  and substr(track_id, 1, 3) = ?
-                order by track_id asc
-                limit ?
-              )`,
-      },
-    ],
-    "write",
-  );
-  const result = results.at(-1);
-
-  return result?.rowsAffected ?? 0;
-}
-
 async function projectedStrippableCrawlerIds(
   db: Awaited<ReturnType<typeof getDb>>,
   trackIds: readonly string[],
@@ -174,47 +131,6 @@ async function stripProjectedCrawlerPrefixes(
   return result?.rowsAffected ?? 0;
 }
 
-async function countStrippableCrawlerRows(): Promise<number> {
-  const db = await getDb();
-
-  const result = await db.execute({
-    args: [PREFIX_STRIP_BATCH],
-    sql: `select count(*) as n from (
-            select track_id from tracks indexed by tracks_mb_recording_id_queue_idx
-            where mb_recording_id is null
-              and mb_recording_id_attempted_at is null
-              and substr(track_id, 1, 3) = 'mb_'
-            limit ?
-          )`,
-  });
-
-  return typedRows<{ n: number }>(result.rows)[0]?.n ?? 0;
-}
-
-async function listIsrcWork(limit: number, cursor: string | undefined): Promise<IsrcWorkRow[]> {
-  const db = await getDb();
-
-  const result = await db.execute({
-    args: cursor ? [cursor, limit] : [limit],
-    sql: cursor
-      ? `select track_id, isrc from tracks indexed by tracks_mb_recording_id_queue_idx
-         where mb_recording_id is null
-           and mb_recording_id_attempted_at is null
-           and isrc is not null and isrc != ''
-           and substr(track_id, 1, 3) != 'mb_'
-           and track_id > ?
-         order by track_id asc limit ?`
-      : `select track_id, isrc from tracks indexed by tracks_mb_recording_id_queue_idx
-         where mb_recording_id is null
-           and mb_recording_id_attempted_at is null
-           and isrc is not null and isrc != ''
-           and substr(track_id, 1, 3) != 'mb_'
-         order by track_id asc limit ?`,
-  });
-
-  return typedRows<IsrcWorkRow>(result.rows);
-}
-
 async function hydrateIsrcWork(trackIds: readonly string[]): Promise<IsrcWorkRow[]> {
   if (trackIds.length === 0) {
     return [];
@@ -250,22 +166,6 @@ async function markResolved(trackId: string, mbid: string): Promise<void> {
     [{ subjectId: trackId, subjectType: "track" }],
     { producer: "recording-mbid-resolved" },
   );
-}
-
-async function listIsrcRefreshWork(limit: number, cutoff: string): Promise<IsrcRefreshRow[]> {
-  const db = await getDb();
-
-  const result = await db.execute({
-    args: [cutoff, limit],
-    sql: `select track_id, mb_recording_id from tracks
-          where mb_recording_id is not null
-            and (isrc is null or trim(isrc) = '')
-            and (isrc_attempted_at is null or isrc_attempted_at < ?)
-          order by isrc_attempted_at asc, track_id asc
-          limit ?`,
-  });
-
-  return typedRows<IsrcRefreshRow>(result.rows);
 }
 
 async function hydrateIsrcRefreshWork(trackIds: readonly string[]): Promise<IsrcRefreshRow[]> {
@@ -437,11 +337,11 @@ export async function resolveRecordingMbids(
 ): Promise<RecordingMbidsResolveResult> {
   const batchLimit = Math.max(1, Math.min(limit, MAX_API_BATCH));
   const refreshLimit = Math.max(0, Math.min(isrcRefreshLimit, MAX_ISRC_REFRESH_BATCH));
-  const dueWorkCutoverEnabled = await isTrackWorkDueCutoverEnabled();
+
   const db = await getDb();
 
   let prefixStripped = 0;
-  if (!cursor && dueWorkCutoverEnabled) {
+  if (!cursor) {
     const prefixPage = await readPromotedDueWorkPage(db, "mbid-prefix-strip", {
       limit: PREFIX_STRIP_BATCH,
     });
@@ -449,45 +349,30 @@ export async function resolveRecordingMbids(
     prefixStripped = dryRun
       ? eligiblePrefixIds.length
       : await stripProjectedCrawlerPrefixes(db, eligiblePrefixIds);
-  } else if (!cursor) {
-    prefixStripped = dryRun ? await countStrippableCrawlerRows() : await stripCrawlerPrefixes();
   }
 
   let rows: IsrcWorkRow[];
   let lookupProjectionEmpty = false;
-  if (dueWorkCutoverEnabled) {
-    const lookupPage = await readPromotedDueWorkPage(db, "mbid-isrc-lookup", {
-      continuation: cursor ? textDueWorkContinuation(cursor) : undefined,
-      limit: batchLimit,
-    });
-    lookupProjectionEmpty = lookupPage.subjectIds.length === 0;
-    rows = await hydrateIsrcWork(lookupPage.subjectIds);
-  } else {
-    rows = await listIsrcWork(batchLimit, cursor);
-  }
+  const lookupPage = await readPromotedDueWorkPage(db, "mbid-isrc-lookup", {
+    continuation: cursor ? textDueWorkContinuation(cursor) : undefined,
+    limit: batchLimit,
+  });
+  lookupProjectionEmpty = lookupPage.subjectIds.length === 0;
+  rows = await hydrateIsrcWork(lookupPage.subjectIds);
 
   const resolvedRows = await resolveIsrcRows(rows, dryRun);
   const { missed, resolved } = resolvedRows;
   const failed = [...resolvedRows.failed];
   let { rateLimited } = resolvedRows;
 
-  const refreshIdle =
-    !cursor &&
-    !rateLimited &&
-    (dueWorkCutoverEnabled ? lookupProjectionEmpty : rows.length === 0) &&
-    refreshLimit > 0;
+  const refreshIdle = !cursor && !rateLimited && lookupProjectionEmpty && refreshLimit > 0;
   let refreshRows: IsrcRefreshRow[] = [];
 
-  if (refreshIdle && dueWorkCutoverEnabled) {
+  if (refreshIdle) {
     const refreshPage = await readPromotedDueWorkPage(db, "mbid-isrc-refresh", {
       limit: refreshLimit,
     });
     refreshRows = await hydrateIsrcRefreshWork(refreshPage.subjectIds);
-  } else if (refreshIdle) {
-    const refreshCutoff = new Date(
-      Date.now() - ISRC_REFRESH_AFTER_DAYS * 24 * 60 * 60 * 1000,
-    ).toISOString();
-    refreshRows = await listIsrcRefreshWork(refreshLimit, refreshCutoff);
   }
 
   const refreshedRows = await refreshIsrcRows(refreshRows, refreshIdle, dryRun);

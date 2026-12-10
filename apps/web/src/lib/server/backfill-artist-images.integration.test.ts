@@ -10,7 +10,7 @@ vi.mock("./db", async (importOriginal) => {
 });
 
 import { backfillArtistImages } from "./backfill-artist-images";
-import { createIntegrationDb } from "./integration-db";
+import { createIntegrationDb, markSeedWork } from "./integration-db";
 import { fillMissingArtistImages } from "./artists";
 
 let db: Client;
@@ -35,6 +35,7 @@ beforeEach(async () => {
             (id, name, slug, spotify_artist_id, image_state, image_failures, created_at, updated_at)
           values (?, ?, ?, ?, 'pending', 3, ?, ?)`,
   });
+  await markSeedWork(db, "artist", "artist-1");
 });
 
 afterEach(() => {
@@ -200,6 +201,7 @@ describe("artist-image backfill SQL", () => {
               (id, name, slug, spotify_artist_id, created_at, updated_at)
             values (?, ?, ?, ?, ?, ?)`,
     });
+    await markSeedWork(db, "artist", "artist-2");
     const fetchMock = vi.fn(async (url: string) => {
       if (url.includes(firstId)) {
         throw new Error("oEmbed connection failed");

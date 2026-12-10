@@ -1,3 +1,4 @@
+import { writeTrackFixture } from "./integration-db";
 import { type Client } from "@libsql/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -66,7 +67,7 @@ async function patchTrack(
   set: string,
   args: (number | string)[] = [],
 ): Promise<void> {
-  await db.execute({
+  await writeTrackFixture(db, {
     args: [...args, trackId],
     sql: `update tracks set ${set} where track_id = ?`,
   });
@@ -80,7 +81,7 @@ async function linkArtist(trackId: string, artistId: string, position: number): 
 }
 
 beforeEach(async () => {
-  db = await createIntegrationDb();
+  db = await createIntegrationDb({ projectSeedWork: true });
 });
 
 describe("recordCatalogueSnapshot (real SQL)", () => {

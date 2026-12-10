@@ -8,13 +8,8 @@ import {
   seedTrack,
 } from "./integration-db";
 import { DueWorkMaintenancePendingError, upsertDueWork, type DueWorkProjection } from "./due-work";
-import {
-  isTrackWorkDueCutoverEnabled,
-  readPromotedDueWorkPage,
-  TRACK_WORK_DUE_CUTOVER_ENABLED_KEY,
-} from "./due-work-cutover";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import { runWithDatabaseRequestScope } from "./database-request-scope";
-import { setSetting } from "./settings";
 
 let db: Client;
 
@@ -58,30 +53,6 @@ afterEach(() => {
 });
 
 describe("listTrackWork Goal C cutover", () => {
-  it("keeps the legacy selector when the flag is unset, malformed, or unreadable", async () => {
-    const { listTrackWork } = await import("./track-work");
-
-    await seedCatalogueTrack(db, { trackId: "legacy-track" });
-    await withAudio("legacy-track");
-
-    expect(await isTrackWorkDueCutoverEnabled()).toBe(false);
-    expect((await listTrackWork({ kind: "embed" })).map((item) => item.trackId)).toEqual([
-      "legacy-track",
-    ]);
-
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "1");
-    expect(await isTrackWorkDueCutoverEnabled()).toBe(false);
-    expect((await listTrackWork({ kind: "embed" })).map((item) => item.trackId)).toEqual([
-      "legacy-track",
-    ]);
-
-    await db.execute("drop table settings");
-    expect(await isTrackWorkDueCutoverEnabled()).toBe(false);
-    expect((await listTrackWork({ kind: "embed" })).map((item) => item.trackId)).toEqual([
-      "legacy-track",
-    ]);
-  });
-
   it("reads ready due rows in bounded order, hydrates only their IDs, and keeps the wire exact", async () => {
     const { listTrackWork } = await import("./track-work");
 
@@ -98,8 +69,6 @@ describe("listTrackWork Goal C cutover", () => {
 
     await ready("embed-findings", "finding-track", "ff");
     await ready("embed-catalogue", "catalogue-track", "00");
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
-    expect(await isTrackWorkDueCutoverEnabled()).toBe(true);
 
     const execute = vi.spyOn(db, "execute");
     const work = await listTrackWork({ kind: "embed", limit: 2 });
@@ -152,7 +121,6 @@ describe("listTrackWork Goal C cutover", () => {
 
     await seedCatalogueTrack(db, { trackId: "missing-projection" });
     await withAudio("missing-projection");
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
 
     expect(await listTrackWork({ kind: "embed" })).toEqual([]);
     expect(await countTrackWork({ kind: "embed" })).toBe(0);
@@ -166,7 +134,6 @@ describe("listTrackWork Goal C cutover", () => {
 
     await seedTrack(db, { logId: "004.7.2I", trackId: "finding-capture" });
     await seedCatalogueTrack(db, { trackId: "catalogue-capture" });
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
     await ready("capture-findings", "finding-capture", "ff");
     await ready("capture-catalogue", "catalogue-capture", "00");
 
@@ -273,7 +240,6 @@ describe("listTrackWork Goal C cutover", () => {
       await seedCatalogueTrack(db, { trackId });
       await withAudio(trackId);
     }
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
     for (let start = 0; start < trackIds.length; start += 100) {
       await db.execute(
         markDueWorkSourceRepairsStatement(
@@ -315,7 +281,6 @@ describe("listTrackWork Goal C cutover", () => {
       await seedCatalogueTrack(db, { trackId });
       await withAudio(trackId);
     }
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
 
     await db.execute(
       markDueWorkSourceRepairsStatement([{ subjectId: "zz-vetoed-track", subjectType: "track" }], {
@@ -353,7 +318,6 @@ describe("listTrackWork Goal C cutover", () => {
 
     await seedCatalogueTrack(db, { trackId: "shared-id" });
     await withAudio("shared-id");
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
 
     await db.execute(
       markDueWorkSourceRepairsStatement([{ subjectId: "shared-id", subjectType: "track" }], {
@@ -398,7 +362,6 @@ describe("listTrackWork Goal C cutover", () => {
         sql: `update tracks set label = 'Ruled Imprint', label_id = 'lbl-ruled' where track_id = ?`,
       });
     }
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
 
     await updateLabelSeedState("lbl-ruled", "disabled");
 

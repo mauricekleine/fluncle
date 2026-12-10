@@ -12,7 +12,7 @@ vi.mock("./db", async (importOriginal) => {
 vi.mock("./log", () => ({ logEvent: vi.fn() }));
 
 import { resolveCoverMasters } from "./cover-masters";
-import { createIntegrationDb, seedTrack } from "./integration-db";
+import { createIntegrationDb, seedTrack, markSeedWork } from "./integration-db";
 
 let db: Client;
 
@@ -84,6 +84,7 @@ async function seedAlbum(album: SeedAlbum): Promise<void> {
              artwork_url_template, artwork_width, artwork_height, created_at, updated_at)
           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   });
+  await markSeedWork(db, "album", `alb_${album.slug}`);
 }
 
 async function seedArtist(artist: {
@@ -107,6 +108,7 @@ async function seedArtist(artist: {
             (id, name, slug, image_state, image_url, created_at, updated_at)
           values (?, ?, ?, ?, ?, ?, ?)`,
   });
+  await markSeedWork(db, "artist", `art_${artist.slug}`);
 }
 
 async function seedAlbumTrackCover(slug: string, trackId: string, coverUrl: string): Promise<void> {

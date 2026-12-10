@@ -1,3 +1,4 @@
+import { writeTrackFixture } from "./integration-db";
 import { type Client } from "@libsql/client";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -36,7 +37,7 @@ vi.mock("./spotify", async (importOriginal) => {
 });
 
 async function seedTrack(trackId: string, isrc: null | string, mbid = "mbid"): Promise<void> {
-  await db.execute({
+  await writeTrackFixture(db, {
     args: [trackId, "Weightless", '["Etherwood"]', 261_901, isrc, mbid],
     sql: `insert into tracks (track_id, title, artists_json, duration_ms, isrc, mb_recording_id)
           values (?, ?, ?, ?, ?, ?)`,
@@ -79,7 +80,10 @@ beforeEach(async () => {
   vi.stubEnv("ADMIN_SESSION_SECRET", "anchor-phase-test-secret");
   vi.stubEnv("FLUNCLE_AGENT_TOKEN", "anchor-phase-agent-token");
   directory = await mkdtemp(join(tmpdir(), "fluncle-anchor-phase-"));
-  db = await createIntegrationDb({ url: `file:${join(directory, "anchor.db")}` });
+  db = await createIntegrationDb({
+    projectSeedWork: true,
+    url: `file:${join(directory, "anchor.db")}`,
+  });
   lookupSpotifyIdsByMbid.mockReset().mockResolvedValue({ outcome: "no-map" });
   fetchTrackMetadata.mockReset().mockResolvedValue(metadata);
   findSpotifyTrackByIsrc.mockReset().mockResolvedValue({ rateLimited: false });
@@ -120,7 +124,7 @@ describe("anchor phases", () => {
     const prepared = await prepareAnchorFreePhase("receipt-pending-elsewhere");
     const evidence = await probeAnchorFreePhase(prepared);
     expect((await commitAnchorFreePhase(prepared, evidence)).apifyEligible).toBe(true);
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["spotify:track:external", "receipt-pending-elsewhere"],
       sql: "update tracks set spotify_uri = ? where track_id = ?",
     });
@@ -146,7 +150,10 @@ describe("anchor phases", () => {
     const { getAnchorApifyBudget, setAnchorApifyDailyRows } = await import("./anchor-apify");
     await setAnchorApifyDailyRows(1);
     await seedTrack("cancel-paid-start", "ROWISRC0001");
-    await db.execute("update tracks set has_isrc = 1 where track_id = 'cancel-paid-start'");
+    await writeTrackFixture(
+      db,
+      "update tracks set has_isrc = 1 where track_id = 'cancel-paid-start'",
+    );
     const { listTrackWork } = await import("./track-work");
     expect(
       (await listTrackWork({ kind: "anchor", limit: 10 })).map((row) => row.trackId),
@@ -247,7 +254,10 @@ describe("anchor phases", () => {
     const { getAnchorApifyBudget, setAnchorApifyDailyRows } = await import("./anchor-apify");
     await setAnchorApifyDailyRows(1);
     await seedTrack("cancel-paid-run", "ROWISRC0001");
-    await db.execute("update tracks set has_isrc = 1 where track_id = 'cancel-paid-run'");
+    await writeTrackFixture(
+      db,
+      "update tracks set has_isrc = 1 where track_id = 'cancel-paid-run'",
+    );
     const { listTrackWork } = await import("./track-work");
     expect(
       (await listTrackWork({ kind: "anchor", limit: 10 })).map((row) => row.trackId),
@@ -328,12 +338,12 @@ describe("anchor phases", () => {
     if (typeof receipt !== "string") {
       throw new Error("missing paid receipt");
     }
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["2026-07-22T12:00:00.000999999Z", "cancel-token-owner"],
       sql: "update tracks set spotify_anchor_paid_admitted_at = ? where track_id = ?",
     });
     expect((await handleOrpc(request("cancel-token-owner")))?.status).toBe(409);
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [receipt, "cancel-token-owner"],
       sql: "update tracks set spotify_anchor_paid_admitted_at = ? where track_id = ?",
     });
@@ -416,12 +426,12 @@ describe("anchor phases", () => {
         method: "POST",
       });
     expect((await handleOrpc(request("different-receipt")))?.status).toBe(409);
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["spotify:track:already", "refresh-refused"],
       sql: "update tracks set spotify_uri = ? where track_id = ?",
     });
     expect((await handleOrpc(request(receiptAt)))?.status).toBe(409);
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["refresh-refused"],
       sql: "update tracks set spotify_uri = null where track_id = ?",
     });
@@ -439,7 +449,7 @@ describe("anchor phases", () => {
       args: ["paid-anchored-elsewhere"],
       sql: "select spotify_anchor_paid_admitted_at as receipt from tracks where track_id = ?",
     });
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["spotify:track:another-source", "paid-anchored-elsewhere"],
       sql: "update tracks set spotify_uri = ? where track_id = ?",
     });
@@ -502,7 +512,7 @@ describe("anchor phases", () => {
       args: ["paid-certified-later", "2026-07-22T12:00:00.000Z"],
       sql: "insert into findings (track_id, added_at) values (?, ?)",
     });
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["paid-deleted-later"],
       sql: "delete from tracks where track_id = ?",
     });
@@ -588,7 +598,7 @@ describe("anchor phases", () => {
     await seedTrack("commit-drift-route", "ROWISRC0001");
     const prepared = await prepareAnchorFreePhase("commit-drift-route");
     const evidence = await probeAnchorFreePhase(prepared);
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["Edited after prepare", "commit-drift-route"],
       sql: "update tracks set title = ? where track_id = ?",
     });
@@ -637,7 +647,7 @@ describe("anchor phases", () => {
     await seedTrack("partial-hit", "ROWISRC0001");
     const prepared = await prepareAnchorFreePhase("partial-hit");
     const evidence = await probeAnchorFreePhase(prepared);
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["spotify:track:spotify-1", "listenbrainz", "isrc", "partial-hit"],
       sql: `update tracks set spotify_uri = ?, spotify_anchor_source = ?,
              spotify_anchor_verified_by = ? where track_id = ?`,
@@ -703,7 +713,7 @@ describe("anchor phases", () => {
     const prepared = await prepareAnchorFreePhase("paid-drift-replay");
     const evidence = await probeAnchorFreePhase(prepared);
     const first = await commitAnchorFreePhase(prepared, evidence);
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["Edited after paid admission", "paid-drift-replay"],
       sql: "update tracks set title = ? where track_id = ?",
     });
@@ -905,7 +915,7 @@ describe("anchor phases", () => {
     await seedTrack("batch-drift", "ROWISRC0001");
     const prepared = await prepareAnchorFreePhase("batch-drift");
     const evidence = await probeAnchorFreePhase(prepared);
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["Edited before admission", "batch-drift"],
       sql: "update tracks set title = ? where track_id = ?",
     });
@@ -1050,7 +1060,7 @@ describe("anchor phases", () => {
     vi.useFakeTimers().setSystemTime(started);
     await seedTrack("paid-miss-replay", "ROWISRC0001");
     const admitted = await phasedResolve("paid-miss-replay");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [new Date(started.getTime() + 1000).toISOString(), "paid-miss-replay"],
       sql: "update tracks set spotify_anchor_attempted_at = ? where track_id = ?",
     });
@@ -1077,7 +1087,7 @@ describe("anchor phases", () => {
     const started = new Date("2026-07-22T12:00:00.000Z");
     vi.useFakeTimers().setSystemTime(started);
     await seedTrack("legacy-receipt", "ROWISRC0001");
-    await db.execute({
+    await writeTrackFixture(db, {
       args: [new Date(started.getTime() - 60 * 60 * 1000).toISOString(), "legacy-receipt"],
       sql: `update tracks set spotify_anchor_paid_admitted_at = ?,
              spotify_anchor_paid_state = null where track_id = ?`,
@@ -1097,7 +1107,7 @@ describe("anchor phases", () => {
     await seedTrack("paid-operator-requeue", null);
     const admitted = await phasedResolve("paid-operator-requeue");
     expect(admitted.apifyEligible).toBe(true);
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["2026-07-22T12:00:00.000Z", "paid-operator-requeue"],
       sql: "update tracks set spotify_anchor_attempted_at = ? where track_id = ?",
     });
@@ -1133,7 +1143,7 @@ describe("anchor phases", () => {
     await seedTrack("changed-row", "ROWISRC0001");
     const prepared = await prepareAnchorFreePhase("changed-row");
     const evidence = await probeAnchorFreePhase(prepared);
-    await db.execute({
+    await writeTrackFixture(db, {
       args: ["Different edit", "changed-row"],
       sql: "update tracks set title = ? where track_id = ?",
     });
@@ -1155,7 +1165,10 @@ describe("anchor phases", () => {
     await seedTrack("deleted-row", "ROWISRC0001");
     const prepared = await prepareAnchorFreePhase("deleted-row");
     const evidence = await probeAnchorFreePhase(prepared);
-    await db.execute({ args: ["deleted-row"], sql: "delete from tracks where track_id = ?" });
+    await writeTrackFixture(db, {
+      args: ["deleted-row"],
+      sql: "delete from tracks where track_id = ?",
+    });
     expect(await commitAnchorFreePhase(prepared, evidence)).toEqual({
       ...old,
       paidReceiptPending: false,

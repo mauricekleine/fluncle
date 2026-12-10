@@ -263,14 +263,6 @@ describe("listTracks captureQueue (the full-song capture queue)", () => {
     expect(lastListSql()).not.toContain("capture_status");
   });
 
-  it("does NOT add a capture predicate to the ENRICH queue (capture never gates it)", async () => {
-    await listTracks({ limit: 50, order: "asc", status: "queue" });
-    const sql = lastListSql();
-    expect(sql).toContain("enrichment_status");
-
-    expect(sql).not.toContain("capture_status");
-  });
-
   it("does NOT add a capture predicate to the EMBED queue (capture never gates it)", async () => {
     await listTracks({ hasEmbedding: false, limit: 50, order: "asc" });
     const sql = lastListSql();

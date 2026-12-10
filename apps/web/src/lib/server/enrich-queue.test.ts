@@ -146,7 +146,7 @@ afterEach(() => {
 
 describe('listTracks status: "queue" (the self-healing filter)', () => {
   it("binds the stale-processing cutoff as a parameter, never interpolated", async () => {
-    await listTracks({ limit: 50, order: "asc", status: "queue" });
+    await listTracks({ limit: 50, order: "desc", status: "queue" });
 
     const listCall = execute.mock.calls.find((c) =>
       (c[0] as { sql: string }).sql.includes("from findings join tracks"),
@@ -159,30 +159,6 @@ describe('listTracks status: "queue" (the self-healing filter)', () => {
     expect(listCall.args[0]).toBe(expectedCutoff);
     expect(listCall.sql).not.toContain(expectedCutoff);
   });
-
-  it("includes pending, failed, AND stale processing — but not done or fresh processing", async () => {
-    const { tracks } = await listTracks({ limit: 50, order: "asc", status: "queue" });
-    const ids = tracks.map((t) => t.trackId);
-
-    expect(ids).toContain("t-processing-stale");
-    expect(ids).toContain("t-processing-null");
-    expect(ids).toContain("t-pending");
-    expect(ids).toContain("t-failed");
-
-    expect(ids).not.toContain("t-done");
-    expect(ids).not.toContain("t-processing-fresh");
-  });
-
-  it("orders oldest-first (asc) so the backlog drains in found order", async () => {
-    const { tracks } = await listTracks({ limit: 50, order: "asc", status: "queue" });
-
-    expect(tracks.map((t) => t.trackId)).toEqual([
-      "t-pending",
-      "t-failed",
-      "t-processing-stale",
-      "t-processing-null",
-    ]);
-  });
 });
 
 describe("listTracks hasContext / hasObservation filters (the observation queues)", () => {
@@ -194,24 +170,6 @@ describe("listTracks hasContext / hasObservation filters (the observation queues
     return listCall.sql;
   }
 
-  it("the context queue (hasContext=false) is status-aware: no note + pending/failed/NULL, not empty", async () => {
-    await listTracks({ hasContext: false, limit: 50 });
-    const sql = lastListSql();
-
-    expect(sql).toContain(
-      "findings.context_note is null and (findings.context_status is null or findings.context_status in ('pending', 'failed'))",
-    );
-    expect(sql).not.toContain("'empty'");
-  });
-
-  it("hasContext=false with retryEmptyContext widens the queue to also re-pick `empty`", async () => {
-    await listTracks({ hasContext: false, limit: 50, retryEmptyContext: true });
-    const sql = lastListSql();
-    expect(sql).toContain(
-      "findings.context_note is null and (findings.context_status is null or findings.context_status in ('pending', 'failed', 'empty'))",
-    );
-  });
-
   it("retryEmptyContext has no effect without hasContext=false", async () => {
     await listTracks({ limit: 50, retryEmptyContext: true });
     expect(lastListSql()).not.toContain("context_status");
@@ -220,13 +178,6 @@ describe("listTracks hasContext / hasObservation filters (the observation queues
   it("hasContext=true filters `context_note is not null`", async () => {
     await listTracks({ hasContext: true, limit: 50 });
     expect(lastListSql()).toContain("context_note is not null");
-  });
-
-  it("the observation queue (hasContext=true AND hasObservation=false) ANDs both clauses", async () => {
-    await listTracks({ hasContext: true, hasObservation: false, limit: 50 });
-    const sql = lastListSql();
-    expect(sql).toContain("context_note is not null");
-    expect(sql).toContain("observation_audio_url is null");
   });
 
   it("hasObservation=true filters `observation_audio_url is not null`", async () => {

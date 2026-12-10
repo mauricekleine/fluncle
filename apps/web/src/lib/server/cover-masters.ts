@@ -1,7 +1,7 @@
 import { appleArtworkUrl } from "./apple-music";
 import { getDb, typedRows } from "./db";
 import { markDueWorkSourceMaintenanceFromSelectStatements } from "./due-work";
-import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import { textDueWorkContinuation } from "./due-work-order";
 import { logEvent } from "./log";
 import { albumCoverAtSize } from "../media";
@@ -370,60 +370,6 @@ async function listProjectedArtists(
   return restoreCoverMasterOrder(typedRows<ArtistWorkRow>(result.rows), page.subjectIds);
 }
 
-async function listPendingAlbums(
-  limit: number,
-  cursor: string | undefined,
-): Promise<AlbumWorkRow[]> {
-  const db = await getDb();
-  const cooldownBefore = new Date(Date.now() - COOLDOWN_MS).toISOString();
-  const cover = `${ALBUM_CAA_COVER_SQL} as caa_cover_url,
-                 ${ALBUM_SPOTIFY_COVER_SQL} as spotify_cover_url`;
-
-  const result = await db.execute({
-    args: cursor ? [cooldownBefore, cursor, limit] : [cooldownBefore, limit],
-    sql: cursor
-      ? `select slug, artwork_url_template, artwork_width, artwork_height, image_failures, ${cover}
-         from albums
-         where image_state = 'pending'
-           and (image_attempted_at is null or image_attempted_at < ?)
-           and slug > ?
-         order by slug asc limit ?`
-      : `select slug, artwork_url_template, artwork_width, artwork_height, image_failures, ${cover}
-         from albums
-         where image_state = 'pending'
-           and (image_attempted_at is null or image_attempted_at < ?)
-         order by slug asc limit ?`,
-  });
-
-  return typedRows<AlbumWorkRow>(result.rows);
-}
-
-async function listPendingArtists(
-  limit: number,
-  cursor: string | undefined,
-): Promise<ArtistWorkRow[]> {
-  const db = await getDb();
-  const cooldownBefore = new Date(Date.now() - COOLDOWN_MS).toISOString();
-
-  const result = await db.execute({
-    args: cursor ? [cooldownBefore, cursor, limit] : [cooldownBefore, limit],
-    sql: cursor
-      ? `select slug, image_url, image_failures
-         from artists
-         where image_state = 'pending' and image_url is not null
-           and (image_attempted_at is null or image_attempted_at < ?)
-           and slug > ?
-         order by slug asc limit ?`
-      : `select slug, image_url, image_failures
-         from artists
-         where image_state = 'pending' and image_url is not null
-           and (image_attempted_at is null or image_attempted_at < ?)
-         order by slug asc limit ?`,
-  });
-
-  return typedRows<ArtistWorkRow>(result.rows);
-}
-
 async function markResolved(
   kind: CoverMasterKind,
   slug: string,
@@ -680,16 +626,11 @@ export async function resolveCoverMasters(
     retryPositions = await requeueTerminalNone(kind, batchLimit, dryRun, cursor);
     requeued = retryPositions.map((position) => position.slug);
     rows = await loadCoverMasterRows(kind, requeued);
-  } else if (await isTrackWorkDueCutoverEnabled()) {
+  } else {
     rows =
       kind === "album"
         ? await listProjectedAlbums(batchLimit, cursor)
         : await listProjectedArtists(batchLimit, cursor);
-  } else {
-    rows =
-      kind === "album"
-        ? await listPendingAlbums(batchLimit, cursor)
-        : await listPendingArtists(batchLimit, cursor);
   }
 
   const resolved: string[] = [];

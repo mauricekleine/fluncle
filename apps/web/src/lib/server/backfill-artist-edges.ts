@@ -5,7 +5,7 @@ import {
   DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID,
   markDueWorkSourceMaintenanceStatements,
 } from "./due-work";
-import { isTrackWorkDueCutoverEnabled, readPromotedDueWorkPage } from "./due-work-cutover";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import { textDueWorkContinuation } from "./due-work-order";
 import { parseArtistsJson } from "./artists";
 import { restaleCatalogueRankStatements } from "./catalogue-rank-restale";
@@ -191,36 +191,6 @@ type WorkRow = {
   track_id: string;
 };
 
-async function listWork(
-  db: Awaited<ReturnType<typeof getDb>>,
-  limit: number,
-  cursor: string | undefined,
-): Promise<WorkRow[]> {
-  const result = await db.execute({
-    args: cursor ? [cursor, limit] : [limit],
-    sql: cursor
-      ? `select t.track_id, t.artists_json, t.is_catalogue,
-                t.key is not null and t.has_embedding = 1 as is_rankable
-         from tracks t
-         left join track_artists ta on ta.track_id = t.track_id
-         where ta.track_id is null
-           and t.artist_edges_backfilled_at is null
-           and t.track_id > ?
-         order by t.track_id asc
-         limit ?`
-      : `select t.track_id, t.artists_json, t.is_catalogue,
-                t.key is not null and t.has_embedding = 1 as is_rankable
-         from tracks t
-         left join track_artists ta on ta.track_id = t.track_id
-         where ta.track_id is null
-           and t.artist_edges_backfilled_at is null
-         order by t.track_id asc
-         limit ?`,
-  });
-
-  return typedRows<WorkRow>(result.rows);
-}
-
 async function hydrateProjectedWork(
   db: Awaited<ReturnType<typeof getDb>>,
   trackIds: readonly string[],
@@ -244,28 +214,8 @@ async function hydrateProjectedWork(
   });
 }
 
-export const ARTIST_EDGES_QUEUE_DEPTH_SQL = `select count(*) as queued
-          from tracks t
-          where t.artist_edges_backfilled_at is null
-            and not exists (
-              select 1 from track_artists ta where ta.track_id = t.track_id
-            )`;
-
-async function countWork(
-  db: Awaited<ReturnType<typeof getDb>>,
-  dueWorkCutoverEnabled: boolean,
-): Promise<number> {
-  if (dueWorkCutoverEnabled) {
-    return countDueWorkNow(db, "artist-edges");
-  }
-
-  const result = await db.execute({
-    args: [],
-    sql: ARTIST_EDGES_QUEUE_DEPTH_SQL,
-  });
-  const row = typedRows<{ queued: bigint | number }>(result.rows)[0];
-
-  return Number(row?.queued ?? 0);
+async function countWork(db: Awaited<ReturnType<typeof getDb>>): Promise<number> {
+  return countDueWorkNow(db, "artist-edges");
 }
 
 export async function loadArtists(
@@ -371,18 +321,14 @@ export async function resolveArtistEdges(
 ): Promise<ArtistEdgesBackfillResult> {
   const db = await getDb();
   const batchLimit = Math.max(1, Math.min(limit, MAX_BATCH));
-  const dueWorkCutoverEnabled = await isTrackWorkDueCutoverEnabled();
+
   let rows: WorkRow[];
 
-  if (dueWorkCutoverEnabled) {
-    const page = await readPromotedDueWorkPage(db, "artist-edges", {
-      continuation: cursor ? textDueWorkContinuation(cursor) : undefined,
-      limit: batchLimit,
-    });
-    rows = await hydrateProjectedWork(db, page.subjectIds);
-  } else {
-    rows = await listWork(db, batchLimit, cursor);
-  }
+  const page = await readPromotedDueWorkPage(db, "artist-edges", {
+    continuation: cursor ? textDueWorkContinuation(cursor) : undefined,
+    limit: batchLimit,
+  });
+  rows = await hydrateProjectedWork(db, page.subjectIds);
 
   const fullyMatched: string[] = [];
   const partiallyMatched: string[] = [];
@@ -399,7 +345,7 @@ export async function resolveArtistEdges(
       ok: true,
       partiallyMatched,
       partiallyMatchedCount: 0,
-      queueDepth: await countWork(db, dueWorkCutoverEnabled),
+      queueDepth: await countWork(db),
       scanned: 0,
       unmatchedNames: 0,
       zeroMatched,
@@ -455,7 +401,7 @@ export async function resolveArtistEdges(
     await stampVisited(db, visited);
   }
 
-  const queueDepth = await countWork(db, dueWorkCutoverEnabled);
+  const queueDepth = await countWork(db);
   const lastTrackId = rows.at(-1)?.track_id ?? null;
   const nextCursor = rows.length < batchLimit ? null : lastTrackId;
 

@@ -96,7 +96,7 @@ function singleWithAlbum(url: string) {
 }
 
 beforeEach(async () => {
-  db = await createIntegrationDb();
+  db = await createIntegrationDb({ projectSeedWork: true });
   vi.clearAllMocks();
 });
 

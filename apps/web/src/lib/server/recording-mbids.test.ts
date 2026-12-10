@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const execute = vi.fn();
+const readPromotedDueWorkPage = vi.fn();
 const mbFetch = vi.fn();
 
 vi.mock("./db", async () => {
@@ -34,15 +35,13 @@ vi.mock("./musicbrainz", async () => {
 });
 
 vi.mock("./log", () => ({ logEvent: vi.fn() }));
-vi.mock("./due-work-cutover", () => ({
-  isTrackWorkDueCutoverEnabled: async () => false,
-  readPromotedDueWorkPage: vi.fn(),
-}));
+vi.mock("./due-work-cutover", () => ({ readPromotedDueWorkPage }));
 
 const { recordingMbidFromTrackId, resolveRecordingMbids } = await import("./recording-mbids");
 
 beforeEach(() => {
   execute.mockReset();
+  readPromotedDueWorkPage.mockReset().mockResolvedValue({ subjectIds: [] });
   mbFetch.mockReset();
 });
 
@@ -52,6 +51,20 @@ afterEach(() => {
 
 function mbHit(id: string) {
   return { data: { recordings: [{ id }] }, rateLimited: false };
+}
+
+function seedPage<Row extends { track_id: string }>(rows: Row[]): void {
+  readPromotedDueWorkPage.mockResolvedValueOnce({ subjectIds: rows.map((row) => row.track_id) });
+  if (rows.length > 0) {
+    execute.mockResolvedValueOnce({ rows });
+  }
+}
+
+function seedPrefix(count: number, dryRun = false): void {
+  seedPage(Array.from({ length: count }, (_, index) => ({ track_id: `mb_prefix-${index}` })));
+  if (count > 0 && !dryRun) {
+    execute.mockResolvedValueOnce({ rows: [], rowsAffected: count });
+  }
 }
 
 const MB_MISS = { data: { recordings: [] }, rateLimited: false };
@@ -69,13 +82,11 @@ describe("recordingMbidFromTrackId", () => {
 
 describe("resolveRecordingMbids", () => {
   it("fills crawler history from the PK, then resolves the ISRC tail (hit + miss)", async () => {
-    execute.mockResolvedValueOnce({ rowsAffected: 3 });
-    execute.mockResolvedValueOnce({
-      rows: [
-        { isrc: "GBABC1200001", track_id: "spotifyA" },
-        { isrc: "GBABC1200002", track_id: "spotifyB" },
-      ],
-    });
+    seedPrefix(3);
+    seedPage([
+      { isrc: "GBABC1200001", track_id: "spotifyA" },
+      { isrc: "GBABC1200002", track_id: "spotifyB" },
+    ]);
     execute.mockResolvedValue({ rows: [], rowsAffected: 1 });
 
     mbFetch.mockResolvedValueOnce(mbHit("rec-uuid-A"));
@@ -91,14 +102,14 @@ describe("resolveRecordingMbids", () => {
     expect(result.nextCursor).toBeNull();
 
     const prefixStrip = String(execute.mock.calls[0]?.[0].sql);
-    const isrcWorklist = String(execute.mock.calls[1]?.[0].sql);
-    expect(prefixStrip).toContain("from tracks indexed by tracks_mb_recording_id_queue_idx");
-    expect(isrcWorklist).toContain("from tracks indexed by tracks_mb_recording_id_queue_idx");
+    const isrcWorklist = String(execute.mock.calls[2]?.[0].sql);
+    expect(prefixStrip).toContain("where track_id in (");
+    expect(isrcWorklist).toContain("where track_id in (");
 
     expect(mbFetch).toHaveBeenCalledWith("/isrc/GBABC1200001");
     expect(mbFetch).toHaveBeenCalledWith("/isrc/GBABC1200002");
 
-    const writeSql = execute.mock.calls.slice(2).map((call) => String(call[0].sql));
+    const writeSql = execute.mock.calls.slice(3).map((call) => String(call[0].sql));
     expect(writeSql.some((sql) => sql.includes("mb_recording_id = coalesce"))).toBe(true);
     expect(
       writeSql.some(
@@ -110,8 +121,8 @@ describe("resolveRecordingMbids", () => {
   });
 
   it("circuit-breaks on a MusicBrainz throttle without stamping the row", async () => {
-    execute.mockResolvedValueOnce({ rowsAffected: 0 });
-    execute.mockResolvedValueOnce({ rows: [{ isrc: "GBABC1200003", track_id: "spotifyC" }] });
+    seedPrefix(0);
+    seedPage([{ isrc: "GBABC1200003", track_id: "spotifyC" }]);
     execute.mockResolvedValue({ rows: [] });
 
     mbFetch.mockResolvedValueOnce(MB_THROTTLE);
@@ -122,17 +133,15 @@ describe("resolveRecordingMbids", () => {
     expect(result.nextCursor).toBeNull();
     expect(result.resolvedCount).toBe(0);
     expect(result.missedCount).toBe(0);
-    expect(execute).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenCalledOnce();
   });
 
   it("returns a cursor when a full page comes back (more to drain)", async () => {
-    execute.mockResolvedValueOnce({ rowsAffected: 0 });
-    execute.mockResolvedValueOnce({
-      rows: [
-        { isrc: "GBABC1200004", track_id: "spotifyD" },
-        { isrc: "GBABC1200005", track_id: "spotifyE" },
-      ],
-    });
+    seedPrefix(0);
+    seedPage([
+      { isrc: "GBABC1200004", track_id: "spotifyD" },
+      { isrc: "GBABC1200005", track_id: "spotifyE" },
+    ]);
     execute.mockResolvedValue({ rows: [] });
 
     mbFetch.mockResolvedValue(mbHit("rec-uuid"));
@@ -144,20 +153,18 @@ describe("resolveRecordingMbids", () => {
   });
 
   it("skips the free prefix strip on a cursored (continuation) page", async () => {
-    execute.mockResolvedValueOnce({ rows: [] });
+    seedPage([]);
 
     const result = await resolveRecordingMbids(10, false, "spotifyM");
 
     expect(result.prefixStripped).toBe(0);
-    expect(execute).toHaveBeenCalledTimes(1);
-    expect(String(execute.mock.calls[0]?.[0].sql)).toContain("track_id > ?");
+    expect(readPromotedDueWorkPage.mock.calls.map((call) => call[1])).toEqual(["mbid-isrc-lookup"]);
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("a dry run counts both worklists and touches no vendor or write", async () => {
-    execute.mockResolvedValueOnce({ rows: [{ n: 7 }] });
-    execute.mockResolvedValueOnce({
-      rows: [{ isrc: "GBABC1200006", track_id: "spotifyF" }],
-    });
+    seedPrefix(7, true);
+    seedPage([{ isrc: "GBABC1200006", track_id: "spotifyF" }]);
 
     const result = await resolveRecordingMbids(10, true);
 
@@ -167,9 +174,7 @@ describe("resolveRecordingMbids", () => {
     expect(mbFetch).not.toHaveBeenCalled();
     expect(execute).toHaveBeenCalledTimes(2);
     expect(
-      execute.mock.calls.every((call) =>
-        String(call[0].sql).includes("from tracks indexed by tracks_mb_recording_id_queue_idx"),
-      ),
+      execute.mock.calls.every((call) => String(call[0].sql).includes("where track_id in (")),
     ).toBe(true);
   });
 });
@@ -180,14 +185,12 @@ function mbIsrcs(...isrcs: string[]) {
 
 describe("resolveRecordingMbids — the ISRC refresh leg", () => {
   it("re-reads the stalest ISRC-less rows and fills the ISRC empty-only", async () => {
-    execute.mockResolvedValueOnce({ rowsAffected: 0 });
-    execute.mockResolvedValueOnce({ rows: [] });
-    execute.mockResolvedValueOnce({
-      rows: [
-        { mb_recording_id: "rec-1", track_id: "mb_rec1" },
-        { mb_recording_id: "rec-2", track_id: "mb_rec2" },
-      ],
-    });
+    seedPrefix(0);
+    seedPage([]);
+    seedPage([
+      { mb_recording_id: "rec-1", track_id: "mb_rec1" },
+      { mb_recording_id: "rec-2", track_id: "mb_rec2" },
+    ]);
     execute.mockResolvedValue({ rows: [], rowsAffected: 1 });
 
     mbFetch.mockResolvedValueOnce(mbIsrcs("GBAYE1234567"));
@@ -201,7 +204,6 @@ describe("resolveRecordingMbids — the ISRC refresh leg", () => {
     expect(result.isrcRefreshMissed).toEqual(["mb_rec2"]);
 
     const writes = execute.mock.calls
-      .slice(3)
       .map((call) => call[0] as { args: unknown[]; sql: string })
       .filter((write) => write.sql.includes("update tracks"));
     expect(writes).toHaveLength(2);
@@ -215,27 +217,9 @@ describe("resolveRecordingMbids — the ISRC refresh leg", () => {
     expect(writes[1]?.args[0]).toBeNull();
   });
 
-  it("asks for the STALEST first and never re-asks inside the refresh window", async () => {
-    execute.mockResolvedValueOnce({ rowsAffected: 0 });
-    execute.mockResolvedValueOnce({ rows: [] });
-    execute.mockResolvedValueOnce({ rows: [] });
-
-    await resolveRecordingMbids(10, false);
-
-    const worklist = execute.mock.calls[2]?.[0] as { args: unknown[]; sql: string };
-
-    expect(worklist.sql).toContain("mb_recording_id is not null");
-    expect(worklist.sql).toContain("(isrc is null or trim(isrc) = '')");
-    expect(worklist.sql).toContain("order by isrc_attempted_at asc");
-    const cutoff = Date.parse(String(worklist.args[0]));
-    const days = (Date.now() - cutoff) / (24 * 60 * 60 * 1000);
-    expect(days).toBeGreaterThan(20.9);
-    expect(days).toBeLessThan(21.1);
-  });
-
   it("does NOT run while the ISRC drain has work — the two legs never share a request's budget", async () => {
-    execute.mockResolvedValueOnce({ rowsAffected: 0 });
-    execute.mockResolvedValueOnce({ rows: [{ isrc: "GBABC1200009", track_id: "spotifyZ" }] });
+    seedPrefix(0);
+    seedPage([{ isrc: "GBABC1200009", track_id: "spotifyZ" }]);
     execute.mockResolvedValue({ rows: [], rowsAffected: 1 });
     mbFetch.mockResolvedValueOnce(MB_MISS);
 
@@ -248,23 +232,21 @@ describe("resolveRecordingMbids — the ISRC refresh leg", () => {
   });
 
   it("does NOT run on a cursored continuation page (its stamps advance it, not a cursor)", async () => {
-    execute.mockResolvedValueOnce({ rows: [] });
+    seedPage([]);
 
     const result = await resolveRecordingMbids(10, false, "spotifyM");
 
     expect(result.isrcRefreshedCount).toBe(0);
-    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("circuit-breaks on a MusicBrainz throttle mid-leg, stamping nothing for that row", async () => {
-    execute.mockResolvedValueOnce({ rowsAffected: 0 });
-    execute.mockResolvedValueOnce({ rows: [] });
-    execute.mockResolvedValueOnce({
-      rows: [
-        { mb_recording_id: "rec-a", track_id: "mb_a" },
-        { mb_recording_id: "rec-b", track_id: "mb_b" },
-      ],
-    });
+    seedPrefix(0);
+    seedPage([]);
+    seedPage([
+      { mb_recording_id: "rec-a", track_id: "mb_a" },
+      { mb_recording_id: "rec-b", track_id: "mb_b" },
+    ]);
     execute.mockResolvedValue({ rows: [], rowsAffected: 1 });
 
     mbFetch.mockResolvedValueOnce(mbIsrcs("GBAYE7654321"));
@@ -275,55 +257,58 @@ describe("resolveRecordingMbids — the ISRC refresh leg", () => {
     expect(result.rateLimited).toBe(true);
     expect(result.isrcRefreshed).toEqual(["mb_a"]);
     const trackWrites = execute.mock.calls
-      .slice(3)
       .map((call) => call[0] as { sql: string })
       .filter((write) => write.sql.includes("update tracks"));
     expect(trackWrites).toHaveLength(1);
   });
 
   it("a dry run reports the worklist it WOULD re-read, with no vendor call and no write", async () => {
-    execute.mockResolvedValueOnce({ rows: [{ n: 0 }] });
-    execute.mockResolvedValueOnce({ rows: [] });
-    execute.mockResolvedValueOnce({ rows: [{ mb_recording_id: "rec-d", track_id: "mb_dry" }] });
+    seedPrefix(0, true);
+    seedPage([]);
+    seedPage([{ mb_recording_id: "rec-d", track_id: "mb_dry" }]);
 
     const result = await resolveRecordingMbids(10, true);
 
     expect(result.isrcRefreshed).toEqual(["mb_dry"]);
     expect(mbFetch).not.toHaveBeenCalled();
-    expect(execute).toHaveBeenCalledTimes(3);
+    expect(execute).toHaveBeenCalledOnce();
   });
 
   function refreshWorklistLimit(): unknown {
-    const call = execute.mock.calls[2]?.[0] as undefined | { args: unknown[] };
-
-    return call?.args[1];
+    return readPromotedDueWorkPage.mock.calls
+      .filter((call) => call[1] === "mbid-isrc-refresh")
+      .at(-1)?.[2]?.limit;
   }
 
   it("the caller's cap only ever NARROWS the module's own ceiling", async () => {
-    execute.mockResolvedValueOnce({ rowsAffected: 0 });
-    execute.mockResolvedValueOnce({ rows: [] });
-    execute.mockResolvedValueOnce({ rows: [] });
+    seedPrefix(0);
+    seedPage([]);
+    seedPage([]);
 
     await resolveRecordingMbids(10, false, undefined, 5);
     expect(refreshWorklistLimit()).toBe(5);
 
     execute.mockReset();
-    execute.mockResolvedValueOnce({ rowsAffected: 0 });
-    execute.mockResolvedValueOnce({ rows: [] });
-    execute.mockResolvedValueOnce({ rows: [] });
+    seedPrefix(0);
+    seedPage([]);
+    seedPage([]);
 
     await resolveRecordingMbids(10, false, undefined, 500);
     expect(refreshWorklistLimit()).toBe(25);
   });
 
   it("a cap of 0 SKIPS the leg entirely — a knob whose off position works", async () => {
-    execute.mockResolvedValueOnce({ rowsAffected: 0 });
-    execute.mockResolvedValueOnce({ rows: [] });
+    seedPrefix(0);
+    seedPage([]);
     execute.mockResolvedValue({ rows: [] });
 
     const result = await resolveRecordingMbids(10, false, undefined, 0);
 
-    expect(execute).toHaveBeenCalledTimes(2);
+    expect(readPromotedDueWorkPage.mock.calls.map((call) => call[1])).toEqual([
+      "mbid-prefix-strip",
+      "mbid-isrc-lookup",
+    ]);
+    expect(execute).not.toHaveBeenCalled();
     expect(mbFetch).not.toHaveBeenCalled();
     expect(result.isrcRefreshedCount).toBe(0);
   });
@@ -346,13 +331,11 @@ describe("parseIsrcRefreshLimit — the wire cap", () => {
 
 describe("every statement binds exactly its placeholders", () => {
   it("holds across a full wet pass (strip + worklist + resolved + missed writes)", async () => {
-    execute.mockResolvedValueOnce({ rowsAffected: 2 });
-    execute.mockResolvedValueOnce({
-      rows: [
-        { isrc: "GBABC1200001", track_id: "spotifyA" },
-        { isrc: "GBABC1200002", track_id: "spotifyB" },
-      ],
-    });
+    seedPrefix(2);
+    seedPage([
+      { isrc: "GBABC1200001", track_id: "spotifyA" },
+      { isrc: "GBABC1200002", track_id: "spotifyB" },
+    ]);
     execute.mockResolvedValue({ rows: [], rowsAffected: 1 });
     mbFetch.mockResolvedValueOnce(mbHit("rec-uuid-A"));
     mbFetch.mockResolvedValueOnce(MB_MISS);

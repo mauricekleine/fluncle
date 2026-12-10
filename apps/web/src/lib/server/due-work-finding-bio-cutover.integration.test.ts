@@ -1,14 +1,14 @@
+import { markSeedWork } from "./integration-db";
+import { readPromotedDueWorkPage } from "./due-work-cutover";
 import { type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { listAlbumsMissingBio } from "./albums";
 import { listArtistsMissingBio } from "./artists";
-import { readPromotedDueWorkPage, TRACK_WORK_DUE_CUTOVER_ENABLED_KEY } from "./due-work-cutover";
 import { upsertDueWork, type DueWorkProjection, type DueWorkSubjectType } from "./due-work";
 import { encodeDueWorkOrder } from "./due-work-order";
 import { createIntegrationDb, seedAlbum, seedArtist, seedLabel, seedTrack } from "./integration-db";
 import { listLabelsMissingBio } from "./labels";
-import { setSetting } from "./settings";
 import { decodeTrackCursor, listTracks } from "./tracks";
 
 let db: Client;
@@ -93,7 +93,7 @@ const findingQueues = [
 
 describe("recurring finding selector Goal C cutovers", () => {
   for (const queue of findingQueues) {
-    it(`${queue.kind} is flag-off/on compatible and hydrates only its bounded due IDs`, async () => {
+    it(`${queue.kind} hydrates only its bounded due IDs`, async () => {
       await seedTrack(db, { addedAt: NEW, logId: "003.0.0F", trackId: "track-new" });
       await seedTrack(db, { addedAt: OLD, logId: "001.0.0F", trackId: "track-old" });
       await seedTrack(db, { addedAt: MIDDLE, logId: "002.0.0F", trackId: "track-middle" });
@@ -109,22 +109,15 @@ describe("recurring finding selector Goal C cutovers", () => {
         "scheduled",
       );
 
-      const legacy = await listTracks(queue.options);
-      await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
       const execute = vi.spyOn(db, "execute");
       const cutover = await listTracks(queue.options);
 
-      expect(cutover).toEqual(legacy);
       expect(cutover.tracks.map((track) => track.trackId)).toEqual(["track-old", "track-middle"]);
 
       const cursor = decodeTrackCursor(cutover.nextCursor ?? null);
       expect(cursor).toBeDefined();
-      await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "false");
-      const legacyNext = await listTracks({ ...queue.options, cursor });
-      await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
+
       const cutoverNext = await listTracks({ ...queue.options, cursor });
-      expect(cutoverNext.tracks).toEqual(legacyNext.tracks);
-      expect(cutoverNext.nextCursor).toBe(legacyNext.nextCursor);
       expect(cutoverNext.tracks.map((track) => track.trackId)).toEqual(["track-new"]);
 
       const hydration = execute.mock.calls
@@ -151,7 +144,6 @@ describe("recurring finding selector Goal C cutovers", () => {
       "legacy-only",
       findingSortKey(OLD, "legacy-only"),
     );
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
 
     expect(
       (
@@ -189,6 +181,37 @@ describe("recurring finding selector Goal C cutovers", () => {
     expect((await listTracks({ hasVideo: false, limit: 2 })).tracks).toHaveLength(1);
   });
 
+  it("selects only due enrichment work in oldest finding order", async () => {
+    const fresh = new Date().toISOString();
+    const rows = [
+      { status: "pending", trackId: "pending", updatedAt: null },
+      { status: "failed", trackId: "failed", updatedAt: OLD },
+      { status: "done", trackId: "done", updatedAt: OLD },
+      { status: "processing", trackId: "fresh", updatedAt: fresh },
+      { status: "processing", trackId: "stale", updatedAt: OLD },
+      { status: "processing", trackId: "unstamped", updatedAt: null },
+    ];
+    for (const [index, row] of rows.entries()) {
+      await seedTrack(db, {
+        addedAt: `2026-01-0${index + 1}T00:00:00.000Z`,
+        logId: `001.0.${index + 1}F`,
+        trackId: row.trackId,
+      });
+      await db.execute({
+        args: [row.status, row.updatedAt, row.trackId],
+        sql: "update findings set enrichment_status = ?, updated_at = ? where track_id = ?",
+      });
+      await markSeedWork(db, "track", row.trackId);
+    }
+    const page = await listTracks({ limit: 50, order: "asc", status: "queue" });
+    expect(page.tracks.map((track) => track.trackId)).toEqual([
+      "pending",
+      "failed",
+      "stale",
+      "unstamped",
+    ]);
+  });
+
   it("reports the exact projection-backed totalCount", async () => {
     const fixtures = [
       ["sentinel-a", "2026-01-01T00:00:00.000Z"],
@@ -202,7 +225,6 @@ describe("recurring finding selector Goal C cutovers", () => {
       await project("finding.enrich", "track", trackId, findingSortKey(addedAt, trackId));
     }
 
-    await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
     const execute = vi.spyOn(db, "execute");
     const page = await listTracks({ limit: 2, order: "asc", status: "queue" });
 
@@ -286,12 +308,9 @@ describe("entity bio selector Goal C cutovers", () => {
         );
       }
 
-      const legacy = await queue.list(2);
-      await setSetting(TRACK_WORK_DUE_CUTOVER_ENABLED_KEY, "true");
       const execute = vi.spyOn(db, "execute");
       const cutover = await queue.list(2);
 
-      expect(cutover).toEqual(legacy);
       expect(cutover.map((entity) => entity.id)).toEqual(["entity-old", "entity-middle"]);
       const hydration = execute.mock.calls
         .map((call) => call[0] as unknown)
