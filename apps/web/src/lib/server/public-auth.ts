@@ -151,31 +151,20 @@ function isUniqueViolation(error: unknown): boolean {
   return message.toUpperCase().includes("UNIQUE CONSTRAINT");
 }
 
-async function autoSubscribeAtSignup(email: string, ctx: unknown): Promise<void> {
+async function subscribeVerifiedSignup(
+  user: { email: string; id: string },
+  request?: Request,
+): Promise<void> {
   try {
     const { subscribeToNewsletter } = await import("./newsletter");
-    const request = requestFromHookContext(ctx);
-
     await subscribeToNewsletter(
-      { email },
-      request,
-      async () => (await getPublicSession(request))?.id,
+      { email: user.email },
+      request ?? new Request("https://www.fluncle.com"),
+      user.id,
     );
   } catch (error) {
-    console.error("auto-subscribe at sign-up failed", error);
+    console.error("auto-subscribe after email verification failed", error);
   }
-}
-
-function requestFromHookContext(ctx: unknown): Request {
-  const maybe = ctx as { headers?: HeadersInit; request?: unknown } | null;
-
-  if (maybe?.request instanceof Request) {
-    return maybe.request;
-  }
-
-  return new Request("https://www.fluncle.com/internal/signup-subscribe", {
-    headers: maybe?.headers,
-  });
 }
 
 export async function withFollowIntent({
@@ -249,11 +238,20 @@ export function createPublicAuthOptions(
             }
 
             await Promise.all([
-              autoSubscribeAtSignup(createdUser.email, hookContext),
+              createdUser.emailVerified
+                ? subscribeVerifiedSignup(createdUser, hookContext?.request)
+                : undefined,
               notifyDiscordSignup({ crewNumber }).catch((error: unknown) => {
                 console.error("Discord signup alert failed", error);
               }),
             ]);
+          },
+        },
+        update: {
+          after: async (user, context) => {
+            if (user.emailVerified && context?.path === "/magic-link/verify") {
+              await subscribeVerifiedSignup(user, context.request);
+            }
           },
         },
       },
@@ -273,6 +271,7 @@ export function createPublicAuthOptions(
     },
 
     emailVerification: {
+      afterEmailVerification: subscribeVerifiedSignup,
       autoSignInAfterVerification: true,
       sendOnSignUp: true,
       sendVerificationEmail: async ({ url, user }) => {

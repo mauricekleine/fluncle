@@ -41,24 +41,49 @@ function ok(body: unknown = {}): Response {
 
 describe("addContactToSegment", () => {
   it("creates the contact then attaches it to the Fluncle segment", async () => {
-    fetchMock.mockResolvedValueOnce(ok({ id: "cont_1" })).mockResolvedValueOnce(ok());
+    fetchMock
+      .mockResolvedValueOnce(new Response("{}", { status: 404 }))
+      .mockResolvedValueOnce(ok({ id: "cont_1" }))
+      .mockResolvedValueOnce(ok());
 
     await addContactToSegment("raver@example.com");
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const [createUrl, createInit] = fetchMock.mock.calls[0] ?? [];
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const [createUrl, createInit] = fetchMock.mock.calls[1] ?? [];
     expect(createUrl).toBe("https://api.resend.com/contacts");
     expect(JSON.parse(createInit.body)).toEqual({
       email: "raver@example.com",
-      unsubscribed: false,
     });
 
-    const [segUrl] = fetchMock.mock.calls[1] ?? [];
+    const [segUrl] = fetchMock.mock.calls[2] ?? [];
     expect(segUrl).toBe("https://api.resend.com/contacts/raver%40example.com/segments/seg_fluncle");
   });
 
-  it("treats an already-existing contact (409) as success", async () => {
+  it("leaves an existing opted-out contact untouched", async () => {
+    fetchMock.mockResolvedValueOnce(ok({ unsubscribed: true }));
+
+    await addContactToSegment("opted-out@example.com");
+
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      "https://api.resend.com/contacts/opted-out%40example.com",
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
+  it("adds an existing subscribed contact to the segment without recreating it", async () => {
+    fetchMock.mockResolvedValueOnce(ok({ unsubscribed: false })).mockResolvedValueOnce(ok());
+
+    await addContactToSegment("existing@example.com");
+
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+      ["https://api.resend.com/contacts/existing%40example.com", "GET"],
+      ["https://api.resend.com/contacts/existing%40example.com/segments/seg_fluncle", "POST"],
+    ]);
+  });
+
+  it("allows another request to create the contact first", async () => {
     fetchMock
+      .mockResolvedValueOnce(new Response("{}", { status: 404 }))
       .mockResolvedValueOnce(new Response("{}", { status: 409 }))
       .mockResolvedValueOnce(ok());
 
