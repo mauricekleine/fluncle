@@ -15,6 +15,7 @@ import {
 } from "../sentry-sampling";
 import { redactPathSecrets, scrubSensitiveValue } from "../sentry-scrub";
 import { TRANSIENT_GATEWAY_STATUSES } from "./db";
+import { libsqlStorageFailureCode } from "./libsql-storage-failure";
 
 const HIGH_VALUE_TRACE_MATCHERS = ["recommend", "search", "frontier"];
 const NOISE_TRACE_MATCHERS = [
@@ -98,10 +99,33 @@ function scrubEventCoordinates<
 
 const LIBSQL_GATEWAY_MESSAGE = /^SERVER_ERROR: Server returned HTTP status (\d{3})(?::|$)/;
 
+function isLibsqlException(type: string | undefined): boolean {
+  return type === "LibsqlError" || type === "LibsqlBatchError";
+}
+
+function groupDatabaseStorageFailure(event: ErrorEvent): boolean {
+  for (const exception of event.exception?.values ?? []) {
+    if (!isLibsqlException(exception.type) || exception.value === undefined) {
+      continue;
+    }
+    const separator = exception.value.indexOf(":");
+    if (separator === -1) {
+      continue;
+    }
+    const code = libsqlStorageFailureCode(exception.value.slice(0, separator), exception.value);
+    if (code !== undefined) {
+      event.fingerprint = ["libsql-storage", code];
+      event.tags = { ...event.tags, "fluncle.db_storage_code": code };
+      return true;
+    }
+  }
+  return false;
+}
+
 export function databaseGatewayStatus(event: ErrorEvent): number | undefined {
   for (const exception of event.exception?.values ?? []) {
     const status = Number(LIBSQL_GATEWAY_MESSAGE.exec(exception.value ?? "")?.[1]);
-    if (exception.type === "LibsqlError" && TRANSIENT_GATEWAY_STATUSES.has(status)) {
+    if (isLibsqlException(exception.type) && TRANSIENT_GATEWAY_STATUSES.has(status)) {
       return status;
     }
   }
@@ -118,7 +142,11 @@ export function groupDatabaseGatewayFailure(event: ErrorEvent): ErrorEvent {
 }
 
 export function scrubServerSentryEvent(event: ErrorEvent): ErrorEvent {
-  return scrubSensitiveValue(groupDatabaseGatewayFailure(scrubEventCoordinates(event)));
+  scrubEventCoordinates(event);
+  if (!groupDatabaseStorageFailure(event)) {
+    groupDatabaseGatewayFailure(event);
+  }
+  return scrubSensitiveValue(event);
 }
 
 export function scrubServerSentryBreadcrumb<T>(breadcrumb: T): T {

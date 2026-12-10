@@ -3,6 +3,7 @@ import {
   type Client,
   type InArgs,
   type InStatement,
+  LibsqlError,
   type Row,
   type Transaction,
   type TransactionMode,
@@ -20,6 +21,7 @@ import {
 } from "../database-concurrency";
 import { SENTRY_RELEASE } from "../sentry-config";
 import { ApiError } from "./api-error";
+import { libsqlStorageFailureCode } from "./libsql-storage-failure";
 import {
   canonicalSqlShape,
   classifyDatabaseAccess,
@@ -238,10 +240,17 @@ function causeOf(value: unknown): unknown {
 
 export function classifyDatabaseFailure(
   error: unknown,
-): "retryable-gateway" | "transient-gateway" | "other" {
+): "retryable-gateway" | "transient-gateway" | "transient-storage" | "other" {
   let current: unknown = error;
 
   for (let depth = 0; depth <= MAX_CAUSE_DEPTH; depth += 1) {
+    if (
+      current instanceof LibsqlError &&
+      libsqlStorageFailureCode(current.code, current.message) !== undefined
+    ) {
+      return "transient-storage";
+    }
+
     if (hasNumericStatus(current)) {
       return RETRYABLE_GATEWAY_STATUSES.has(current.status)
         ? "retryable-gateway"

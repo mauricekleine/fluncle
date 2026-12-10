@@ -1,6 +1,11 @@
 import * as Sentry from "@sentry/cloudflare";
-import { type SamplingContext, type StreamedSpanJSON } from "@sentry/core";
+import { exceptionFromError, type SamplingContext, type StreamedSpanJSON } from "@sentry/core";
 import { describe, expect, it } from "vitest";
+import {
+  libsqlGatewayError,
+  libsqlStatementError,
+  libsqlStorageFailures,
+} from "../../test/libsql-errors";
 import {
   scrubLegacyReceiptCoordinate,
   scrubServerSentryEvent,
@@ -414,50 +419,51 @@ describe("the Worker scrub sees through encodings", () => {
   });
 });
 
-describe("database gateway grouping", () => {
-  function libsqlEvent(status: number, type = "LibsqlError") {
-    return {
-      exception: {
-        values: [
-          { type: "HttpServerError", value: `Server returned HTTP status ${status}` },
-          { type, value: `SERVER_ERROR: Server returned HTTP status ${status}` },
-        ],
-      },
-      type: undefined,
-    };
+describe("database failure grouping", () => {
+  function errorEvent(error: Error) {
+    const values = [exceptionFromError(() => [], error)];
+    if (error.cause instanceof Error) {
+      values.unshift(exceptionFromError(() => [], error.cause));
+    }
+    return { exception: { values }, type: undefined };
   }
 
   it.each([502, 503, 504, 520, 522, 524, 525, 530])(
-    "groups every %i gateway failure into one issue regardless of call site",
-    (status) => {
-      const event = scrubServerSentryEvent(libsqlEvent(status));
+    "groups %i gateway failures by status",
+    async (status) => {
+      const event = scrubServerSentryEvent(errorEvent(await libsqlGatewayError(status)));
 
       expect(event.fingerprint).toEqual(["libsql-gateway", String(status)]);
       expect(event.tags).toMatchObject({ "fluncle.db_gateway_status": status });
     },
   );
 
-  it("groups a gateway failure whose response carried a text body", () => {
-    const event = scrubServerSentryEvent({
-      exception: {
-        values: [
-          {
-            type: "LibsqlError",
-            value: "SERVER_ERROR: Server returned HTTP status 504: upstream timeout",
-          },
-        ],
-      },
-      type: undefined,
-    });
+  it("groups a gateway failure whose response carried a text body", async () => {
+    const error = await libsqlGatewayError(504, "upstream timeout");
+    const event = scrubServerSentryEvent(errorEvent(error));
 
     expect(event.fingerprint).toEqual(["libsql-gateway", "504"]);
   });
 
-  it.each<[string, ReturnType<typeof libsqlEvent>]>([
-    ["a 4xx response", libsqlEvent(400)],
-    ["an unclassified 5xx", libsqlEvent(500)],
-    ["a non-libSQL error", libsqlEvent(524, "Error")],
-  ])("keeps default grouping for %s", (_, input) => {
-    expect(scrubServerSentryEvent(input).fingerprint).toBeUndefined();
+  it.each(libsqlStorageFailures)(
+    "groups %s storage failures by code (%s)",
+    async (code, message, batch) => {
+      const error = await libsqlStatementError(code, message, batch);
+      const event = scrubServerSentryEvent(errorEvent(error));
+
+      expect(event.fingerprint).toEqual(["libsql-storage", code]);
+      expect(event.tags).toMatchObject({ "fluncle.db_storage_code": code });
+    },
+  );
+
+  it("keeps default grouping for unrelated errors", async () => {
+    for (const error of [
+      await libsqlGatewayError(400),
+      await libsqlGatewayError(500),
+      await libsqlStatementError("SQLITE_UNKNOWN", "unclassified database error"),
+      new Error("SQLITE_IOERR: disk I/O error"),
+    ]) {
+      expect(scrubServerSentryEvent(errorEvent(error)).fingerprint).toBeUndefined();
+    }
   });
 });

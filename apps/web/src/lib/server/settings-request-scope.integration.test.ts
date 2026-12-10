@@ -9,7 +9,10 @@ import { createIntegrationDb } from "./integration-db";
 let client: Client;
 let directory: string;
 
-vi.mock("@libsql/client/web", () => ({ createClient: () => client }));
+vi.mock("@libsql/client/web", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@libsql/client/web")>()),
+  createClient: () => client,
+}));
 vi.mock("./env", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./env")>();
   return {
