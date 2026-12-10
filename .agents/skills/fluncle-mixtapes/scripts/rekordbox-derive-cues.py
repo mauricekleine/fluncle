@@ -2,44 +2,6 @@
 # requires-python = ">=3.10"
 # dependencies = ["pyrekordbox>=0.4"]
 # ///
-"""Derive a recording's cue tracklist from a Rekordbox session history.
-
-Reads the live `master.db` session (ordered by `TrackNo`, plus Key + BPM),
-matches each row to a Fluncle finding by normalized title+artist (the same
-matcher the Rekordbox sync uses), and emits the ordered cue array
-`{findingId?, artistsText, titleText, position}` for `replace-cues`.
-
-Three match buckets — **matched** (exactly 1 finding → `findingId` set),
-**ambiguous** (>1 candidates, flagged, `findingId=null`), **unmatched** (no
-candidate, flagged, `findingId=null`).  `startMs` is left absent for every cue
-— the operator marks the precise mix-in on the Studio cue rail later.
-
-Auto-prune: **consecutive** same-identity rows (a re-load) are collapsed to the
-first occurrence.  Non-consecutive repeats (a track played twice in the set)
-are kept but flagged.
-
-Dry-run is the DEFAULT — prints every cue (matched, flagged, skipped) without
-writing anything.  Pass `--apply <recordingId>` to write via
-`fluncle admin recordings replace-cues`.
-
-Prerequisites (one-time, on this Mac):
-  1. Quit Rekordbox fully — it holds an exclusive lock on master.db.
-  2. pyrekordbox auto-extracts the SQLCipher key from your Rekordbox install when it
-     opens the database — no separate key step needed. (`python -m pyrekordbox
-     download-key` was removed upstream at AlphaTheta's request.)
-     If auto-extraction ever fails, cache the key once:
-       from pyrekordbox.config import write_db6_key_cache; write_db6_key_cache("<key>")
-     or pass it directly: Rekordbox6Database(key="<key>")
-
-Usage:
-  uv run rekordbox-derive-cues.py                               # dry-run: latest session
-  uv run rekordbox-derive-cues.py --session "2026-07"          # pick a session
-  uv run rekordbox-derive-cues.py --list                        # list sessions
-  uv run rekordbox-derive-cues.py --json                        # structured JSON output
-  uv run rekordbox-derive-cues.py --apply <recordingId>         # write the cues
-  uv run rekordbox-derive-cues.py --apply <recordingId> --json  # write + JSON summary
-  uv run rekordbox-derive-cues.py --fluncle-bin ./fluncle
-"""
 
 from __future__ import annotations
 
@@ -51,10 +13,6 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 
-# ---------------------------------------------------------------------------
-# Import pure matching helpers from the shared module.  The scripts/ directory
-# is on sys.path when run via `uv run` from within it.
-# ---------------------------------------------------------------------------
 sys.path.insert(0, os.path.dirname(__file__))
 
 from _matching import (  # noqa: E402
@@ -64,10 +22,6 @@ from _matching import (  # noqa: E402
     tolerant_same_recording,
 )
 
-
-# ---------------------------------------------------------------------------
-# DB helpers — same pattern as rekordbox-tracklist.py and rekordbox_sync.py.
-# ---------------------------------------------------------------------------
 
 
 def die(message: str, hint: str | None = None) -> None:
@@ -102,13 +56,8 @@ def open_db(db_path: str | None):
         die(f"could not open the Rekordbox database: {exc}")
 
 
-# ---------------------------------------------------------------------------
-# Rekordbox session reading — extends rekordbox-tracklist.py with Key + BPM.
-# ---------------------------------------------------------------------------
-
 
 def live_sessions(db) -> list:
-    """History playlists that are real sessions (not folders, not deleted), newest first."""
     sessions = [
         h
         for h in db.get_history()
@@ -135,7 +84,6 @@ def _bpm_float(content) -> float | None:
     if raw is None:
         return None
     try:
-        # Rekordbox stores BPM*100 as an integer
         return int(raw) / 100
     except (TypeError, ValueError):
         return None
@@ -147,7 +95,6 @@ def _key_str(content) -> str | None:
 
 
 def session_rows(db, session) -> list[dict]:
-    """Ordered session rows with artist, title, key, bpm, and load time."""
     songs = [
         s
         for s in db.get_history_songs(HistoryID=session.ID)
@@ -172,23 +119,8 @@ def session_rows(db, session) -> list[dict]:
     return rows
 
 
-# ---------------------------------------------------------------------------
-# Fluncle catalogue fetch.
-# ---------------------------------------------------------------------------
-
 
 def fetch_fluncle_catalogue(fluncle_bin: str) -> list[dict]:
-    """The ENTIRE catalogue (findings, mixtapes excluded) via `admin tracks list --all`.
-
-    `--all` (fluncle CLI >= 0.91.0) pages the whole archive via cursor, past the
-    per-request 100-row cap — so the match pool is never silently truncated as the
-    catalogue grows.
-
-    The CLI's JSON stdout is written to a temp FILE, not captured through a pipe:
-    an older `fluncle` binary truncates large stdout at the ~64KB OS pipe buffer when
-    it exits (a Bun stdout-flush-on-exit bug fixed in 0.91.0). A regular file has no
-    such cap, so the full catalogue always lands regardless of CLI version.
-    """
     cmd = [fluncle_bin, "admin", "tracks", "list", "--all", "--json"]
     with tempfile.TemporaryFile("w+b") as out:
         try:
@@ -212,27 +144,22 @@ def fetch_fluncle_catalogue(fluncle_bin: str) -> list[dict]:
     return [t for t in tracks if isinstance(t, dict) and t.get("type") != "mixtape"]
 
 
-# ---------------------------------------------------------------------------
-# Dedup + matching.
-# ---------------------------------------------------------------------------
-
 
 @dataclass
 class Cue:
-    """One derived recording cue.  `startMs` is absent — set in Studio later."""
 
     track_no: int
     artist: str
     title: str
     finding_id: str | None
-    artists_text: str  # snapshot string for the cue row
+    artists_text: str
     title_text: str
-    position: int  # 1-based; reassigned after consecutive dedup
-    match_bucket: str  # "matched" | "ambiguous" | "unmatched"
-    flagged_reason: str | None = None  # "repeat" for non-consecutive repeats
-    flag_detail: str | None = None  # Ambiguous candidate ids
-    fuzzy: bool = False  # matched via the tolerant retailer-credit fallback — eyeball it
-    load_time: str | None = None  # when the deck loaded it; the --since/--until window reads this
+    position: int
+    match_bucket: str
+    flagged_reason: str | None = None
+    flag_detail: str | None = None
+    fuzzy: bool = False
+    load_time: str | None = None
 
     def to_cue_dict(self) -> dict:
         d: dict = {
@@ -246,7 +173,6 @@ class Cue:
 
 
 def build_catalogue_index(fluncle_tracks: list[dict]) -> dict[tuple, list[dict]]:
-    """Map match_key → [finding, ...] for all Fluncle findings."""
     index: dict[tuple, list[dict]] = {}
     for track in fluncle_tracks:
         key = match_key(track.get("artists", []), track.get("title", ""))
@@ -255,23 +181,12 @@ def build_catalogue_index(fluncle_tracks: list[dict]) -> dict[tuple, list[dict]]
 
 
 def derive_cues(rows: list[dict], catalogue_index: dict[tuple, list[dict]]) -> list[Cue]:
-    """Map session rows → Cue objects (before consecutive dedup).
-
-    Buckets:
-    - matched: exactly 1 finding with the same identity → findingId set
-    - ambiguous: >1 findings (same base identity, e.g. two versions that all
-      folded to the same key) → flagged, findingId=null
-    - unmatched: 0 findings → flagged, findingId=null
-    """
     cues: list[Cue] = []
     for row in rows:
         identity = match_key(row["artist"], row["title"])
         candidates = catalogue_index.get(identity, [])
         fuzzy = False
 
-        # Exact miss → one tolerant fallback pass across the catalogue for retailer
-        # credit drift (see tolerant_same_recording). A single hit is a fuzzy match
-        # flagged for review; >1 stays ambiguous; 0 stays unmatched.
         if not candidates:
             fallback: list[dict] = []
             for key, findings in catalogue_index.items():
@@ -292,7 +207,7 @@ def derive_cues(rows: list[dict], catalogue_index: dict[tuple, list[dict]]) -> l
                     finding_id=None,
                     artists_text=artist_str,
                     title_text=title_str,
-                    position=0,  # set after dedup
+                    position=0,
                     match_bucket="unmatched",
                     load_time=row.get("load_time"),
                 )
@@ -315,7 +230,6 @@ def derive_cues(rows: list[dict], catalogue_index: dict[tuple, list[dict]]) -> l
                 )
             )
         else:
-            # Ambiguous: multiple candidates with the same identity (edge case).
             ids = ", ".join(str(f.get("trackId", "?")) for f in candidates)
             cues.append(
                 Cue(
@@ -335,22 +249,14 @@ def derive_cues(rows: list[dict], catalogue_index: dict[tuple, list[dict]]) -> l
 
 
 def prune_consecutive_and_flag_repeats(cues: list[Cue]) -> list[Cue]:
-    """Collapse consecutive same-identity rows (re-loads) and flag non-consecutive repeats.
-
-    "Identity" is the match_key tuple of (artistsText, titleText) using the same
-    folded comparison as the catalogue matcher.
-    """
-    # Step 1: drop consecutive same-identity runs (keep the first occurrence).
     pruned: list[Cue] = []
     for cue in cues:
         cue_identity = match_key(cue.artists_text, cue.title_text)
         if pruned and match_key(pruned[-1].artists_text, pruned[-1].title_text) == cue_identity:
-            # Consecutive re-load → skip
             continue
         pruned.append(cue)
 
-    # Step 2: flag non-consecutive repeats.
-    seen: dict[tuple, int] = {}  # identity → count of appearances
+    seen: dict[tuple, int] = {}
     for cue in pruned:
         k = match_key(cue.artists_text, cue.title_text)
         seen[k] = seen.get(k, 0) + 1
@@ -360,20 +266,14 @@ def prune_consecutive_and_flag_repeats(cues: list[Cue]) -> list[Cue]:
         if match_key(cue.artists_text, cue.title_text) in repeat_identities:
             cue.flagged_reason = "repeat"
 
-    # Step 3: assign final 1-based positions.
     for i, cue in enumerate(pruned):
         cue.position = i + 1
 
     return pruned
 
 
-# ---------------------------------------------------------------------------
-# Write via CLI.
-# ---------------------------------------------------------------------------
-
 
 def write_cues(fluncle_bin: str, recording_id: str, cues: list[Cue]) -> dict:
-    """Write the cue array to the recording via `fluncle admin recordings replace-cues`."""
     cue_array = [c.to_cue_dict() for c in cues]
 
     with tempfile.NamedTemporaryFile(
@@ -405,14 +305,7 @@ def write_cues(fluncle_bin: str, recording_id: str, cues: list[Cue]) -> dict:
     return {}
 
 
-# ---------------------------------------------------------------------------
 def parse_window_bound(raw: str, what: str):
-    """Parse a --since/--until value into a datetime.
-
-    Accepts a full timestamp ("2026-08-30 11:17", "2026-08-30T11:17:00") or a bare
-    clock time ("11:17"), which resolves against the session's own calendar day —
-    the common case, since a window is nearly always carved out of one night.
-    """
     from datetime import datetime
 
     text = raw.strip().replace("T", " ")
@@ -431,12 +324,6 @@ def parse_window_bound(raw: str, what: str):
 
 
 def filter_rows_by_window(rows: list[dict], since, until) -> list[dict]:
-    """Keep rows whose load_time falls inside [since, until].
-
-    A row with NO load_time is DROPPED whenever a window is given: a set carved out
-    of a longer session must not silently inherit an untimed row, and Rekordbox
-    stamps every real load. Bare clock times bind to the first row's own date.
-    """
     from datetime import datetime, time as _time
 
     if since is None and until is None:
@@ -475,10 +362,6 @@ def filter_rows_by_window(rows: list[dict], since, until) -> list[dict]:
         kept.append(row)
     return kept
 
-
-# ---------------------------------------------------------------------------
-# Main.
-# ---------------------------------------------------------------------------
 
 
 def main() -> None:
@@ -542,7 +425,6 @@ def main() -> None:
             print(f"{date_str} {count:>3} tracks  {s.Name}")
         return
 
-    # Pick session.
     if args.session:
         needle = args.session.lower()
         session = next(
@@ -558,8 +440,6 @@ def main() -> None:
     if not rows:
         die(f"no tracks in session {session.Name!r}")
 
-    # A Rekordbox session spans every load since the app opened, so one session can hold
-    # several nights plus rehearsal and soundcheck loads. The window carves out the set.
     since = parse_window_bound(args.since, "since") if args.since else None
     until = parse_window_bound(args.until, "until") if args.until else None
     n_before_window = len(rows)
@@ -567,13 +447,11 @@ def main() -> None:
     if not rows:
         die("no tracks fall inside the given --since/--until window")
 
-    # Fetch Fluncle catalogue and match.
     catalogue = fetch_fluncle_catalogue(args.fluncle_bin)
     index = build_catalogue_index(catalogue)
     raw_cues = derive_cues(rows, index)
     cues = prune_consecutive_and_flag_repeats(raw_cues)
 
-    # Counts.
     n_input = len(rows)
     n_pruned = n_input - len(cues)
     n_matched = sum(1 for c in cues if c.match_bucket == "matched")
@@ -621,7 +499,6 @@ def main() -> None:
         )
         return
 
-    # Human-readable report.
     print(f"Session: {session.Name}")
     if since or until:
         print(

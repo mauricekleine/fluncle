@@ -27,6 +27,8 @@ The two orthogonal signals meet in one place, the bridge's VJ transition handler
 
 The canonical case (a finding the DJ played) and the random case (anything else) are **one code path** — random is the graceful degradation, which is exactly what a non-finding track already produced. The bridge never OCRs anything: it runs on the streaming machine, and the identity is produced on the mixing machine and travels in the datagram.
 
+The FLX4 sender reads the 7-bit most significant mixer values. The selector estimates audibility from the channel fader, bass EQ, and crossfader. A challenger clears the absolute floor, leads the other deck by the configured margin, and holds that lead through the debounce interval before a transition commits. The margin keeps the previous deck live while both decks are similarly audible.
+
 ## Event-driven, not polling
 
 OCR is not free (a full read is ~260ms: ~120ms capture + ~140ms/deck OCR, measured live). Polling it at frame rate would be absurd. It does not need to be: a deck header only changes when the DJ loads a new track — a handful of times across an hour. So `deckwatch --watch` hashes the **cropped strip bytes** each tick and OCRs a deck _only when its strip changed_. Between loads it does nothing but a cheap capture+hash. One read per transition; a 260ms read against a several-minutes-per-track set is free.

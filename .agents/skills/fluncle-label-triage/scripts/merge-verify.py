@@ -1,35 +1,4 @@
 #!/usr/bin/env python3
-"""Merge a verify pass's second opinions back into the staged round (fluncle-label-triage, step 2b).
-
-The verify pass tries to REFUTE each verdict it reads. What an answer then does to the round is a
-safety rule, so it lives here instead of being re-derived by hand every round. Every checked row
-ends in exactly one outcome:
-
-  confirmed   the verifier reached the same bucket at HIGH confidence: the row is promoted to high.
-  unsure      the verifier stayed in the same bucket below high: the row keeps its bucket and
-              confidence, and its evidence carries both readings, so it stays a judgment call.
-  refuted     the verifier reached a different bucket: the row moves there at the verifier's
-              confidence and drops any artist rules it carried (they were proposed for a verdict
-              that no longer stands). Both readings stay in its evidence. A conflation the
-              verifier found travels with the row, so render-conflation-brief.py briefs it.
-  conflicting two answers for the same label disagree: the row is left exactly as it was.
-  missing     no answer came back (a dead agent, a label an agent dropped): the row is left
-              exactly as it was.
-
-The flat `verifyAgrees` field is what the next round's `build-verify-input.py --prior` reads to
-flag a contested reversal, so it is True only for confirmed and unsure.
-
-    merge-verify.py --answers verify-result.json [--answers <more>] \
-        [--triage label-triage.json] [--input verify-input.json] [--out label-triage.json]
-
-`--answers` takes the verify workflow's result object, its task-output wrapper, or the run's
-`journal.jsonl`; repeat it when a round ran more than one verify workflow. `--input` is the file the
-workflow read (repeat it likewise); it carries each row's selection reason. The output defaults to
-the triage file itself, and a round that already carries verify outcomes is refused, so a second
-run cannot stack a second opinion onto the first.
-
-Offline, no credentials.
-"""
 
 from __future__ import annotations
 
@@ -52,7 +21,7 @@ MERGED_MARKERS = ("verifyOutcome", "verifyAgrees", "verifyVerdict", "refutedFrom
 
 
 class MergeError(Exception):
-    """The inputs cannot be merged as given; the message says why."""
+    pass
 
 
 def normalize(text: str | None) -> str:
@@ -84,12 +53,6 @@ def read_verdicts(path: str) -> list[dict[str, Any]] | None:
 
 
 def load_answers(path: str) -> list[dict[str, Any]]:
-    """Every verifier verdict in one answers file, whichever of the three shapes it is.
-
-    Every verdict must carry the verify schema: a boolean `agrees` and a dnb / not_dnb / unclear
-    verdict. The first-pass triage workflow leaves a journal of the same line shape without
-    `agrees`, and merging it would dress first-pass verdicts up as second opinions.
-    """
     verdicts = read_verdicts(path)
     if not verdicts:
         raise MergeError(
@@ -112,7 +75,6 @@ def load_answers(path: str) -> list[dict[str, Any]]:
 
 
 def unique_index(pairs: list[tuple[str, str]]) -> dict[str, str]:
-    """Map key -> slug, dropping every key that more than one label shares."""
     index: dict[str, str] = {}
     shared: set[str] = set()
     for key, slug in pairs:
@@ -129,16 +91,6 @@ def resolve_slugs(
     checked: dict[str, dict[str, Any]],
     labels: dict[str, dict[str, Any]],
 ) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
-    """Group answers by the checked slug they belong to.
-
-    Verifier agents occasionally drift a slug (`3xp50und-b4t` for `3xp-50und-b4t`), so an answer
-    that misses exactly falls back to its punctuation-free slug and to its label name. Two real
-    labels can share those fallback keys (`re-load` and `reload`), so a key that more than one
-    label shares never resolves, and `labels` is every label in the round, not only the checked
-    ones: an unchecked sibling still makes a key ambiguous. An answer is left unmatched rather than
-    guessed whenever its slug and its name point at different labels (including an exact slug whose
-    name belongs to a sibling) or it resolves to a label the verify pass never checked.
-    """
     exact_name = unique_index(
         [((row.get("name") or "").strip().casefold(), slug) for slug, row in labels.items()]
     )
@@ -218,7 +170,6 @@ def both_readings(row: dict[str, Any], bucket: str, answer: dict[str, Any], outc
 def merge(
     triage: dict[str, Any], checked_rows: list[dict[str, Any]], answers: list[dict[str, Any]]
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Return the merged round and a report of what the merge did."""
     for bucket in BUCKETS:
         for row in triage.get(bucket) or []:
             marker = next((key for key in MERGED_MARKERS if key in row), None)
@@ -361,7 +312,7 @@ def report_lines(report: dict[str, Any]) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description="Merge a verify pass's second opinions back into the staged round (fluncle-label-triage, step 2b).")
     parser.add_argument("--triage", default="label-triage.json", help="the staged round")
     parser.add_argument(
         "--input",

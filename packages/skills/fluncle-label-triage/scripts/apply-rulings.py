@@ -1,42 +1,4 @@
 #!/usr/bin/env python3
-"""Apply a label-triage round's operator-RATIFIED rulings (fluncle-label-triage skill, step 4).
-
-Reads the staged verdicts (label-triage.json in CWD: the triage workflow's result object) and
-writes them through the operator-tier label ops:
-
-    dnb          -> PATCH  {seedState: "enabled"}   (+ PUT the label's block rules, when it carries any)
-    not_dnb      -> PATCH  {seedState: "disabled"}
-    dnb_partial  -> PUT    the label's allow rules ONLY; the seed state is NEVER touched
-    unclear      -> nothing at all (it stays undecided for the operator's own ear)
-
-    apply-rulings.py pilot     # ONE label, verify the round-trip, exit
-    apply-rulings.py apply     # the rest
-    apply-rulings.py rescope   # maintenance: re-check existing rules against MusicBrainz
-    apply-rulings.py apply --dry-run   # print the planned HTTP calls, touch nothing, need no creds
-
-THE RULE MODEL (docs/label-entity.md): a rule is a FIRST-CREDIT exception to the
-label's seed state. A `block` on an enabled label refuses that act's own records; an `allow` on a
-label that stays disabled takes theirs and nobody else's. Rules change what the NEXT crawl takes
-and touch nothing already stored.
-
-Safety shape, learned over four live rounds (2026-07-26/27) and extended for rules:
-  - Only rows the server STILL lists as `undecided` are written (other sessions and the operator
-    rule labels too; a slug that moved since the triage is skipped and reported, never clobbered).
-  - Idempotent: a second `apply` finds nothing left in-plan and writes zero rows.
-  - INERT-RULE GUARD: a proposed rule with `firstCreditCount <= 0` can never fire (it matches no
-    first credit on the census), so it is dropped and reported rather than written.
-  - Verdict/state coherence: `dnb` rows may carry `block` rules only, `dnb_partial` rows `allow`
-    rules only; a mismatch refuses the whole row. `dnb_partial` REQUIRES rules (without them it is
-    just an undecided label, and writing an empty set would only re-arm the crawl for nothing).
-  - GLOBAL rules are never machine-applied. A round may only ever suggest one in prose
-    (`globalSuggestion`); the operator authors globals himself with `fluncle admin artists rule`.
-  - A rule PUT is a WHOLE-SET SWAP that re-arms the label's crawl scope. Rules the operator added
-    by hand and the round did not re-propose are replaced away — the report says so per label.
-  - The API sits behind Cloudflare, which 1010-rejects the default Python-urllib signature --
-    every request carries a real User-Agent.
-Needs FLUNCLE_API_TOKEN (operator or agent) in the env, or FLUNCLE_API_TOKEN_REF naming it in 1Password;
-FLUNCLE_API_BASE_URL defaults to production. --dry-run makes no request at all.
-"""
 
 from __future__ import annotations
 
@@ -55,27 +17,19 @@ import urllib.request
 USER_AGENT = "fluncle-label-triage/1.0 (operator)"
 MB_USER_AGENT = "FluncleLabelTriage/1.0 ( https://www.fluncle.com )"
 MB_PACE_SECONDS = 1.2
-RULE_LIMIT = 100  # replace_label_artist_rules caps a request at 100 rules.
+RULE_LIMIT = 100
 API_RETRIES = 4
 API_RETRY_BACKOFF_SECONDS = 5
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
-# verdict bucket -> (seed state to write or None, the only rule verdict the bucket may carry)
-#
-# Only the two ACQUISITION verdicts appear here. `unlisted` is a global-only VISIBILITY ruling (no
-# public /artist/<slug> page) and the per-label PUT refuses it at the API boundary, so this script
-# never proposes or writes one — `LABEL_SCOPED_VERDICTS` below is the explicit door.
 BUCKETS = {
     "dnb": ("enabled", "block"),
     "not_dnb": ("disabled", None),
     "dnb_partial": (None, "allow"),
 }
 
-# The only verdicts a label-scoped whole-set PUT accepts.
 LABEL_SCOPED_VERDICTS = {"allow", "block"}
 
-
-# ── HTTP ────────────────────────────────────────────────────────────────────────────────────
 
 
 def api_base_url() -> str:
@@ -83,7 +37,6 @@ def api_base_url() -> str:
 
 
 def api_token() -> str:
-    """The token from the env, or read with op from FLUNCLE_API_TOKEN_REF (agent hosts)."""
     token = os.environ.get("FLUNCLE_API_TOKEN")
     if token:
         return token
@@ -98,7 +51,6 @@ def api_token() -> str:
 
 
 class Api:
-    """The Fluncle admin API, or a dry-run recorder that performs no I/O."""
 
     def __init__(self, dry_run: bool) -> None:
         self.dry_run = dry_run
@@ -119,12 +71,9 @@ class Api:
             headers={
                 "Authorization": f"Bearer {self.token}",
                 "Content-Type": "application/json",
-                # Cloudflare 1010s the default Python-urllib signature -- send a real UA.
                 "User-Agent": USER_AGENT,
             },
         )
-        # A single socket timeout must not abort a multi-thousand-row round; every call here is
-        # idempotent (PATCH seedState / whole-set PUT / GET), so retry with backoff, then report.
         last = ""
         for attempt in range(API_RETRIES):
             try:
@@ -132,14 +81,13 @@ class Api:
                     return r.status, json.load(r)
             except urllib.error.HTTPError as e:
                 return e.code, e.read().decode()[:200]
-            except OSError as e:  # timeout, reset, DNS
+            except OSError as e:
                 last = str(e)[:200]
                 time.sleep(API_RETRY_BACKOFF_SECONDS * (attempt + 1))
         return 0, f"network: {last}"
 
 
 def musicbrainz(path: str):
-    """One paced MusicBrainz read. Returns (status, payload). 1 req/s + a real UA, or 403s."""
     req = urllib.request.Request(
         "https://musicbrainz.org/ws/2/" + path,
         headers={"Accept": "application/json", "User-Agent": MB_USER_AGENT},
@@ -149,21 +97,14 @@ def musicbrainz(path: str):
             return r.status, json.load(r)
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode()[:200]
-    except OSError as e:  # network down, DNS, timeout
+    except OSError as e:
         return 0, str(e)[:200]
     finally:
         time.sleep(MB_PACE_SECONDS)
 
 
-# ── The plan ────────────────────────────────────────────────────────────────────────────────
-
 
 def normalize_rules(row: dict, want_verdict: str | None) -> tuple[list[dict], list[str]]:
-    """Validate one row's proposed rules against the wire contract + the inert-rule guard.
-
-    Returns (rules ready for the PUT body, human reasons a rule was dropped or the row refused).
-    A reason starting with `REFUSED` means the whole row must not be written.
-    """
     proposed = row.get("rules") or []
     kept: list[dict] = []
     notes: list[str] = []
@@ -195,7 +136,6 @@ def normalize_rules(row: dict, want_verdict: str | None) -> tuple[list[dict], li
                 f"REFUSED {row['slug']}: rule for {who} is {verdict!r}, "
                 f"but a {row['verdict']} row may carry only {want_verdict!r} rules"
             ]
-        # The inert-rule guard: zero first credits on the census means the rule can never fire.
         count = rule.get("firstCreditCount")
         if not isinstance(count, (int, float)) or count <= 0:
             notes.append(f"dropped {who}: inert — {count!r} first credits on the census")
@@ -214,7 +154,6 @@ def normalize_rules(row: dict, want_verdict: str | None) -> tuple[list[dict], li
 
 
 def build_plan(triage: dict) -> tuple[list[dict], list[str]]:
-    """Turn the staged verdicts into per-label write plans. Never touches `unclear`."""
     plan: list[dict] = []
     notes: list[str] = []
 
@@ -252,7 +191,6 @@ def build_plan(triage: dict) -> tuple[list[dict], list[str]]:
 
 
 def write_row(api: Api, entry: dict, label_id: str) -> tuple[bool, str]:
-    """Apply one planned row. Returns (ok, detail)."""
     if entry["seedState"]:
         code, res = api.call(
             "PATCH", f"/api/v1/admin/labels/{label_id}", {"seedState": entry["seedState"]}
@@ -278,11 +216,8 @@ def write_row(api: Api, entry: dict, label_id: str) -> tuple[bool, str]:
     return True, f"{entry['seedState'] or 'undecided (unchanged)'} + {len(entry['rules'])} rule(s)"
 
 
-# ── Modes ───────────────────────────────────────────────────────────────────────────────────
-
 
 def load_live(api: Api, args) -> dict[str, str]:
-    """slug -> id for the labels the server STILL lists as undecided (never a stale local list)."""
     if api.dry_run:
         if not os.path.exists(args.live_file):
             raise SystemExit(
@@ -299,7 +234,6 @@ def load_live(api: Api, args) -> dict[str, str]:
 
 
 def label_scope_stamp(api: Api, label_id: str, seed_state: str) -> str | None:
-    """Read one label's current `scopeChangedAt` (the re-arm watermark) off the admin list."""
     code, raw = api.call("GET", f"/api/v1/admin/labels?seedState={seed_state}")
     if code != 200 or not isinstance(raw, dict):
         return None
@@ -340,8 +274,6 @@ def run_apply(api: Api, args) -> int:
         return 0
 
     if args.mode == "pilot":
-        # Pilot a RULE-CARRYING label when the round proposed any — the rule leg is the new
-        # machinery, so it is the leg worth proving before the batch runs.
         entry = next((e for e in plan if e["rules"]), plan[0])
         label_id = undecided[entry["slug"]]
         print(f"\nPILOT -> {entry['name']} ({entry['slug']}) => {entry['bucket']}")
@@ -353,7 +285,6 @@ def run_apply(api: Api, args) -> int:
         if api.dry_run:
             return 0
 
-        # Round-trip: the rule set the server actually holds, and a moved re-arm watermark.
         code, res = api.call("GET", f"/api/v1/admin/labels/{label_id}/artists")
         live_rules = res.get("rules") or [] if isinstance(res, dict) else []
         want = {(r["artistMbid"], r["verdict"]) for r in entry["rules"]}
@@ -393,11 +324,6 @@ def run_apply(api: Api, args) -> int:
 
 
 def load_rescope_rules(api: Api, args) -> list[dict]:
-    """The maintenance worklist: every artist rule Fluncle holds, with the label it is scoped to.
-
-    Preferred source is `calib-rules.json` (pull-undecided.sh writes it from the DB in one read).
-    Without it, walk the API: the armed labels, then each one's rule set.
-    """
     if os.path.exists(args.rules_file):
         rows = json.load(open(args.rules_file))
         print(f"rescope worklist: {len(rows)} rule(s) from {args.rules_file}")
@@ -414,7 +340,6 @@ def load_rescope_rules(api: Api, args) -> list[dict]:
         code, raw = api.call("GET", f"/api/v1/admin/labels?seedState={seed_state}")
         if code != 200 or not isinstance(raw, dict):
             continue
-        # Only labels whose scope has ever been armed can carry rules; that is the bounded set.
         armed = [row for row in raw.get("labels") or [] if row.get("scopeChangedAt")]
         print(f"  {seed_state}: {len(armed)} armed label(s) to read")
         for label in armed[: args.limit]:
@@ -429,19 +354,6 @@ def load_rescope_rules(api: Api, args) -> list[dict]:
 
 
 def run_rescope(api: Api, args) -> int:
-    """Re-check every existing rule's MB identity without auto-fixing rule scope or identity.
-
-    Drift shows up three ways, and each is reported for the operator to act on by hand:
-      - MERGED — MusicBrainz answered with a DIFFERENT entity id than the one requested (an MB
-        merge redirects), so the rule's match key now points at a merged-away artist.
-      - GONE — the entity 404s.
-      - RENAMED — the entity's name no longer matches the credited spelling the rule was written
-        with (display only; the rule still matches, since the MBID is the key).
-
-    The audit-only PATCH stamps what MusicBrainz returned without changing the rule's match key,
-    verdict, scope, or crawl re-arm watermark. Correcting a drifted rule remains a deliberate
-    operator act.
-    """
     rows = load_rescope_rules(api, args)
     if not rows:
         print("no rules to re-check")
@@ -531,7 +443,7 @@ def run_rescope(api: Api, args) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description="Apply a label-triage round's operator-RATIFIED rulings (fluncle-label-triage skill, step 4).")
     parser.add_argument("mode", choices=["pilot", "apply", "rescope"], nargs="?", default="pilot")
     parser.add_argument(
         "--dry-run",

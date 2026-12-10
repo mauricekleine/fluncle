@@ -1,5 +1,3 @@
-"""Synthetic checks for the offline style analysis; no database or network access."""
-
 import csv
 from contextlib import redirect_stderr
 from io import BytesIO, StringIO

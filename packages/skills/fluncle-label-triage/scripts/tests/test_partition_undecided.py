@@ -1,10 +1,3 @@
-"""Offline tests for partition-undecided.py — the triage pull's two exclusions.
-
-No credentials, no network, no database: the pull's SQL half is what needs production, and this
-is the half that does not. Run with:
-  uv run --with pytest pytest packages/skills/fluncle-label-triage/scripts/tests/
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -76,8 +69,6 @@ def test_a_label_without_an_mbid_is_skipped_as_unidentifiable():
 
 
 def test_the_missing_mbid_outranks_the_rule_check():
-    # Both exclusions apply; the row is reported as unidentifiable, because that is the one the
-    # operator has to act on — a rule-carrying partial needs nothing from him.
     buckets = partition_undecided.partition(
         [label("lbl_1", "vision", mb_label_id=None)], [rule("lbl_1")]
     )

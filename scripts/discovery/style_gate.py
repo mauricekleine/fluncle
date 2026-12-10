@@ -1,9 +1,3 @@
-"""Bounded, SELECT-only anchor-probe style ranking measurement.
-
-All output belongs outside the repository. The existing style-spike files supply
-weak labels; newly ranked track IDs get a bounded metadata refresh.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -155,7 +149,6 @@ def track_label(style: str, labels: set[str]) -> str:
 
 
 def wilson_lower(positive: int, total: int, z: float = 1.96) -> float:
-    """The Wilson score interval's lower bound for a share of `positive` in `total`."""
     if total == 0:
         return 0.0
     share = positive / total
@@ -166,7 +159,6 @@ def wilson_lower(positive: int, total: int, z: float = 1.96) -> float:
 
 
 def labelled_view(labels: list[str], depth: int) -> dict:
-    """Precision among the labelled rows of the top `depth`, with its Wilson lower bound."""
     if len(labels) < depth:
         raise ValueError(f"at least {depth} ranked labels required")
     top = labels[:depth]
@@ -635,7 +627,14 @@ def report(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=(
+            'Bounded, SELECT-only anchor-probe style ranking measurement.\n'
+            '\n'
+            'All output belongs outside the repository. The existing style-spike files supply\n'
+            'weak labels; newly ranked track IDs get a bounded metadata refresh.\n'
+        ),
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     centroids = commands.add_parser("pull-centroids")
     centroids.add_argument("--db", required=True)

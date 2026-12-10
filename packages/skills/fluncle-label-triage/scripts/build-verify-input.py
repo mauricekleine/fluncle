@@ -1,30 +1,4 @@
 #!/usr/bin/env python3
-"""Build the verify pass's input from a staged round.
-
-The verify pass is a second opinion that tries to REFUTE a verdict, and it is the round's only
-defence against a confident wrong call. Which verdicts it covers is therefore a safety decision,
-not a convenience one, and this script is where that decision lives so a round cannot quietly
-drift from it.
-
-Three populations go in:
-
-1. **Every medium/low-confidence `dnb` and `not_dnb`.** The original bar. A verdict the researcher
-   would not stake "high" on is the one most likely to be wrong in either direction.
-
-2. **A sampled slice of HIGH-confidence `not_dnb`.** A disable is terminal: the pull reads only
-   `undecided`, so a disabled label never returns to the pile and a wrong disable silently loses
-   good music forever. High-confidence disables have never been checked, which means their error
-   rate is unmeasured rather than low. The sample is deterministic in the round's own slugs, so a
-   re-run picks the same labels and a resume does not reshuffle the set.
-
-3. **Contested reversals.** A label whose verdict flipped against a previous round — especially one
-   a previous verify pass refuted — is contested by construction, and its confidence alone will not
-   flag it. (Measured: two labels a verify pass refuted came back `dnb` the next round; the second
-   verify refuted one again and confirmed the other on new evidence. Both needed looking at.)
-
-Offline, no credentials:
-  python3 build-verify-input.py --triage label-triage.json --pile undecided.json --out verify-input.json
-"""
 
 from __future__ import annotations
 
@@ -38,19 +12,15 @@ BUCKETS = ("dnb", "not_dnb", "dnb_partial", "unclear")
 VERIFIABLE = ("dnb", "not_dnb")
 LOW_CONFIDENCE = ("medium", "low")
 
-# The sampled disable rate, and the reason it is not zero: see the module docstring. Three rounds of
-# a clean sample retire it; one wrong disable found justifies it permanently.
 DEFAULT_DISABLE_SAMPLE = 0.10
 
 
 def sample_hash(slug: str, salt: str) -> float:
-    """Stable 0–1 position for a slug. Deterministic across runs, resumes and machines."""
     digest = hashlib.sha256(f"{salt}:{slug}".encode()).digest()
     return int.from_bytes(digest[:8], "big") / float(1 << 64)
 
 
 def index_prior(prior: dict[str, Any] | None) -> dict[str, tuple[str, bool | None]]:
-    """Map slug -> (bucket, verifyAgrees) from a previous round, for the contested check."""
     if not prior:
         return {}
     out: dict[str, tuple[str, bool | None]] = {}
@@ -80,7 +50,6 @@ def build(
             if confidence in LOW_CONFIDENCE:
                 reasons.append("low-confidence")
 
-            # A disable is terminal, so a slice of the confident ones is checked anyway.
             if bucket == "not_dnb" and confidence == "high":
                 if sample_hash(slug, salt) < disable_sample:
                     reasons.append("sampled-disable")
@@ -114,7 +83,7 @@ def build(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description="Build the verify pass's input from a staged round.")
     parser.add_argument("--triage", default="label-triage.json", help="the staged round")
     parser.add_argument("--pile", default="undecided.json", help="the pull, for mb_label_id")
     parser.add_argument("--prior", help="a previous round's staged verdicts, for the contested check")

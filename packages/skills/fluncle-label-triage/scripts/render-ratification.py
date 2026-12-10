@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""Render a triage round for the operator's ratification (fluncle-label-triage skill, step 3).
-
-Turns the staged verdicts (`label-triage.json`, the triage workflow's result object) into ONE
-local HTML page and prints its path. A local file, never a hosted artifact — the round is the
-operator's own working material.
-
-    render-ratification.py [--triage-file label-triage.json] [--out label-triage.html]
-
-The page leads with the ARTIST-RULE PROPOSALS, because those are the new judgment: each one is a
-first-credit exception that changes what the next crawl takes, and each carries its
-census first-credit count and evidence. Then the plain buckets, judgment calls first. Reads nothing but the file.
-"""
 
 from __future__ import annotations
 
@@ -139,7 +127,6 @@ def render(triage: dict) -> str:
         if not rows:
             sections.append("<p class='empty'>None.</p>")
             continue
-        # Judgment calls first: the low-confidence reads are the ones worth his eyes.
         rows.sort(key=lambda r: {"low": 0, "medium": 1, "high": 2}.get(r.get("confidence"), 0))
         sections.extend(label_card(row, key) for row in rows)
 
@@ -153,7 +140,7 @@ def render(triage: dict) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description="Render a triage round for the operator's ratification (fluncle-label-triage skill, step 3).")
     parser.add_argument("--triage-file", default="label-triage.json")
     parser.add_argument("--out", default="label-triage.html")
     args = parser.parse_args()

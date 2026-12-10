@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Read-only Discogs/MuQ style spike. Run with `uv run --with numpy`.
-
-`pull` uses only SELECT statements through the authenticated Turso CLI and writes
-local CSVs. `analyze` never connects to a database and emits aggregate JSON.
-The input CSVs are deliberately excluded from the repository.
-"""
 
 from __future__ import annotations
 
@@ -26,8 +20,6 @@ from typing import Any
 import numpy as np
 
 
-# Discogs styles independently verified as DnB-specific. "Drum n Bass" is the
-# parent; generic "Minimal" is ambiguous without independent DnB evidence.
 DISCOGS_STYLE_NAMES = {
     "halftime": ("Halftime",),
     "jungle": ("Jungle",),
@@ -249,7 +241,6 @@ def group_folds(labels: list[str], groups: list[str], requested_folds: int) -> t
         return [], evaluable
     fold_count = min(requested_folds, min(len(per_style[style]) for style in evaluable))
     folds = [[] for _ in range(fold_count)]
-    # Largest albums first, with stable album-id tie breaking.
     for style in evaluable:
         buckets = [[] for _ in range(fold_count)]
         sizes = [0] * fold_count
@@ -314,8 +305,6 @@ def margin_curve(
     )
     if selected is not None and selected["count"] == len(order) and selected["margin"] >= 0:
         selected = {**selected, "margin": 0.0}
-    # The full exact curve can be large; keep a stable 21-point summary plus any
-    # chosen threshold. Selection itself always uses every observed margin.
     positions = sorted({round(i * (len(points) - 1) / 20) for i in range(21)})
     summary = [points[index] for index in positions]
     if selected is not None and selected not in summary:
@@ -759,8 +748,6 @@ FROM albums a ORDER BY a.id
         writer.writeheader()
         for row in albums:
             writer.writerow({**row, "discogs_styles": row.get("discogs_styles") or ""})
-    # The seed corpus is limited to unambiguous Discogs substyles. The count
-    # query has bounded the transfer before any vector_extract is evaluated.
     seed_sql = f"""SELECT json_object('track_id',e.track_id,'album_id',t.album_id,
       'embedding',json(vector_extract(e.embedding_blob)),'sample',0) AS ROW
       FROM {candidate_sql} JOIN tracks t ON t.album_id=candidates.id
@@ -769,9 +756,6 @@ FROM albums a ORDER BY a.id
     seed_rows = turso_rows(database, seed_sql)
     if len(seed_rows) > args.max_seed_vectors:
         raise ValueError(f"seed query returned {len(seed_rows)} vectors above --max-seed-vectors={args.max_seed_vectors}")
-    # Sample globally, including seed albums, so coverage represents the
-    # embedded catalogue. Only track IDs enter the random sort; vectors are
-    # extracted after LIMIT has bounded the sampled set.
     sample_sql = f"""SELECT json_object('track_id',e.track_id,'album_id',t.album_id,
       'embedding',json(vector_extract(e.embedding_blob)),'sample',1) AS ROW
       FROM (SELECT track_id FROM track_embeddings ORDER BY random()
@@ -806,7 +790,6 @@ FROM albums a ORDER BY a.id
 
 
 def artist_votes(record: dict[str, Any]) -> dict[str, int]:
-    """Use the highest MB count when one term occurs in both genres and tags."""
     votes: dict[str, int] = {}
     for field in ("genres", "tags"):
         for tag in record.get(field) or []:
@@ -934,8 +917,6 @@ def credit_label(artist_ids: list[str], artists: dict[str, dict[str, Any]]) -> t
     if "ambiguous" in kinds or len(styles) > 1:
         return "ambiguous", None
     if styles:
-        # A collaborator tagged only with the parent (or no substyle) does not
-        # independently confirm that the recording has the positive style.
         if kinds - {"seed", "missing_mb"}:
             return "mixed_credit", None
         return "seed", next(iter(styles))
@@ -1165,7 +1146,6 @@ def read_new_vectors(path: Path, dimension: int) -> dict[str, np.ndarray]:
 
 
 def artist_group_folds(rows: list[dict[str, Any]], styles: list[str], requested: int) -> tuple[list[list[int]], dict[str, int]]:
-    """Union every credited artist on a track before assigning held-out folds."""
     parent: dict[str, str] = {}
 
     def root(item: str) -> str:
@@ -1254,9 +1234,6 @@ def open_set_evaluate(rows: list[dict[str, Any]], trim_fraction: float,
                              "knn": knn[position], "score": float(scores[position, best]),
                              "margin": float(margins[position]), "fold": fold_index,
                              "track_id": rows[index]["track_id"], "kind": rows[index]["kind"]})
-    # For each outer test fold, reserve another artist fold for threshold
-    # calibration and fit centroids on the remaining folds. Neither held-out
-    # partition affects that fold's centroids or threshold.
     nested: dict[int, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
     for outer in range(len(folds)):
         calibration_fold = (outer + 1) % len(folds)
@@ -1289,7 +1266,6 @@ def open_set_evaluate(rows: list[dict[str, Any]], trim_fraction: float,
         rank_threshold = open_score_threshold(outcomes, style, 0.75, minimum_support)
         threshold = open_score_threshold(outcomes, style, target, minimum_support)
         def nested_threshold_result(goal: float) -> dict[str, Any]:
-            # Each outer test fold is disjoint from fitting and calibration.
             accepted = []
             calibrations = []
             tested = []
@@ -1406,8 +1382,6 @@ def analyze_artists(args: argparse.Namespace) -> dict[str, Any]:
         return album["substyles"][0] if album and album["state"] == "resolved" and len(album["substyles"]) == 1 else None
 
     candidate_ids = {row["track_id"] for row in selected}
-    # Discogs seeds from the supplied album corpus remain available when MB
-    # tags do not nominate them for the bounded vector pull.
     candidate_ids.update(track_id for track_id in old_tracks if discogs_style(track_id))
     seed_candidates = []
     background_candidates = []
@@ -1444,7 +1418,6 @@ def analyze_artists(args: argparse.Namespace) -> dict[str, Any]:
             seed_candidates.append(row)
         elif kind in {"parent_background", "weak_background"}:
             background_candidates.append(row)
-    # Apply the artist cap across both seed sources, including collaborations.
     seed_candidates.sort(key=lambda row: ({"both": 0, "musicbrainz": 1, "discogs": 2}[row["source"]], row["track_id"]))
     artist_counts = Counter()
     seeds = []
@@ -1454,8 +1427,6 @@ def analyze_artists(args: argparse.Namespace) -> dict[str, Any]:
             continue
         seeds.append(row)
         artist_counts.update(row["artists"])
-    # A credit component can appear in background and positive tracks. The
-    # fold builder unions the entire component, so those credits never leak.
     rows = seeds + background_candidates
     def measure(styles: list[str]) -> dict[str, Any]:
         return open_set_evaluate(rows, args.trim_fraction, args.folds, args.knn_k,
@@ -1624,7 +1595,15 @@ def analyze_artists(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=(
+            'Read-only Discogs/MuQ style spike. Run with `uv run --with numpy`.\n'
+            '\n'
+            '`pull` uses only SELECT statements through the authenticated Turso CLI and writes\n'
+            'local CSVs. `analyze` never connects to a database and emits aggregate JSON.\n'
+            'The input CSVs are deliberately excluded from the repository.\n'
+        ),
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     pull_parser = sub.add_parser("pull", help="bounded read-only Turso pull to local CSVs")
     pull_parser.add_argument("--db", help="database name; or FLUNCLE_TURSO_DB")

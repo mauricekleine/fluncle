@@ -2,13 +2,6 @@
 # requires-python = ">=3.10"
 # dependencies = ["pytest>=8"]
 # ///
-"""Unit tests for the pure diff rules + matcher in rekordbox_sync.py.
-
-Run:  uv run --with pytest pytest packages/skills/fluncle-rekordbox-sync/scripts/test_sync_rules.py
-
-The module is imported by path so pytest never needs pyrekordbox (rekordbox_sync.py
-imports it lazily, inside open_db, so the top-level import here is dependency-free).
-"""
 
 from __future__ import annotations
 
@@ -23,7 +16,6 @@ _spec = importlib.util.spec_from_file_location(
 )
 assert _spec and _spec.loader
 rs = importlib.util.module_from_spec(_spec)
-# Register before exec so dataclass field-type resolution can find the module.
 sys.modules["rekordbox_sync"] = rs
 _spec.loader.exec_module(rs)
 
@@ -50,18 +42,16 @@ def _one(track, rows):
     return rs.compute_diff([track], rows)
 
 
-# ── normalize_key — a representative slice (full coverage lived in key-backfill) ──
-
 @pytest.mark.parametrize(
     "raw,expected",
     [
         ("Am", "A minor"),
         ("F", "F major"),
-        ("Bbm", "A# minor"),  # enharmonic flat -> DSP sharp
-        ("8A", "A minor"),  # Camelot
+        ("Bbm", "A# minor"),
+        ("8A", "A minor"),
         ("A minor", "A minor"),
         (None, None),
-        ("xyz", None),  # unparseable -> None (never guessed)
+        ("xyz", None),
     ],
 )
 def test_normalize_key(raw, expected):
@@ -69,14 +59,11 @@ def test_normalize_key(raw, expected):
 
 
 def test_bpm_normalization_scaled_and_human():
-    # Rekordbox stores BPM x100 (17400 = 174.00); a human float passes through.
     assert rs._normalize_bpm(17400) == 174.0
     assert rs._normalize_bpm(174) == 174.0
     assert rs._normalize_bpm(0) is None
     assert rs._normalize_bpm(None) is None
 
-
-# ── match_key — the remix false-match guard survives the port ──
 
 def test_remix_is_not_matched_to_original():
     r = _one(
@@ -87,34 +74,22 @@ def test_remix_is_not_matched_to_original():
     assert r.stats.unmatched == 1
 
 
-# ── descriptor canonicalization — one spelling for one version ──
-# Kept in lockstep with the TS port's `canonicalizeDescriptor`
-# (apps/web/src/lib/server/track-match.ts + its track-match.test.ts cases).
-
 @pytest.mark.parametrize(
     "title,expected",
     [
-        # The measured anchor false-misses: same recording, two spellings.
         ("Feels Like Before (Air.K & Cephei rmx)", ("feels like before", "air k and cephei remix")),
         ("Feels Like Before (Air.K & Cephei Remix)", ("feels like before", "air k and cephei remix")),
         ("Feels Like Before - Air.K & Cephei rmx", ("feels like before", "air k and cephei remix")),
         ("Part of Me (instrumental mix)", ("part of me", "instrumental")),
         ("Part of Me (Instrumental)", ("part of me", "instrumental")),
-        # A redundant trailing `mix` after a version word goes.
         ("Song (Dub Mix)", ("song", "dub")),
-        # Guards: a bare `mix` stays (dropping it would empty the descriptor), and a
-        # non-version word before the `mix` is left whole (no descriptor-subset matching).
         ("Song (Mix)", ("song", "mix")),
         ("Song (Nu:Tone DJ Mix)", ("song", "nu tone dj mix")),
-        # The NEUTRAL check runs BEFORE canonicalization, so these still fold to the original.
         ("Song (Original Mix)", ("song", "")),
         ("Song (Extended Mix)", ("song", "")),
         ("Song - Original Mix", ("song", "")),
-        # "(Original Version)" is neutral too — the TS port had it first, a parity run
-        # over _split_title catches the drift.
         ("Song (Original Version)", ("song", "")),
         ("Song - Original Version", ("song", "")),
-        # A BARE trailing `rmx` canonicalizes too.
         ("Song rmx", ("song", "remix")),
     ],
 )
@@ -140,7 +115,6 @@ def test_bare_mix_still_differs_from_the_original():
 
 
 def test_rekordbox_rmx_spelling_now_matches_the_archive_remix():
-    # The end-to-end payoff: Rekordbox's "rmx" row resolves to the archive's "Remix" finding.
     r = _one(
         _track(title="Feels Like Before (Air.K & Cephei Remix)", artists=["Minos"]),
         [_rb("Minos", "Feels Like Before (Air.K & Cephei rmx)", "Gm", 174.0)],
@@ -148,8 +122,6 @@ def test_rekordbox_rmx_spelling_now_matches_the_archive_remix():
     assert r.stats.unmatched == 0
     assert any(p.bpm == 174.0 for p in r.proposals)
 
-
-# ── KEY rules ──
 
 def test_operator_key_is_never_touched():
     r = _one(
@@ -160,7 +132,6 @@ def test_operator_key_is_never_touched():
 
 
 def test_operator_key_still_allows_bpm_write():
-    # A hand-graded KEY must not veto an honest BPM fill on the same finding.
     r = _one(
         _track(key="A minor", keySource="operator", bpm=None, bpmSource=None),
         [_rb("Artist", "Song", "Gm", 172.0)],
@@ -208,8 +179,6 @@ def test_ambiguous_key_is_skipped_and_listed():
     assert any(a.field == "key" for a in r.ambiguous)
 
 
-# ── BPM rules ──
-
 def test_bpm_fills_when_null():
     r = _one(
         _track(bpm=None),
@@ -229,7 +198,6 @@ def test_bpm_within_tolerance_is_noop():
 
 
 def test_bpm_big_delta_proposes():
-    # A half-time DSP reading (87 vs 174) is a big delta -> propose the Rekordbox BPM.
     r = _one(
         _track(key="A minor", keySource="rekordbox", bpm=87.0, bpmSource="dsp"),
         [_rb("Artist", "Song", "Am", 174.0)],
@@ -273,15 +241,12 @@ def test_no_rekordbox_match_is_unmatched():
     assert r.stats.unmatched == 1
 
 
-# ── the max-writes FUSE ──
-
 def test_max_writes_fuse():
     props = [rs.Proposal("t", "", "", None, None, key="A minor", key_reason="differ")]
     assert not rs.over_fuse(props, 20)
-    assert not rs.over_fuse(props * 20, 20)  # exactly at the cap is allowed
-    assert rs.over_fuse(props * 21, 20)  # one over blocks
+    assert not rs.over_fuse(props * 20, 20)
+    assert rs.over_fuse(props * 21, 20)
 
 
 def test_self_test_passes():
-    # The script's own --self-test mirror must stay green (it doubles as box CI).
     assert rs._self_test() == 0

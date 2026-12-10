@@ -1,9 +1,3 @@
-"""Offline tests for render-conflation-brief.py — the MusicBrainz split brief.
-
-No credentials, no network, no database. Run with:
-  uv run --with pytest pytest packages/skills/fluncle-label-triage/scripts/tests/
-"""
-
 from __future__ import annotations
 
 import importlib.util

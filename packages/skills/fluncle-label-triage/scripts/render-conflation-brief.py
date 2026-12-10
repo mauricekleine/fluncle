@@ -1,24 +1,4 @@
 #!/usr/bin/env python3
-"""Emit the MusicBrainz split brief for a round's conflated entities.
-
-A conflated MBID holds two or more real labels. Fluncle's crawler walks BY MBID, so enabling one
-imports the foreign catalogue wholesale — which is why a conflation is never enabled and never
-carved with artist rules, only fixed upstream. This script turns a round's `conflation` objects
-into a brief an editing agent can work from unattended.
-
-Two rules are baked in because both were hand-applied and both changed an outcome:
-
-* **The Group A/B split.** Group A is a conflation with a drum & bass catalogue trapped inside, so
-  splitting it unblocks a crawl seed. Group B is broken but earns Fluncle nothing. The brief orders
-  A first and tells the editor to stop rather than spend the account's standing on B — measured: a
-  round where 10 of 23 entities were pure hygiene.
-* **Notes are a hypothesis.** The researcher's reading is confirmed against the live catalogue, not
-  taken as fact, and an ambiguous release is left in place and reported. Measured: three premises in
-  a hand-written brief turned out wrong, and the editor caught all three because it was told to.
-
-Offline, no credentials:
-  python3 render-conflation-brief.py --triage label-triage.json --pile undecided.json --out brief.md
-"""
 
 from __future__ import annotations
 
@@ -125,12 +105,10 @@ edit.**
 
 
 def conflations(triage: dict[str, Any]) -> list[dict[str, Any]]:
-    """A conflation is always `unclear` (rail 5), and carries the filled object."""
     return [row for row in (triage.get("unclear") or []) if row.get("conflation")]
 
 
 def move_count(row: dict[str, Any]) -> int:
-    """Rough ordering key: how many releases the note names as moving. Ties fall back to slug."""
     moved = (row["conflation"].get("moveOut") or "").strip()
     return len([part for part in moved.split(";") if part.strip()]) or 1
 
@@ -181,7 +159,7 @@ def render(triage: dict[str, Any], pile: list[dict[str, Any]]) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description="Emit the MusicBrainz split brief for a round's conflated entities.")
     parser.add_argument("--triage", default="label-triage.json")
     parser.add_argument("--pile", default="undecided.json")
     parser.add_argument("--out", default="mb-split-brief.md")

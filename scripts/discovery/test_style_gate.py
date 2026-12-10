@@ -1,5 +1,3 @@
-"""Pure style-gate label and ranking checks."""
-
 import pytest
 
 from style_gate import (

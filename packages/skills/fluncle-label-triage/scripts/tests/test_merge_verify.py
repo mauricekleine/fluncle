@@ -1,9 +1,3 @@
-"""Offline tests for merge-verify.py — what a second opinion does to the staged round.
-
-No credentials, no network, no database. Run with:
-  uv run --with pytest pytest packages/skills/fluncle-label-triage/scripts/tests/
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -223,7 +217,6 @@ def test_a_drifted_verifier_slug_still_finds_its_label():
 
 
 def test_two_labels_sharing_a_fallback_key_never_swap_answers():
-    """`re-load` and `reload` both reduce to `reload`; a disable on the wrong one is terminal."""
     triage = _round([("re-load", "dnb", "medium"), ("reload", "dnb", "medium")])
     triage["dnb"][0]["name"] = "Re:Load"
     triage["dnb"][1]["name"] = "Reload"
@@ -246,7 +239,6 @@ def test_two_labels_sharing_a_fallback_key_never_swap_answers():
 
 
 def test_an_unchecked_sibling_still_blocks_a_fallback_match():
-    """Only `re-load` was checked; the answer's name belongs to the unchecked `reload`."""
     triage = _round([("re-load", "dnb", "medium"), ("reload", "dnb", "high")])
     triage["dnb"][0]["name"] = "Re:Load"
     triage["dnb"][1]["name"] = "Reload"
@@ -272,7 +264,6 @@ def test_a_round_that_already_went_through_a_verify_merge_is_refused(marker):
 
 
 def test_only_a_sampled_disable_refuted_to_dnb_counts_as_a_wrong_disable():
-    """The count that decides whether the disable sample can retire."""
     triage = _round(
         [("lost", "not_dnb", "high"), ("conflated", "not_dnb", "high"), ("weak", "not_dnb", "medium")]
     )
@@ -303,7 +294,6 @@ def test_a_label_checked_for_two_reasons_counts_once_in_the_outcome_totals():
 
 
 def test_the_next_round_sees_a_refutation_as_contested():
-    """`build-verify-input.py --prior` reads `verifyAgrees` off the merged round."""
     triage = _round([("flip", "dnb", "medium")])
     merged, _ = merge_verify.merge(
         triage, [_checked("flip", "dnb")], [_answer("flip", "not_dnb", "medium", False)]

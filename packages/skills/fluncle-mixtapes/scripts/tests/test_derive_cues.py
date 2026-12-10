@@ -1,17 +1,9 @@
-"""Unit tests for rekordbox-derive-cues.py pure logic.
-
-No live Rekordbox DB or CLI calls — all external I/O is mocked/stubbed.
-Run with:
-  uv run --with pytest pytest packages/skills/fluncle-mixtapes/scripts/tests/
-"""
-
 from __future__ import annotations
 
 import importlib.util
 import sys
 import os
 
-# Ensure scripts/ is on the path so shared modules are importable.
 _SCRIPTS_DIR = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, _SCRIPTS_DIR)
 
@@ -26,11 +18,9 @@ from _matching import (
 
 
 def _import_derive():
-    """Import rekordbox-derive-cues.py via importlib (hyphen in filename)."""
     path = os.path.join(_SCRIPTS_DIR, "rekordbox-derive-cues.py")
     spec = importlib.util.spec_from_file_location("rekordbox_derive_cues", path)
     mod = importlib.util.module_from_spec(spec)
-    # Register in sys.modules BEFORE exec so @dataclass can resolve cls.__module__.
     sys.modules["rekordbox_derive_cues"] = mod
     spec.loader.exec_module(mod)
     return mod
@@ -43,10 +33,6 @@ derive_cues = _derive.derive_cues
 prune_consecutive_and_flag_repeats = _derive.prune_consecutive_and_flag_repeats
 Cue = _derive.Cue
 
-
-# ---------------------------------------------------------------------------
-# _matching helpers (shared module re-tested here for completeness).
-# ---------------------------------------------------------------------------
 
 
 class TestFold:
@@ -82,7 +68,6 @@ class TestNormalizeArtists:
     def test_order_agnostic(self):
         a = _normalize_artists(["Fred V", "Grafix"])
         b = _normalize_artists("Calibre & Fred V")
-        # Different artists — just checking both return frozensets
         assert isinstance(a, frozenset)
         assert isinstance(b, frozenset)
 
@@ -159,20 +144,14 @@ class TestMatchKey:
         assert a == b
 
 
-# ---------------------------------------------------------------------------
-# tolerant_same_recording — the retailer-credit fallback identity.
-# ---------------------------------------------------------------------------
-
 
 class TestTolerantSameRecording:
     def test_remixer_as_artist_vs_in_title(self):
-        # Rekordbox keeps the remixer in the "(… Remix)" suffix; the finding also
-        # credits them as an artist. Same recording.
         rb = match_key(["Nu:Tone"], "System (Matrix and Futurebound Remix)")
         finding = match_key(
             ["Nu:Tone", "Matrix & Futurebound"], "System - Matrix and Futurebound Remix"
         )
-        assert rb != finding  # exact match misses
+        assert rb != finding
         assert tolerant_same_recording(rb, finding)
 
     def test_extended_remix_matches_remix(self):
@@ -214,10 +193,6 @@ class TestTolerantSameRecording:
         b = match_key(["Dbridge"], "Spill")
         assert not tolerant_same_recording(a, b)
 
-
-# ---------------------------------------------------------------------------
-# derive_cues — bucket assignment.
-# ---------------------------------------------------------------------------
 
 
 def _make_row(artist: str, title: str, track_no: int = 1) -> dict:
@@ -261,7 +236,6 @@ class TestDeriveCues:
     def test_artists_text_from_finding_when_matched(self):
         rows = [_make_row("Calibre", "Spill")]
         cues = derive_cues(rows, self.index)
-        # artistsText comes from the Fluncle canonical form.
         assert cues[0].artists_text == "Calibre"
 
     def test_artists_text_from_rekordbox_when_unmatched(self):
@@ -286,9 +260,6 @@ class TestDeriveCues:
         assert cues[0].match_bucket == "unmatched"
 
     def test_fuzzy_fallback_matches_remixer_credit(self):
-        # Finding credits the remixer as an artist; the Rekordbox row keeps them in
-        # the title suffix. Exact lookup misses; the tolerant fallback matches it and
-        # flags it fuzzy so the operator eyeballs the credit.
         finding = _make_finding(
             "rmx1", ["Nu:Tone", "Matrix & Futurebound"], "System - Matrix and Futurebound Remix"
         )
@@ -323,8 +294,6 @@ class TestDeriveCues:
         assert cues[0].fuzzy is True
 
     def test_fuzzy_fallback_multiple_hits_are_ambiguous(self):
-        # Two findings that both tolerantly match the same remix row → ambiguous,
-        # never an auto-pick.
         f1 = _make_finding("a", ["Nu:Tone", "Matrix & Futurebound"], "System - Matrix and Futurebound Remix")
         f2 = _make_finding("b", ["Nu:Tone", "Matrix & Futurebound"], "System (Matrix and Futurebound Remix)")
         index = build_catalogue_index([f1, f2])
@@ -345,10 +314,6 @@ class TestDeriveCues:
         assert cues[0].finding_id == "id1"
         assert cues[1].finding_id == "id2"
 
-
-# ---------------------------------------------------------------------------
-# prune_consecutive_and_flag_repeats.
-# ---------------------------------------------------------------------------
 
 
 def _make_cue(artists_text: str, title_text: str, track_no: int = 1) -> Cue:
@@ -390,13 +355,13 @@ class TestPruneConsecutiveAndFlagRepeats:
         cues = [
             _make_cue("A", "Spill"),
             _make_cue("B", "Other"),
-            _make_cue("A", "Spill"),  # non-consecutive repeat
+            _make_cue("A", "Spill"),
         ]
         result = prune_consecutive_and_flag_repeats(cues)
-        assert len(result) == 3  # all three kept
+        assert len(result) == 3
         assert result[0].flagged_reason == "repeat"
         assert result[2].flagged_reason == "repeat"
-        assert result[1].flagged_reason is None  # B is not repeated
+        assert result[1].flagged_reason is None
 
     def test_positions_assigned_sequentially(self):
         cues = [_make_cue("A", "X"), _make_cue("B", "Y"), _make_cue("C", "Z")]
@@ -404,7 +369,6 @@ class TestPruneConsecutiveAndFlagRepeats:
         assert [c.position for c in result] == [1, 2, 3]
 
     def test_positions_reindexed_after_prune(self):
-        # A, A (pruned), B, C → positions 1, 2, 3
         cues = [
             _make_cue("A", "Spill"),
             _make_cue("A", "Spill"),
@@ -417,12 +381,8 @@ class TestPruneConsecutiveAndFlagRepeats:
     def test_case_insensitive_dedup(self):
         cues = [_make_cue("calibre", "spill"), _make_cue("CALIBRE", "SPILL")]
         result = prune_consecutive_and_flag_repeats(cues)
-        assert len(result) == 1  # same identity → consecutive prune
+        assert len(result) == 1
 
-
-# ---------------------------------------------------------------------------
-# Cue output shape.
-# ---------------------------------------------------------------------------
 
 
 class TestCueDictShape:
@@ -442,7 +402,7 @@ class TestCueDictShape:
         assert d["artistsText"] == "Calibre"
         assert d["titleText"] == "Spill"
         assert d["position"] == 1
-        assert "startMs" not in d  # not set until Studio
+        assert "startMs" not in d
 
     def test_unmatched_cue_omits_finding_id_key(self):
         cue = Cue(
