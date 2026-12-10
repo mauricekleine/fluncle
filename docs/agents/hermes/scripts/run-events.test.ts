@@ -17,7 +17,6 @@ import {
   boxScriptApiPaths,
   emittedGateStates,
   LEDGER_GATE_STATES,
-  PENDING_WORKSPACE_PATHS,
   resolveApiPath,
   RUN_EVENT_ENDPOINT,
   runLedgerContractPaths,
@@ -154,23 +153,8 @@ describe("every path a box script hardcodes is a path the Worker serves", () => 
     expect(orphans).toEqual([]);
   });
 
-  test("every pending path names the PR that closes it", () => {
-    expect(PENDING_WORKSPACE_PATHS.size).toBeLessThanOrEqual(1);
-
-    for (const [path, reason] of PENDING_WORKSPACE_PATHS) {
-      expect(path.startsWith("/api/v1/")).toBe(true);
-      expect(reason).toMatch(/PR #\d+/);
-    }
-  });
-
   test("the run-ledger endpoint is the contract's own path, not a guess", () => {
     const declared = runLedgerContractPaths();
-
-    if (declared.size === 0) {
-      expect(PENDING_WORKSPACE_PATHS.has(RUN_EVENT_ENDPOINT)).toBe(true);
-
-      return;
-    }
 
     expect([...declared]).toContain(RUN_EVENT_ENDPOINT);
   });
@@ -235,12 +219,6 @@ describe("the summary line states facts, never a verdict", () => {
   test("a gate a looking tick emits is not one of the Worker's never-looked words", () => {
     const neverLooked = workspaceNeverLookedGateStates();
 
-    if (neverLooked === null) {
-      expect(PENDING_WORKSPACE_PATHS.has(RUN_EVENT_ENDPOINT)).toBe(true);
-
-      return;
-    }
-
     expect(neverLooked.length).toBeGreaterThan(0);
     expect(neverLooked).not.toContain("dry-run");
 
@@ -249,12 +227,6 @@ describe("the summary line states facts, never a verdict", () => {
 
   test("that vocabulary is the Worker's own, whenever the Worker is here to ask", () => {
     const declared = workspaceGateStates();
-
-    if (declared === null) {
-      expect(PENDING_WORKSPACE_PATHS.has(RUN_EVENT_ENDPOINT)).toBe(true);
-
-      return;
-    }
 
     expect(declared).toEqual([...LEDGER_GATE_STATES].sort());
   });
@@ -303,12 +275,6 @@ describe("no doc calls a reporting unit silent", () => {
 
   test("the expected-writers roster does not call them silent either", () => {
     const roster = join(REPO, "docs/agents/hermes/scripts/cron-roster.ts");
-
-    if (!existsSync(roster)) {
-      expect(PENDING_WORKSPACE_PATHS.has(RUN_EVENT_ENDPOINT)).toBe(true);
-
-      return;
-    }
 
     const body = readFileSync(roster, "utf8");
     const declarations = [...body.matchAll(/"(fluncle-[a-z-]+)\.timer":\s*\n?\s*"([^"]+)"/g)];
