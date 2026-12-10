@@ -68,6 +68,7 @@ function fakeCurl(body: string): void {
   fakeExecutable(
     "curl",
     `printf '%s\\n' "$*" >> "${curlLog}"
+if [[ "${"$"}{@: -1}" == */api/v1/admin/telemetry/runs ]]; then printf 200; exit 0; fi
 ${body}`,
   );
 }

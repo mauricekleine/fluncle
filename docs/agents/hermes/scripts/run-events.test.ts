@@ -26,7 +26,6 @@ import {
 } from "./api-surface";
 
 const REPO = join(import.meta.dir, "..", "..", "..", "..");
-const CRON_OUTPUT = join(import.meta.dir, "cron-output.sh");
 const WATCHDOG = join(REPO, "docs/agents/hermes/timer-watchdog/timer-watchdog.sh");
 const WATCHDOG_TIMER = join(REPO, "docs/agents/hermes/timer-watchdog/fluncle-timer-watchdog.timer");
 const SECRETS_SYNC = join(REPO, "docs/agents/hermes/secrets/fluncle-secrets-sync.sh");
@@ -91,8 +90,8 @@ function mirroredBlock(path: string): { after: string; block: string } {
   };
 }
 
-describe("record_run_event is mirrored, not re-implemented", () => {
-  const canonical = mirroredBlock(CRON_OUTPUT).block;
+describe("host record_run_event is mirrored, not re-implemented", () => {
+  const canonical = mirroredBlock(WATCHDOG).block;
 
   test.each([
     ["timer-watchdog.sh", WATCHDOG],

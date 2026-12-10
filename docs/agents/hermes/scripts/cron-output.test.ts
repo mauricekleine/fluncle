@@ -120,7 +120,7 @@ describe("emit_cron_output — telemetry role", () => {
     });
 
     expect(marker).toBe(
-      "# Cron Job: fluncle-audit\n\nservice.namespace=fluncle,agent.role=audit\n",
+      "# Cron Job: fluncle-audit\n\nservice.namespace=fluncle,agent.role=audit\n> run ledger: missing-token\n",
     );
   });
 
@@ -129,7 +129,7 @@ describe("emit_cron_output — telemetry role", () => {
       env: {},
     });
 
-    expect(marker).toBe("# Cron Job: fluncle-audit\n\nunset\n");
+    expect(marker).toBe("# Cron Job: fluncle-audit\n\nunset\n> run ledger: missing-token\n");
   });
 
   test("the role stays inside the sweep and does not leak into the caller", () => {
@@ -176,11 +176,11 @@ describe("emit_cron_output — the marker's shape", () => {
     expect(findJsonSummary(marker)).toEqual({ ok: true, tableCount: 74 });
   });
 
-  test("a silent sweep writes NO delimiter — the old marker shape is unchanged", () => {
+  test("a missing ledger token is visible in the marker", () => {
     const { marker } = emit("backup", `echo '{"ok":true}'`);
 
     expect(marker).not.toContain(STDERR_DELIMITER);
-    expect(marker).toBe('# Cron Job: fluncle-backup\n\n{"ok":true}\n');
+    expect(marker).toBe('# Cron Job: fluncle-backup\n\n{"ok":true}\n> run ledger: missing-token\n');
   });
 
   test("PLUMBING: a real stderr error line reaches the marker AND scores strain", () => {
@@ -231,7 +231,7 @@ describe("emit_cron_output — the marker's shape", () => {
       `for i in $(seq 1 260); do echo "line $i failed" >&2; done; echo '{"ok":true}'`,
     );
 
-    const quoted = marker.split("\n").filter((line) => line.startsWith("> "));
+    const quoted = marker.split("\n").filter((line) => line.startsWith("> line "));
 
     expect(quoted).toHaveLength(200);
     expect(quoted.at(-1)).toBe("> line 260 failed");
@@ -461,7 +461,7 @@ describe("emit_cron_output — the run-ledger POST", () => {
 
     writeFileSync(
       join(bin, "curl"),
-      `#!/usr/bin/env bash\nprintf '%s\\n' "\${@: -1}" >>${JSON.stringify(log)}\nprintf '%s\\n' "$@" >>${JSON.stringify(log + ".argv")}\ncat >>${JSON.stringify(log + ".stdin")}\nexit 0\n`,
+      `#!/usr/bin/env bash\nprintf '%s\\n' "\${@: -1}" >>${JSON.stringify(log)}\nprintf '%s\\n' "$@" >>${JSON.stringify(log + ".argv")}\ncat >>${JSON.stringify(log + ".stdin")}\nprintf 200\nexit 0\n`,
       "utf8",
     );
     chmodSync(join(bin, "curl"), 0o755);
@@ -510,6 +510,43 @@ describe("emit_cron_output — the run-ledger POST", () => {
 
     expect(recorder.urls().join("\n")).not.toContain("fluncle.com");
     expect(calls).toHaveLength(0);
+  });
+
+  test("retries transient failures, spools the body, and replays it on another job", async () => {
+    const root = mkdtempSync(join(tmpdir(), "fluncle-ledger-spool-"));
+    temporaryDirectories.push(root);
+    const failed = await withLedger("rejects", async (base, calls) => {
+      const run = await emitAsync("crawl", `echo '{"ok":true}'`, {
+        env: ledgerEnv(base),
+        sharedRoot: root,
+      });
+      return { calls, run };
+    });
+    expect(failed.calls).toHaveLength(2);
+    expect(failed.calls[0]?.body).toBe(failed.calls[1]?.body);
+    expect(failed.run.marker).toContain("post-failed");
+    expect(failed.run.stderr).toContain("post-failed");
+    const spool = join(root, "cron", "run-event-spool");
+    expect(readdirSync(spool).filter((file) => file.endsWith(".json"))).toHaveLength(1);
+    const replay = await withLedger("accepts", async (base, calls) => {
+      await emitAsync("backup", `echo '{"ok":true}'`, { env: ledgerEnv(base), sharedRoot: root });
+      return calls;
+    });
+    expect(replay).toHaveLength(2);
+    expect(replay[0]?.body).toBe(failed.calls[0]?.body);
+    expect(readdirSync(spool).filter((file) => file.endsWith(".json"))).toHaveLength(0);
+  });
+
+  test("does not retry or spool a rejected 4xx record", async () => {
+    const root = mkdtempSync(join(tmpdir(), "fluncle-ledger-4xx-"));
+    temporaryDirectories.push(root);
+    const result = await withLedger("notFound", async (base, calls) => {
+      const run = await emitAsync("crawl", "true", { env: ledgerEnv(base), sharedRoot: root });
+      return { calls, run };
+    });
+    expect(result.calls).toHaveLength(1);
+    expect(result.run.marker).toContain("http-404");
+    expect(existsSync(join(root, "cron", "run-event-spool"))).toBe(false);
   });
 
   test("a rejecting ledger changes NOTHING about the run — exit code, marker, stdout", async () => {
