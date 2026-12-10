@@ -621,7 +621,7 @@ describe("database operation registry", () => {
           expect(runnerTokens, operation.owner.service).toHaveLength(0);
           expect(execStart, operation.owner.service).toContain(basename(operation.wrapperSource));
           expect(execStart, operation.owner.service).toContain(
-            "/usr/bin/docker exec -e DATABASE_ADMISSION_FAIL_CLOSED ",
+            "-e DATABASE_ADMISSION_FAIL_CLOSED=true ",
           );
           expect(execStart, operation.owner.service).toContain(
             "-e DATABASE_ADMISSION_POLL_SECS=2 ",

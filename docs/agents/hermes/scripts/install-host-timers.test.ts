@@ -450,11 +450,8 @@ describe("every in-container script a unit execs is baked from scripts/", () => 
         }
 
         covered += 1;
-        expect(unit.split("\n"), `${entry.dir}/${service}`).toContain(
-          "EnvironmentFile=-/etc/fluncle/database-admission.env",
-        );
         expect(execStart, `${entry.dir}/${service}`).toContain(
-          "/usr/bin/docker exec -e DATABASE_ADMISSION_FAIL_CLOSED ",
+          "-e DATABASE_ADMISSION_FAIL_CLOSED=true ",
         );
         expect(execStart, `${entry.dir}/${service}`).toContain(
           "-e DATABASE_ADMISSION_POLL_SECS=2 ",

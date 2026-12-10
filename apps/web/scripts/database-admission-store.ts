@@ -3,7 +3,6 @@
 import { type Client, createClient } from "@libsql/client/web";
 import { REMOTE_DB_CONCURRENCY } from "../src/lib/database-concurrency";
 import {
-  DATABASE_ADMISSION_ENFORCED_KEY,
   DATABASE_ADMISSION_STORE_EPOCH_KEY,
   DATABASE_ADMISSION_STORE_KEY,
   type DatabaseAdmissionStoreRoute,
@@ -17,7 +16,6 @@ export type StoreControlState = Readonly<{ epoch: number; open: boolean }>;
 
 export type StoreSnapshot = Readonly<{
   control: StoreControlState | null;
-  enforced: boolean;
   maxEpoch: number;
   primaryLive: number;
   rawEpochMarker: string | null;
@@ -159,14 +157,9 @@ export async function compareAndSetStoreRoute(
 async function readSnapshot(primary: Client, telemetry: Client): Promise<StoreSnapshot> {
   const [primaryState, telemetryState] = await Promise.all([
     primary.execute({
-      args: [
-        DATABASE_ADMISSION_STORE_KEY,
-        DATABASE_ADMISSION_ENFORCED_KEY,
-        DATABASE_ADMISSION_STORE_EPOCH_KEY,
-      ],
+      args: [DATABASE_ADMISSION_STORE_KEY, DATABASE_ADMISSION_STORE_EPOCH_KEY],
       sql: `select
               (select value from settings where key = ?) as route,
-              (select value from settings where key = ?) as enforced,
               (select value from settings where key = ?) as epoch_marker,
               (select count(*) from database_admission_contenders
                 where state = 'active'
@@ -192,7 +185,6 @@ async function readSnapshot(primary: Client, telemetry: Client): Promise<StoreSn
       epoch === null || epoch === undefined
         ? null
         : { epoch: count(epoch), open: count(telemetryRow?.store_open) === 1 },
-    enforced: primaryRow?.enforced === "true",
     maxEpoch: parseStoreEpochMarker(rawEpochMarker),
     primaryLive: count(primaryRow?.live),
     rawEpochMarker,

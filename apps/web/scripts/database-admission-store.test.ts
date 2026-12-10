@@ -14,7 +14,6 @@ import {
 function snapshot(overrides: Partial<StoreSnapshot> = {}): StoreSnapshot {
   return {
     control: null,
-    enforced: true,
     maxEpoch: 0,
     primaryLive: 0,
     rawEpochMarker: null,

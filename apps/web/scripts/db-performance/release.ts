@@ -62,7 +62,7 @@ export const REQUIRED_RELEASE_CATEGORIES = [
   "mixed-load",
   "admission-enforced",
   "admission-schema",
-  "admission-shadow",
+  "admission-store-routing",
   "operation-receipt-schema",
   "operation-receipt-ambiguity",
   "operation-receipt-restart",
@@ -1295,7 +1295,6 @@ const DOMINANT_REGRESSION_EXTRA_VITEST_PATHS = [
   "src/lib/server/due-work-finding-bio-cutover.integration.test.ts",
   "src/lib/server/due-work-image-cutovers.integration.test.ts",
   "src/lib/server/catalogue-vendor-core-cutover.integration.test.ts",
-  "src/lib/server/health-receipt-cutover.integration.test.ts",
 ] as const;
 
 function uniqueStrings(values: readonly string[]): string[] {
@@ -1343,14 +1342,14 @@ function buildReleaseCommands(
       timeoutMs: COMPONENT_COMMAND_TIMEOUT_MS,
     },
     {
-      categories: ["admission-enforced", "admission-schema", "admission-shadow"],
+      categories: ["admission-enforced", "admission-schema", "admission-store-routing"],
       command: [
         "node",
         "../../node_modules/vitest/vitest.mjs",
         "run",
         "src/lib/server/database-admission.integration.test.ts",
         "src/lib/server/database-admission-schema.integration.test.ts",
-        "src/lib/server/database-admission-shadow.integration.test.ts",
+        "src/lib/server/database-admission-telemetry.integration.test.ts",
       ],
       cwd: "apps/web",
       id: "component-admission",

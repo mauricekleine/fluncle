@@ -711,7 +711,6 @@ describe("daily and weekly retry", () => {
         env: {
           ...process.env,
           BUN_BIN: process.execPath,
-          DATABASE_ADMISSION_FAIL_CLOSED: "true",
           FLUNCLE_API_BASE_URL: "https://example.invalid",
           FLUNCLE_API_TOKEN: "test-token",
           HEALTHCHECK_CRON_OUTPUT_DIR: setup.output,

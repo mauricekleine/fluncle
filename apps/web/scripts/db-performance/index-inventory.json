@@ -1890,7 +1890,7 @@
         "coordinates": [
           {
             "file": "apps/web/src/lib/server/database-admission.ts",
-            "marker": "acquireEnforcedDatabaseAdmissionFor"
+            "marker": "acquireDatabaseAdmission"
           }
         ],
         "query": "Acquisition checks for conflicting active contenders before granting a lane."
@@ -1903,7 +1903,7 @@
           "consumer": [
             {
               "file": "apps/web/src/lib/server/database-admission.ts",
-              "marker": "acquireEnforcedDatabaseAdmissionFor"
+              "marker": "acquireDatabaseAdmission"
             }
           ]
         }
@@ -1919,7 +1919,7 @@
         "coordinates": [
           {
             "file": "apps/web/src/lib/server/database-admission.ts",
-            "marker": "acquireEnforcedDatabaseAdmissionFor"
+            "marker": "acquireDatabaseAdmission"
           }
         ],
         "query": "Acquisition selects the FIFO queued contender for a lane ordered enqueued_at_ms, contender_id."
@@ -1932,7 +1932,7 @@
           "consumer": [
             {
               "file": "apps/web/src/lib/server/database-admission.ts",
-              "marker": "acquireEnforcedDatabaseAdmissionFor"
+              "marker": "acquireDatabaseAdmission"
             }
           ]
         }
@@ -1948,7 +1948,7 @@
         "coordinates": [
           {
             "file": "apps/web/src/lib/server/database-admission.ts",
-            "marker": "acquireEnforcedDatabaseAdmissionFor"
+            "marker": "acquireDatabaseAdmission"
           }
         ],
         "query": "Recovery deletes stale queued contenders ordered by queue_heartbeat_at_ms, contender_id."
@@ -1961,7 +1961,7 @@
           "consumer": [
             {
               "file": "apps/web/src/lib/server/database-admission.ts",
-              "marker": "acquireEnforcedDatabaseAdmissionFor"
+              "marker": "acquireDatabaseAdmission"
             }
           ]
         }
@@ -1977,7 +1977,7 @@
         "coordinates": [
           {
             "file": "apps/web/src/lib/server/database-admission.ts",
-            "marker": "acquireEnforcedDatabaseAdmissionFor"
+            "marker": "acquireDatabaseAdmission"
           }
         ],
         "query": "Recovery deletes expired active contenders ordered by lease_expires_at_ms, lane, contender_id."
@@ -1990,7 +1990,7 @@
           "consumer": [
             {
               "file": "apps/web/src/lib/server/database-admission.ts",
-              "marker": "acquireEnforcedDatabaseAdmissionFor"
+              "marker": "acquireDatabaseAdmission"
             }
           ]
         }

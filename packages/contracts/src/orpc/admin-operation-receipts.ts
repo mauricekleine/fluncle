@@ -11,15 +11,7 @@ export const OperationReceiptStateSchema = z
   .meta({ id: "OperationReceiptState" });
 
 export const OperationReceiptReconciliationOutcomeSchema = z
-  .enum([
-    "committed",
-    "conflict",
-    "cutover-disabled",
-    "in-progress",
-    "not-found",
-    "rejected",
-    "safely-retryable",
-  ])
+  .enum(["committed", "conflict", "in-progress", "not-found", "rejected", "safely-retryable"])
   .meta({ id: "OperationReceiptReconciliationOutcome" });
 
 const OperationReceiptSummarySchema = z

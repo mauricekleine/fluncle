@@ -33,7 +33,6 @@ const SETTINGS_INVENTORY = {
   "crawl-plausibility.ts": ["crawl_plausibility_hold_enabled"],
   "follow-digest.ts": ["follow_digest_paused"],
   "frontier-playlist.ts": ["frontier.minting"],
-  "health-receipt-cutover.ts": ["health_snapshot_receipts_enabled"],
   "label-outliers.ts": ["label_outliers_last_run"],
   "logbook-echo.ts": ["logbook_echo_max_overlap", "logbook_echo_min_phrase_words"],
   "note-rejections.ts": ["note_echo_max_overlap", "note_echo_min_phrase_words"],
@@ -228,7 +227,7 @@ describe("settings inventory drift", () => {
     expect(orphaned, "Registered settings keys with no reader and no writer").toEqual([]);
     expect(unregistered, "Settings keys used by code but missing from the inventory").toEqual([]);
     expect(wrongOwner, "Settings keys used outside their registered owner module").toEqual([]);
-    expect(registered.size).toBe(47);
-    expect(Object.keys(SETTINGS_INVENTORY)).toHaveLength(22);
+    expect(registered.size).toBe(46);
+    expect(Object.keys(SETTINGS_INVENTORY)).toHaveLength(21);
   });
 });

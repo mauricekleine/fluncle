@@ -347,7 +347,7 @@ describe("receipt-backed health caller", () => {
     expect(calls).toBe(3);
   });
 
-  test.each(["conflict", "cutover-disabled", "rejected", "in-progress", "not-found"])(
+  test.each(["conflict", "rejected", "in-progress", "not-found"])(
     "%s reconciliation never replays",
     async (outcome) => {
       let calls = 0;

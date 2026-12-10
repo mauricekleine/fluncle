@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   coordinateDatabaseAdmissionAcross,
-  coordinateDatabaseAdmissionFor,
   DATABASE_ADMISSION_HEALTH_STALE_MS,
   DATABASE_ADMISSION_MAX_RETRY_AFTER_MS,
   DATABASE_ADMISSION_RENEWED_LEASE_MS,
@@ -36,7 +35,6 @@ beforeEach(async () => {
   telemetry = await createTelemetryIntegrationDb();
   nowMs = 10_000;
   vi.spyOn(console, "info").mockImplementation(() => undefined);
-  await setSetting("database_admission_enforced", "true");
 });
 
 afterEach(() => {
@@ -116,10 +114,7 @@ function staleRoute(client: Client, route: string): AdmissionClient {
           columnTypes: [],
           columns: ["key", "value"],
           lastInsertRowid: undefined,
-          rows: [
-            { key: "database_admission_enforced", value: "true" },
-            { key: DATABASE_ADMISSION_STORE_KEY, value: route },
-          ],
+          rows: [{ key: DATABASE_ADMISSION_STORE_KEY, value: route }],
           rowsAffected: 0,
           toJSON: () => ({}),
         } as unknown as ResultSet);
@@ -224,7 +219,6 @@ describe("the telemetry-store admission route", () => {
     expect(DatabaseAdmissionResponseSchema.parse(acquired)).toMatchObject({
       activeConflictCount: null,
       aheadCount: null,
-      enforced: true,
       outcome: "acquired",
     });
     expect(await control()).toEqual({ epoch: 1, open: 1 });
@@ -312,7 +306,6 @@ describe("the telemetry-store admission route", () => {
     expect(result).toMatchObject({
       activeConflictCount: null,
       aheadCount: null,
-      enforced: true,
       outcome: "queued",
       yieldReason: "direct-read-latency",
     });
@@ -336,23 +329,11 @@ describe("the telemetry-store admission route", () => {
     expect(result).toMatchObject({
       activeConflictCount: null,
       aheadCount: null,
-      enforced: true,
       outcome: "queued",
       yieldReason: "direct-read-latency",
     });
     expect(failedPrimary.execute).toHaveBeenCalledTimes(1);
     expect(await contenderCount(primary)).toBe(0);
-    expect(await contenderCount(telemetry)).toBe(0);
-  });
-
-  it("keeps a settled enforcement-off settings read in shadow mode", async () => {
-    await setRoute("telemetry:1");
-    await setSetting("database_admission_enforced", "false");
-
-    expect(await coordinate("fluncle-enrich", "settings-off")).toMatchObject({
-      enforced: false,
-      outcome: "shadow-acquire",
-    });
     expect(await contenderCount(telemetry)).toBe(0);
   });
 
@@ -435,10 +416,12 @@ describe("the primary to telemetry cutover and its rollback", () => {
       ).outcome,
     ).toBe("released");
 
-    const staleRouted = await coordinateDatabaseAdmissionFor(
-      primary,
-      { action: "acquire", owner: "fluncle-crawl", protocolVersion: 2, runId: "stale-primary" },
-      { enforced: true, monotonicNow: () => 0, serverNowMs: nowMs },
+    const staleRouted = await coordinate(
+      "fluncle-crawl",
+      "stale-primary",
+      "acquire",
+      undefined,
+      stores({ primary: staleRoute(primary, "primary") }),
     );
     expect(staleRouted.outcome).toBe("queued");
     expect(await liveLeases(primary, "write")).toBe(0);

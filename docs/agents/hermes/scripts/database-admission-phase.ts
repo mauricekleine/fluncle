@@ -15,7 +15,6 @@ export const ADMISSION_YIELD_REASONS: readonly string[] = [
   "database-busy",
   "database-health",
   "direct-read-latency",
-  "enforcement-not-active",
   "gateway-transport",
   "heartbeat-deadline",
   "invalid-grant",

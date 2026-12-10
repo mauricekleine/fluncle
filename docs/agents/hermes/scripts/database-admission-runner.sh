@@ -69,7 +69,6 @@ ADMISSION_POLL_SECS="${DATABASE_ADMISSION_POLL_SECS-2}"
 LOCAL_WAKE_MAX_SECS="${DATABASE_ADMISSION_LOCAL_WAKE_MAX_SECS-10}"
 ADMISSION_HTTP_TIMEOUT_SECS="${DATABASE_ADMISSION_HTTP_TIMEOUT_SECS:-10}"
 ADMISSION_KILL_GRACE_SECS="${DATABASE_ADMISSION_KILL_GRACE_SECS:-10}"
-ADMISSION_FAIL_CLOSED="${DATABASE_ADMISSION_FAIL_CLOSED:-false}"
 ADMISSION_BACKOFF_CAP_SECS="${DATABASE_ADMISSION_BACKOFF_CAP_SECS:-30}"
 ADMISSION_STATE_DIR="${DATABASE_ADMISSION_STATE_DIR:-${HOME:-/tmp}/.database-admission}"
 BREAKER_FAILURES="${DATABASE_ADMISSION_BREAKER_FAILURES:-4}"
@@ -106,7 +105,6 @@ bounded_uint DATABASE_ADMISSION_BREAKER_FAILURES "$BREAKER_FAILURES" 1 1000
 bounded_uint DATABASE_ADMISSION_BREAKER_WINDOW_SECS "$BREAKER_WINDOW_SECS" 1 3600
 bounded_uint DATABASE_ADMISSION_BREAKER_COOLDOWN_SECS "$BREAKER_COOLDOWN_SECS" 1 3600
 bounded_uint DATABASE_ADMISSION_BREAKER_MAX_COOLDOWN_SECS "$BREAKER_MAX_COOLDOWN_SECS" "$BREAKER_COOLDOWN_SECS" 86400
-[ "$ADMISSION_FAIL_CLOSED" = "true" ] || ADMISSION_FAIL_CLOSED=false
 
 BREAKER_FILE="${ADMISSION_STATE_DIR}/breaker"
 BREAKER_PROBE_FILE="${ADMISSION_STATE_DIR}/breaker-probe"
@@ -135,8 +133,6 @@ api_token="${FLUNCLE_API_TOKEN:-}"
 run_id="$(date -u +%Y%m%dT%H%M%SZ)-$$-${RANDOM:-0}"
 started_at_ms="$(current_time_ms)"
 acquisition_deadline_ms=$((started_at_ms + ADMISSION_MAX_WAIT_SECS * 1000))
-enforced=0
-enforcement_mode=false
 fencing_token=""
 contender_id="${owner}:${run_id}"
 lane=""
@@ -229,7 +225,7 @@ emit_admission_skip() {
 
 safe_admission_yield_reason() {
 	case "$1" in
-	authentication-failed | breaker-open | containment-unavailable | coordinator-unavailable | database-busy | database-health | direct-read-latency | enforcement-not-active | gateway-transport | heartbeat-deadline | invalid-grant | public-latency | queue | write-latency)
+	authentication-failed | breaker-open | containment-unavailable | coordinator-unavailable | database-busy | database-health | direct-read-latency | gateway-transport | heartbeat-deadline | invalid-grant | public-latency | queue | write-latency)
 		printf '%s' "$1"
 		;;
 	*) printf '%s' 'queue' ;;
@@ -632,8 +628,8 @@ terminal_admission() {
 
 emit_admission_event() {
 	local outcome="$1" hold_ms="$2"
-	printf '{"event":"database.admission.runner","access_class":"%s","contender":"%s","enforced":%s,"heavy_read":%s,"hold_ms":%s,"operation_id":"%s","outcome":"%s","owner":"%s","phase":"%s","phase_scoped":%s,"queue_age_ms":%s,"recovered":%s,"run_id":"%s","wait_ms":%s,"yield_reason":"%s"}\n' \
-		"$lane" "$contender_id" "$enforcement_mode" "$heavy_read" "$hold_ms" "$operation_id" \
+	printf '{"event":"database.admission.runner","access_class":"%s","contender":"%s","heavy_read":%s,"hold_ms":%s,"operation_id":"%s","outcome":"%s","owner":"%s","phase":"%s","phase_scoped":%s,"queue_age_ms":%s,"recovered":%s,"run_id":"%s","wait_ms":%s,"yield_reason":"%s"}\n' \
+		"$lane" "$contender_id" "$heavy_read" "$hold_ms" "$operation_id" \
 		"$outcome" "$owner" "$phase_name" "$phase_scoped" "$queue_age_ms" "$recovered" "$run_id" "$wait_ms" "$yield_reason" >&2
 }
 
@@ -663,18 +659,7 @@ exit_wait_expired() {
 	exit_admission_yield wait-expired "$yield_reason"
 }
 
-run_payload_unadmitted() {
-	local outcome="$1"
-	emit_admission_event "$outcome" 0
-	release_breaker_probe
-	exec "${payload_command[@]}"
-}
-
 stand_aside_for_breaker() {
-	if [ "$enforced" -eq 0 ] && [ "$ADMISSION_FAIL_CLOSED" != "true" ]; then
-		yield_reason="breaker-open"
-		run_payload_unadmitted shadow-unavailable
-	fi
 	if [ "$acquire_attempted" = true ]; then
 		record_admission_debt cancel ""
 	fi
@@ -875,27 +860,18 @@ trap on_signal TERM INT HUP
 
 transient_failures=0
 while :; do
-	if [ "$enforced" -eq 1 ] && [ "$(current_time_ms)" -ge "$acquisition_deadline_ms" ]; then
+	if [ -n "$last_wait_yield_reason" ] && [ "$(current_time_ms)" -ge "$acquisition_deadline_ms" ]; then
 		exit_wait_expired "${last_wait_yield_reason:-queue}"
 	fi
 	breaker_admits || stand_aside_for_breaker
 	acquire_attempted=true
 	snapshot_release_beacons
 	if ! admission_post acquire "" "$(acquisition_request_timeout)"; then
-
-		case "$ADMISSION_ERROR_REASON" in
-		coordinator-unavailable | gateway-transport)
-			if [ "$enforced" -eq 0 ] && [ "$ADMISSION_FAIL_CLOSED" != "true" ]; then
-				run_payload_unadmitted shadow-unavailable
-			fi
-			;;
-		esac
-
 		if [ "$ADMISSION_ERROR_REASON" != "database-busy" ] && transient_admission_failure; then
 			now_ms="$(current_time_ms)"
 			if [ "$now_ms" -ge "$acquisition_deadline_ms" ]; then
 
-				if [ "$enforced" -eq 1 ] && [ -n "$last_wait_yield_reason" ]; then
+				if [ -n "$last_wait_yield_reason" ]; then
 					exit_wait_expired "$last_wait_yield_reason"
 				fi
 				wait_ms=$((now_ms - started_at_ms))
@@ -923,7 +899,6 @@ while :; do
 
 	response="$ADMISSION_RESPONSE"
 	acquire_request_started_ms="$ADMISSION_REQUEST_STARTED_MS"
-	response_enforced="$(json_boolean "$response" enforced)"
 	outcome="$(json_field "$response" outcome)"
 	lane="$(json_field "$response" lane)"
 	heavy_read="$(json_boolean "$response" heavyRead)"
@@ -938,17 +913,6 @@ while :; do
 	recovered="${recovered:-false}"
 	heavy_read="${heavy_read:-false}"
 
-	if [ "$response_enforced" != "true" ]; then
-		if [ "$ADMISSION_FAIL_CLOSED" = "true" ] || [ "$enforced" -eq 1 ]; then
-			yield_reason="enforcement-not-active"
-			terminal_admission
-			exit_admission_yield enforcement-not-active "$yield_reason"
-		fi
-		run_payload_unadmitted shadow
-	fi
-	enforced=1
-	enforcement_mode=true
-
 	if [ "$outcome" = "acquired" ]; then
 		fencing_token="$(json_number "$response" fencingToken)"
 		heartbeat_after_ms="$(json_number "$response" heartbeatAfterMs)"
@@ -961,6 +925,14 @@ while :; do
 		fi
 		lease_deadline_from_response "$response" "$acquire_request_started_ms"
 		break
+	fi
+
+	if [ "$outcome" = "cancelled" ]; then
+		exit_wait_expired "${last_wait_yield_reason:-queue}"
+	fi
+	if [ "$outcome" != "queued" ]; then
+		terminal_admission
+		exit_admission_yield invalid-grant invalid-grant
 	fi
 
 	last_wait_yield_reason="$(safe_admission_yield_reason "${yield_reason:-queue}")"
@@ -1102,11 +1074,6 @@ while payload_is_running; do
 			break
 		fi
 		response="$ADMISSION_RESPONSE"
-		if [ "$(json_boolean "$response" enforced)" != "true" ]; then
-			fence_lost=1
-			yield_reason="enforcement-not-active"
-			break
-		fi
 		if [ "$(json_field "$response" outcome)" != "acquired" ]; then
 			fence_lost=1
 			yield_reason="$(json_field "$response" yieldReason)"
@@ -1141,9 +1108,7 @@ payload_rc="$?"
 stop_payload
 hold_ms="$(elapsed_hold_ms)"
 
-if [ "$enforced" -eq 1 ]; then
-	terminal_admission
-fi
+terminal_admission
 cleanup_watchdog
 if [ "$fence_lost" -eq 1 ]; then
 	emit_admission_event fenced "$hold_ms"

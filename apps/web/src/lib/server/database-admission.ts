@@ -18,7 +18,6 @@ export const DATABASE_ADMISSION_HEALTH_STALE_MS = 20 * 60 * 1000;
 export const DATABASE_ADMISSION_HEALTH_BAD_STREAK = 2;
 export const DATABASE_ADMISSION_DIRECT_READ_LIMIT_MS = 250;
 export const DATABASE_ADMISSION_PUBLIC_LATENCY_LIMIT_MS = 500;
-export const DATABASE_ADMISSION_ENFORCED_KEY = "database_admission_enforced";
 export const DATABASE_ADMISSION_STORE_KEY = "database_admission_store";
 export const DATABASE_ADMISSION_STORE_EPOCH_KEY = "database_admission_store_epoch";
 export const DATABASE_ADMISSION_PRIMARY_READ_TIMEOUT_MS = 2_000;
@@ -32,14 +31,7 @@ export const DATABASE_ADMISSION_RECOVERY_LIMIT = 128;
 
 export type DatabaseAdmissionAction = "acquire" | "cancel" | "heartbeat" | "release";
 export type DatabaseAdmissionLane = "heavy-read" | "write";
-export type DatabaseAdmissionOutcome =
-  | "acquired"
-  | "cancelled"
-  | "lost"
-  | "queued"
-  | "released"
-  | "shadow-acquire"
-  | "shadow-yield";
+export type DatabaseAdmissionOutcome = "acquired" | "cancelled" | "lost" | "queued" | "released";
 export type DatabaseAdmissionYieldReason =
   | "database-health"
   | "direct-read-latency"
@@ -75,7 +67,7 @@ export type DatabaseAdmissionResult = Readonly<{
   activeConflictCount: number | null;
   aheadCount: number | null;
   contenderId: string;
-  enforced: boolean;
+  enforced: true;
   fencingToken: number | null;
   heavyRead: boolean;
   heartbeatAfterMs: number;
@@ -124,12 +116,6 @@ export type HealthSampleRow = Readonly<{
   latency_ms: number | null;
   service: string;
   status: string;
-}>;
-
-type QueueRow = Readonly<{
-  active_count: number;
-  oldest_enqueued_at_ms: number | null;
-  queued_count: number;
 }>;
 
 type ContenderRow = Readonly<{
@@ -510,7 +496,6 @@ function emitAdmissionTelemetry(
   logEvent("info", "database.admission", {
     access_class: result.lane,
     contender: result.contenderId,
-    enforced: result.enforced,
     heavy_read: result.heavyRead,
     hold_ms: result.holdMs,
     operation_id: result.operationId,
@@ -599,7 +584,7 @@ export function suggestedRetryAfterMs(
   );
 }
 
-function enforcedResult(
+function admissionResult(
   request: DatabaseAdmissionRequest,
   profile: AdmissionResourceProfile,
   options: {
@@ -607,7 +592,7 @@ function enforcedResult(
     aheadCount?: number;
     contender?: ContenderRow;
     nowMs: number;
-    outcome: Exclude<DatabaseAdmissionOutcome, "shadow-acquire" | "shadow-yield">;
+    outcome: DatabaseAdmissionOutcome;
     recovered?: boolean;
     yieldReason?: DatabaseAdmissionYieldReason | null;
   },
@@ -728,7 +713,7 @@ async function abandonLateAcquisition(
     existing.lease_expires_at_ms !== null &&
     existing.lease_expires_at_ms > nowMs
   ) {
-    return enforcedResult(request, profile, { contender: existing, nowMs, outcome: "acquired" });
+    return admissionResult(request, profile, { contender: existing, nowMs, outcome: "acquired" });
   }
   const abandoned = await client.execute({
     args: [request.owner, request.runId, nowMs],
@@ -736,7 +721,7 @@ async function abandonLateAcquisition(
           where owner_id = ? and run_id = ?
             and (state = 'queued' or lease_expires_at_ms <= ?)`,
   });
-  return enforcedResult(request, profile, {
+  return admissionResult(request, profile, {
     nowMs,
     outcome: "cancelled",
     recovered: abandoned.rowsAffected > 0,
@@ -744,7 +729,7 @@ async function abandonLateAcquisition(
   });
 }
 
-async function acquireEnforcedDatabaseAdmissionFor(
+async function acquireDatabaseAdmission(
   store: LeaseStore,
   request: DatabaseAdmissionRequest,
   profile: AdmissionResourceProfile,
@@ -759,14 +744,14 @@ async function acquireEnforcedDatabaseAdmissionFor(
     (await client.execute(queuePositionStatement(request, profile, guardrails))).rows[0],
   );
   if (before !== undefined && holdsUnexpiredGrant(before, guardrails.nowMs)) {
-    return enforcedResult(request, profile, {
+    return admissionResult(request, profile, {
       contender: before,
       nowMs: guardrails.nowMs,
       outcome: "acquired",
     });
   }
   if (before !== undefined && waitsWithoutWriting(before, guardrails)) {
-    return enforcedResult(request, profile, {
+    return admissionResult(request, profile, {
       activeConflictCount: before.active_conflict_count,
       aheadCount: before.ahead_count,
       contender: before,
@@ -893,7 +878,7 @@ async function acquireEnforcedDatabaseAdmissionFor(
   if (contender === undefined) {
     throw new Error("database admission contender was not persisted");
   }
-  return enforcedResult(request, profile, {
+  return admissionResult(request, profile, {
     activeConflictCount: contender.active_conflict_count,
     aheadCount: contender.ahead_count,
     contender,
@@ -917,7 +902,7 @@ async function renewLease(
     ? null
     : await observeStoredGuardrails(sources, nowMs, dependencies);
   if (reason !== null) {
-    return enforcedResult(request, profile, {
+    return admissionResult(request, profile, {
       contender: existing,
       nowMs,
       outcome: "lost",
@@ -947,16 +932,16 @@ async function renewLease(
   const renewedRow = renewed.rows[0];
   const renewedExpiresAtMs = rowNumber(renewedRow?.lease_expires_at_ms);
   if (renewedExpiresAtMs === null) {
-    return enforcedResult(request, profile, { contender: existing, nowMs, outcome: "lost" });
+    return admissionResult(request, profile, { contender: existing, nowMs, outcome: "lost" });
   }
-  return enforcedResult(request, profile, {
+  return admissionResult(request, profile, {
     contender: { ...existing, lease_expires_at_ms: renewedExpiresAtMs },
     nowMs: rowNumber(renewedRow?.updated_at_ms) ?? nowMs,
     outcome: "acquired",
   });
 }
 
-async function settleEnforcedDatabaseAdmissionFor(
+async function settleDatabaseAdmission(
   store: LeaseStore,
   sources: GuardrailSources,
   request: DatabaseAdmissionRequest,
@@ -978,14 +963,14 @@ async function settleEnforcedDatabaseAdmissionFor(
             where owner_id = ? and run_id = ?
               and (state = 'queued' or lease_expires_at_ms <= ?)`,
     });
-    result = enforcedResult(request, profile, {
+    result = admissionResult(request, profile, {
       contender: existing,
       nowMs,
       outcome: "cancelled",
       recovered: existing?.state === "active" && cancelled.rowsAffected > 0,
     });
   } else if (existing?.state !== "active" || existing.fencing_token !== request.fencingToken) {
-    result = enforcedResult(request, profile, { contender: existing, nowMs, outcome: "lost" });
+    result = admissionResult(request, profile, { contender: existing, nowMs, outcome: "lost" });
   } else if (existing.lease_expires_at_ms === null || existing.lease_expires_at_ms <= nowMs) {
     await client.execute({
       args: [existing.contender_id, request.fencingToken ?? 0, nowMs],
@@ -993,7 +978,7 @@ async function settleEnforcedDatabaseAdmissionFor(
             where contender_id = ? and fencing_token = ? and state = 'active'
               and lease_expires_at_ms <= ?`,
     });
-    result = enforcedResult(request, profile, { contender: existing, nowMs, outcome: "lost" });
+    result = admissionResult(request, profile, { contender: existing, nowMs, outcome: "lost" });
   } else if (request.action === "heartbeat") {
     result = await renewLease(store, sources, request, profile, existing, nowMs, dependencies);
   } else {
@@ -1003,94 +988,13 @@ async function settleEnforcedDatabaseAdmissionFor(
             where contender_id = ? and fencing_token = ? and state = 'active'
               and lease_expires_at_ms > ?`,
     });
-    result = enforcedResult(request, profile, {
+    result = admissionResult(request, profile, {
       contender: existing,
       nowMs,
       outcome: settled.rowsAffected === 1 ? "released" : "lost",
     });
   }
   emitAdmissionTelemetry(request, result, store.kind);
-  return result;
-}
-
-function shadowResult(
-  request: DatabaseAdmissionRequest,
-  profile: AdmissionResourceProfile,
-  outcome: "shadow-acquire" | "shadow-yield",
-  queueAgeMs: number,
-  yieldReason: DatabaseAdmissionYieldReason | null,
-): DatabaseAdmissionResult {
-  return {
-    activeConflictCount: null,
-    aheadCount: null,
-    contenderId: `${request.owner}:${request.runId}`,
-    enforced: false,
-    fencingToken: null,
-    heartbeatAfterMs: DATABASE_ADMISSION_HEARTBEAT_MS,
-    heavyRead: profile.heavyRead,
-    holdMs: 0,
-    lane: profile.lane,
-    leaseExpiresAtMs: null,
-    leaseRemainingMs: null,
-    operationId: profile.operationId,
-    outcome,
-    queueAgeMs,
-    recovered: false,
-    retryAfterMs: null,
-    waitMs: 0,
-    yieldReason,
-  };
-}
-
-export async function observeDatabaseAdmissionFor(
-  client: AdmissionClient,
-  request: DatabaseAdmissionRequest,
-  dependencies: AdmissionDependencies = {},
-): Promise<DatabaseAdmissionResult> {
-  const profile = resourceProfileForOwner(request.owner);
-  if (request.action !== "acquire") {
-    const result = shadowResult(request, profile, "shadow-acquire", 0, null);
-    emitAdmissionTelemetry(request, result);
-    return result;
-  }
-
-  const guardrails = await observeAcquisitionGuardrails(
-    { lease: client, primary: client },
-    profile,
-    dependencies,
-  );
-  const conflict = conflictingResourcePredicate(profile);
-  const queuedResource = queuedResourcePredicate(profile, guardrails.storedHealthBlocked);
-  const queue = await client.execute({
-    args: [...conflict.args, ...queuedResource.args, ...queuedResource.args],
-    sql: `select
-            sum(case when state = 'active' and (${conflict.sql}) then 1 else 0 end) as active_count,
-            sum(case when state = 'queued' and (${queuedResource.sql}) then 1 else 0 end)
-              as queued_count,
-            min(case when state = 'queued' and (${queuedResource.sql}) then enqueued_at_ms end)
-              as oldest_enqueued_at_ms
-          from database_admission_contenders`,
-  });
-  const first = queue.rows[0];
-  const queueRow: QueueRow = {
-    active_count: rowNumber(first?.active_count) ?? 0,
-    oldest_enqueued_at_ms: rowNumber(first?.oldest_enqueued_at_ms),
-    queued_count: rowNumber(first?.queued_count) ?? 0,
-  };
-  const queueAgeMs =
-    queueRow.oldest_enqueued_at_ms === null
-      ? 0
-      : boundedDuration(guardrails.nowMs - queueRow.oldest_enqueued_at_ms);
-  const queueBusy = queueRow.active_count > 0 || queueRow.queued_count > 0;
-  const yieldReason = guardrails.reason ?? (queueBusy ? "queue" : null);
-  const result = shadowResult(
-    request,
-    profile,
-    yieldReason === null ? "shadow-acquire" : "shadow-yield",
-    queueAgeMs,
-    yieldReason,
-  );
-  emitAdmissionTelemetry(request, result);
   return result;
 }
 
@@ -1122,7 +1026,6 @@ export function parseDatabaseAdmissionStoreRoute(
 
 type AdmissionSettings =
   | Readonly<{
-      enforced: boolean;
       kind: "read";
       route: DatabaseAdmissionStoreRoute;
       telemetryEverUsed: boolean;
@@ -1144,12 +1047,8 @@ async function readAdmissionSettings(
   try {
     read = await withinDeadline(
       primary.execute({
-        args: [
-          DATABASE_ADMISSION_ENFORCED_KEY,
-          DATABASE_ADMISSION_STORE_KEY,
-          DATABASE_ADMISSION_STORE_EPOCH_KEY,
-        ],
-        sql: `select key, value from settings where key in (?, ?, ?)`,
+        args: [DATABASE_ADMISSION_STORE_KEY, DATABASE_ADMISSION_STORE_EPOCH_KEY],
+        sql: `select key, value from settings where key in (?, ?)`,
       }),
       primaryReadTimeoutMs(dependencies),
     );
@@ -1169,7 +1068,6 @@ async function readAdmissionSettings(
     throw new Error("database admission store setting is not a recognized route");
   }
   return {
-    enforced: values.get(DATABASE_ADMISSION_ENFORCED_KEY) === "true",
     kind: "read",
     route,
     telemetryEverUsed: route.epoch !== null || values.has(DATABASE_ADMISSION_STORE_EPOCH_KEY),
@@ -1375,7 +1273,7 @@ function handoffResult(
   store: DatabaseAdmissionStoreKind,
 ): DatabaseAdmissionResult {
   const result = {
-    ...enforcedResult(request, profile, { nowMs, outcome: "queued", yieldReason }),
+    ...admissionResult(request, profile, { nowMs, outcome: "queued", yieldReason }),
     retryAfterMs: DATABASE_ADMISSION_MAX_RETRY_AFTER_MS,
   };
   emitAdmissionTelemetry(request, result, store);
@@ -1395,7 +1293,7 @@ async function acquireWithBusyRetry(
   let result: DatabaseAdmissionResult;
   while (true) {
     try {
-      result = await acquireEnforcedDatabaseAdmissionFor(store, request, profile, guardrails);
+      result = await acquireDatabaseAdmission(store, request, profile, guardrails);
       break;
     } catch (error) {
       if (!isDatabaseBusy(error) || attempt >= DATABASE_ADMISSION_TRANSACTION_RETRIES) {
@@ -1535,14 +1433,14 @@ function settlesInTelemetry(request: DatabaseAdmissionRequest, lookup: Telemetry
 export async function coordinateDatabaseAdmissionAcross(
   stores: DatabaseAdmissionStores,
   request: DatabaseAdmissionRequest,
-  dependencies: AdmissionDependencies & { enforced?: boolean } = {},
+  dependencies: AdmissionDependencies = {},
 ): Promise<DatabaseAdmissionResult> {
   const profile = resourceProfileForOwner(request.owner);
   if (request.action !== "acquire" && stores.telemetry !== undefined) {
     const lookup = await lookupTelemetryContender(stores.telemetry, request);
     if (lookup !== undefined && settlesInTelemetry(request, lookup)) {
       const nowMs = await readStoreClock(stores.telemetry, dependencies);
-      return settleEnforcedDatabaseAdmissionFor(
+      return settleDatabaseAdmission(
         telemetryLeaseStore(stores.telemetry, lookup.control?.epoch ?? 0),
         { lease: stores.telemetry, primary: stores.primary, probes: stores.telemetry },
         request,
@@ -1554,17 +1452,9 @@ export async function coordinateDatabaseAdmissionAcross(
     }
   }
 
-  const settings: AdmissionSettings =
-    dependencies.enforced === undefined
-      ? await readAdmissionSettings(stores.primary, dependencies)
-      : {
-          enforced: dependencies.enforced,
-          kind: "read",
-          route: LEGACY_STORE_ROUTE,
-          telemetryEverUsed: false,
-        };
+  const settings = await readAdmissionSettings(stores.primary, dependencies);
   if (settings.kind === "unavailable") {
-    const result = enforcedResult(request, profile, {
+    const result = admissionResult(request, profile, {
       nowMs: 0,
       outcome: request.action === "acquire" ? "queued" : "lost",
       yieldReason: "direct-read-latency",
@@ -1572,13 +1462,9 @@ export async function coordinateDatabaseAdmissionAcross(
     emitAdmissionTelemetry(request, result);
     return result;
   }
-  if (!settings.enforced) {
-    return observeDatabaseAdmissionFor(stores.primary, request, dependencies);
-  }
-
   if (request.action !== "acquire") {
     const nowMs = await readStoreClock(stores.primary, dependencies);
-    return settleEnforcedDatabaseAdmissionFor(
+    return settleDatabaseAdmission(
       primaryLeaseStore(stores.primary),
       { lease: stores.primary, primary: stores.primary, probes: stores.telemetry },
       request,
@@ -1604,7 +1490,7 @@ export async function coordinateDatabaseAdmissionAcross(
 export async function coordinateDatabaseAdmissionFor(
   client: AdmissionClient,
   request: DatabaseAdmissionRequest,
-  dependencies: AdmissionDependencies & { enforced?: boolean } = {},
+  dependencies: AdmissionDependencies = {},
 ): Promise<DatabaseAdmissionResult> {
   return coordinateDatabaseAdmissionAcross({ primary: client }, request, dependencies);
 }
