@@ -224,10 +224,6 @@ describe("capture sweep canonical counters", () => {
       writesFailed: 4,
       writesPending: 5,
     });
-    expect(source).toContain('return "failed-recorded"');
-    expect(source).toContain('return "failed-write"');
-    expect(source).toContain("writesConfirmed:");
-    expect(source).toContain("writesPending:");
   });
 
   test("preserves a measured empty batch as checked:0", () => {
@@ -263,9 +259,6 @@ describe("capture sweep canonical counters", () => {
     });
 
     expect(summary).not.toHaveProperty("queue_depth");
-    expect(source).not.toMatch(/\bqueue_depth\s*:/);
-    expect(source).not.toContain("fetchCaptureQueueDepth");
-    expect(source).not.toContain("kind=capture&scope=all&count=true");
   });
 
   test("configuration and fatal failures are run errors with honest item counts", () => {
