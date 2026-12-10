@@ -290,14 +290,15 @@ export const DOMINANT_REGRESSION_INVENTORY = freezeInventory([
   {
     compatibility: {
       description:
-        "Database admission is default-off and shadow observation preserves the existing timer compatibility path until enforcement is armed.",
+        "A stalled primary route read yields without granting a lease or writing to telemetry.",
       source: {
         file: "apps/web/src/lib/server/database-admission.ts",
         marker: "readAdmissionSettings",
       },
       test: {
-        file: "apps/web/src/lib/server/database-admission-shadow.integration.test.ts",
-        marker: "classifies simultaneous writers without changing their compatibility path",
+        file: "apps/web/src/lib/server/database-admission-telemetry.integration.test.ts",
+        marker:
+          "answers a new acquire during a primary read stall with a bounded yield and no write",
       },
     },
     finalImplementation: [

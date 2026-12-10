@@ -48,7 +48,7 @@ function coordinate(
   return coordinateDatabaseAdmissionFor(
     db,
     { action, fencingToken, owner, runId },
-    { enforced: true, monotonicNow: () => 0, serverNowMs: nowMs },
+    { monotonicNow: () => 0, serverNowMs: nowMs },
   );
 }
 
@@ -107,7 +107,7 @@ async function activeResourceCounts(): Promise<{ heavyRead: number; writer: numb
   };
 }
 
-describe("enforced database admission", () => {
+describe("database admission", () => {
   it("recognizes only the exact top-level SQLITE_BUSY coordinator failure", () => {
     expect(isDatabaseBusy({ code: "SQLITE_BUSY" })).toBe(true);
     expect(isDatabaseBusy({ code: "SQLITE_BUSY_TIMEOUT" })).toBe(false);
@@ -120,6 +120,7 @@ describe("enforced database admission", () => {
       batch: vi.fn().mockRejectedValue(busy),
       execute: vi
         .fn()
+        .mockResolvedValueOnce({ rows: [] })
         .mockResolvedValueOnce({ rows: [{ now_ms: nowMs }] })
         .mockResolvedValue({ rows: [] }),
     };
@@ -129,40 +130,11 @@ describe("enforced database admission", () => {
       coordinateDatabaseAdmissionFor(
         client,
         { action: "acquire", owner: "fluncle-enrich", runId: "busy-budget" },
-        { enforced: true, monotonicNow: () => 0, serverNowMs: nowMs, wait },
+        { monotonicNow: () => 0, serverNowMs: nowMs, wait },
       ),
     ).rejects.toBe(busy);
     expect(client.batch).toHaveBeenCalledTimes(DATABASE_ADMISSION_TRANSACTION_RETRIES + 1);
     expect(wait).toHaveBeenCalledTimes(DATABASE_ADMISSION_TRANSACTION_RETRIES);
-  });
-
-  it("stays default-off unless the settings value is exactly true", async () => {
-    const request = { action: "acquire" as const, owner: "fluncle-enrich", runId: "flag" };
-    const dependencies = { monotonicNow: () => 0, serverNowMs: nowMs };
-    expect(await coordinateDatabaseAdmissionFor(db, request, dependencies)).toMatchObject({
-      activeConflictCount: null,
-      aheadCount: null,
-      enforced: false,
-      outcome: "shadow-acquire",
-    });
-
-    await db.execute(
-      `insert into settings (key, value) values ('database_admission_enforced', 'TRUE')`,
-    );
-    expect(await coordinateDatabaseAdmissionFor(db, request, dependencies)).toMatchObject({
-      activeConflictCount: null,
-      aheadCount: null,
-      enforced: false,
-      outcome: "shadow-acquire",
-    });
-
-    await db.execute(
-      `update settings set value = 'true' where key = 'database_admission_enforced'`,
-    );
-    expect(await coordinateDatabaseAdmissionFor(db, request, dependencies)).toMatchObject({
-      enforced: true,
-      outcome: "acquired",
-    });
   });
 
   it("admits at most one global writer and one explicitly heavy reader under simultaneous firing", async () => {
@@ -410,7 +382,6 @@ describe("enforced database admission", () => {
       db,
       { action: "acquire", owner: "fluncle-enrich", runId: "direct-slow" },
       {
-        enforced: true,
         monotonicNow: () => monotonicSamples.shift() ?? 0,
         serverNowMs: nowMs,
       },
@@ -554,7 +525,7 @@ function tolerant(
       protocolVersion: 2,
       runId,
     },
-    { enforced: true, monotonicNow: () => 0, serverNowMs: nowMs },
+    { monotonicNow: () => 0, serverNowMs: nowMs },
   );
 }
 
@@ -606,7 +577,7 @@ describe("stored health smoothing", () => {
         owner: "fluncle-enrich",
         runId: "slow-read-heartbeat",
       },
-      { enforced: true, monotonicNow: () => monotonicSamples.shift() ?? 0, serverNowMs: nowMs },
+      { monotonicNow: () => monotonicSamples.shift() ?? 0, serverNowMs: nowMs },
     );
     expect(renewed).toMatchObject({ outcome: "acquired", yieldReason: null });
   });
@@ -628,26 +599,12 @@ describe("stall-tolerant admission protocol", () => {
     results.push(
       await tolerant("fluncle-note", "contract-queued", "heartbeat", { fencingToken: 99 }),
     );
-    results.push(
-      await coordinateDatabaseAdmissionFor(
-        db,
-        {
-          action: "acquire",
-          owner: "fluncle-enrich",
-          protocolVersion: 2,
-          runId: "contract-shadow",
-        },
-        { enforced: false, monotonicNow: () => 0, serverNowMs: nowMs },
-      ),
-    );
-
     expect(results.map((result) => result.outcome)).toEqual([
       "acquired",
       "queued",
       "cancelled",
       "acquired",
       "lost",
-      "shadow-yield",
     ]);
     results.push(
       await tolerant("fluncle-enrich", "contract-holder", "release", {

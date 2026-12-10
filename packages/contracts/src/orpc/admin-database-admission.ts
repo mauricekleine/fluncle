@@ -9,8 +9,6 @@ export const DatabaseAdmissionOutcomeSchema = z.enum([
   "lost",
   "queued",
   "released",
-  "shadow-acquire",
-  "shadow-yield",
 ]);
 export const DatabaseAdmissionYieldReasonSchema = z.enum([
   "database-health",
@@ -47,7 +45,7 @@ export const DatabaseAdmissionResponseSchema = z.object({
   activeConflictCount: z.number().int().nonnegative().nullable(),
   aheadCount: z.number().int().nonnegative().nullable(),
   contenderId: z.string().min(1).max(192),
-  enforced: z.boolean(),
+  enforced: z.literal(true),
   fencingToken: z.number().int().positive().nullable(),
   heartbeatAfterMs: z.number().int().nonnegative(),
   heavyRead: z.boolean(),
