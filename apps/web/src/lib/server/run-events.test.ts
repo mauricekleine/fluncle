@@ -352,6 +352,29 @@ describe("normalizeRunSummary — the third state", () => {
     expect(result.missingFields).not.toContain("checked");
   });
 
+  it("keeps measured counters when a paused run reports partial work", () => {
+    expect(
+      normalizeRunSummary(
+        '{"checked":4,"gateState":"paused","partial":true,"produced":0,"queue_depth":40}',
+      ),
+    ).toMatchObject({
+      checked: 4,
+      gateState: "paused",
+      produced: 0,
+      queueDepth: 40,
+      unrecognisedFields: [],
+    });
+  });
+
+  it.each([undefined, false, "true"])(
+    "suppresses counters without boolean partial true (%s)",
+    (partial) => {
+      expect(
+        normalizeRunSummary(JSON.stringify({ candidates: 0, partial, paused: true, produced: 0 })),
+      ).toMatchObject({ checked: null, gateState: "paused", produced: null, queueDepth: null });
+    },
+  );
+
   it("never suppresses `errors` under a gate", () => {
     const result = normalizeRunSummary('{"errors":3,"paused":true,"produced":0}');
 

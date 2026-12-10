@@ -224,12 +224,19 @@ export async function runDatabaseAdmissionPhaseAsync(
 }
 
 export function databaseAdmissionYieldSummary(fields: Record<string, unknown> = {}) {
+  const { checked, produced, queueDepth } = fields;
+  const measuredWork =
+    (typeof checked === "number" && checked > 0) ||
+    (typeof produced === "number" && produced > 0) ||
+    typeof queueDepth === "number";
+
   return {
     admissionOutcome: "phase-yielded",
     ...(lastYieldReason === null ? {} : { admissionYieldReason: lastYieldReason }),
     errors: 0,
     gateState: "paused",
     ok: true,
+    ...(measuredWork ? { partial: true } : {}),
     produced: 0,
     reason: "database_admission",
     throttled: true,

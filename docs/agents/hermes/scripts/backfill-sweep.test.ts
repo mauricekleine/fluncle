@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { normalizeRunSummary } from "../../../../apps/web/src/lib/server/run-events";
 
 function stubSource(
   callsFile: string,
@@ -413,7 +414,10 @@ describe("the tick's legs", () => {
 
     const summary = await runBackfillSweep();
 
-    expect((summary["apple-catalogue"] as { error: null | string }).error).toContain("apple boom");
+    expect(summary["apple-catalogue"]).toMatchObject({
+      configured: null,
+      error: expect.stringContaining("apple boom"),
+    });
     expect((summary["apple-music"] as { resolved: number }).resolved).toBe(6);
     expect(summary.ok).toBe(false);
     expect(backfillSweepExitCode(summary as { ok: boolean })).toBe(1);
@@ -707,6 +711,11 @@ describe("the tick's legs", () => {
     const summary = await runBackfillSweep();
 
     expect(summary.repairPendingLegs).toEqual(["deezer"]);
+    expect(normalizeRunSummary(JSON.stringify(summary))).toMatchObject({
+      checked: 190,
+      gateState: "paused",
+      produced: 70,
+    });
     expect(summary).toMatchObject({
       errors: 0,
       gateState: "paused",
@@ -1151,11 +1160,32 @@ exit "$status"
       errors: 0,
       gateState: "paused",
       ok: true,
+      partial: true,
       produced: 1,
       reason: "database_admission",
       throttled: true,
     });
     expect(summary.discogs).toMatchObject({ resolved: 1 });
+  });
+
+  test("a first-phase yield leaves the work counters and configuration unknown", async () => {
+    writeFileSync(join(phaseDir, "yield-at"), "1");
+
+    const summary = await sweep();
+
+    expect(timeline()).not.toContain("worker:discogs:prepare:held");
+    expect(summary).toMatchObject({
+      "apple-catalogue": { configured: null },
+      "apple-music": { configured: null },
+      beatport: { configured: null },
+      "discogs-facts": { configured: null },
+      gateState: "paused",
+      partial: false,
+    });
+    expect(normalizeRunSummary(JSON.stringify(summary))).toMatchObject({
+      checked: null,
+      produced: null,
+    });
   });
 
   test("a yielded decide phase writes nothing, so the next prepare hands the same work out again", async () => {
@@ -1165,7 +1195,13 @@ exit "$status"
 
     expect(timeline()).toContain("discogs-fetch:discogs:free");
     expect(timeline().some((event) => event.startsWith("worker:discogs:decide"))).toBe(false);
-    expect(summary).toMatchObject({ errors: 0, ok: true, reason: "database_admission" });
+    expect(summary).toMatchObject({
+      errors: 0,
+      ok: true,
+      partial: true,
+      produced: 0,
+      reason: "database_admission",
+    });
     expect(summary.deferredLegs).toEqual(["discogs", ...laterLegs]);
   });
 
@@ -1197,6 +1233,7 @@ exit "$status"
       errors: 0,
       gateState: "paused",
       ok: true,
+      partial: true,
       reason: "phase_budget",
       throttled: true,
     });
@@ -1211,6 +1248,7 @@ exit "$status"
     expect(summary).toMatchObject({
       deferredLegs: ["discogs", ...laterLegs],
       ok: true,
+      partial: false,
       reason: "phase_budget",
     });
   });
@@ -1227,6 +1265,7 @@ exit "$status"
     expect(summary).toMatchObject({
       deferredLegs: laterLegs,
       gateState: "paused",
+      partial: true,
       reason: "deadline",
       throttled: true,
     });

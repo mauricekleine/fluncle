@@ -733,7 +733,6 @@ function isReconcilePrePayloadYield(summary: Record<string, unknown> | null): bo
     summary?.gateState === "paused" &&
     summary.admissionOutcome === "phase-yielded" &&
     summary.reason === "database_admission" &&
-    summary.partial === true &&
     summary.windows === 0 &&
     summary.checked === 0 &&
     summary.produced === 0

@@ -148,6 +148,7 @@ esac`,
     const marker = readFileSync(join(markerDirectory, markerName ?? ""), "utf8");
     expect(marker).toContain('"admissionOutcome":"phase-yielded"');
     expect(marker).toContain('"gateState":"paused"');
+    expect(marker).toContain('"partial":true');
     expect(marker).toContain('"produced":0');
 
     expect(markerSignals(marker)).toEqual({
