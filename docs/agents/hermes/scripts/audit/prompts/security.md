@@ -22,4 +22,4 @@ This repo is **open source and world-readable forever, git history included** �
 
 ## Where to look first
 
-`AGENTS.md` (Public Repo + External Effects) · `.gitleaks.toml` · `.github/workflows/gitleaks.yml` · `apps/web/.dev.vars.tpl` · `apps/web/src/lib/server/orpc-auth.ts` · `apps/web/src/lib/server/orpc-auth-coverage.test.ts` · `apps/web/src/lib/server/env.ts` (`adminRole`/`requireAdmin`/`requireOperator`) · `apps/web/src/lib/server/public-auth-boundary.test.ts` · `packages/contracts/src/orpc/**` · `apps/web/src/routes/api/admin/**` (the file-route carve-outs) · `bunfig.toml`.
+`AGENTS.md` (Public Repo + External Effects) · `.gitleaks.toml` · `.github/workflows/gitleaks.yml` · `apps/web/.dev.vars.tpl` · `apps/web/src/lib/server/orpc-auth.ts` · `apps/web/src/lib/server/orpc-auth-coverage.test.ts` · `apps/web/src/lib/server/admin-auth.ts` (`adminRole`/`requireAdmin`/`requireOperator`) · `apps/web/src/lib/server/public-auth-boundary.test.ts` · `packages/contracts/src/orpc/**` · `apps/web/src/routes/api/admin/**` (the file-route carve-outs) · `bunfig.toml`.
