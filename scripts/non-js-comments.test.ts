@@ -184,7 +184,87 @@ const yamlComments = (source: string, path: string): string[] => {
   return found;
 };
 
+const pythonComments = (source: string): number[] => {
+  const result = spawnSync("python3", ["-I", resolve(root, "scripts/python-comments.py")], {
+    encoding: "utf8",
+    input: source,
+  });
+  expect(result.status, result.stderr).toBe(0);
+  return JSON.parse(result.stdout) as number[];
+};
+
+const dockerComments = (source: string): number[] => {
+  let directives = true;
+  const heredocs: string[] = [];
+  const found: number[] = [];
+  for (const [index, line] of source.split("\n").entries()) {
+    if (heredocs.length > 0) {
+      if (line.replace(/^\t+/, "") === heredocs[0]) {
+        heredocs.shift();
+      }
+      continue;
+    }
+    if (directives && /^#\s*(?:syntax|escape|check)=\S/i.test(line)) {
+      continue;
+    }
+    directives = false;
+    if (/^\s*#/.test(line)) {
+      found.push(index + 1);
+      continue;
+    }
+    for (const match of line.matchAll(/<<-?\s*["']?([A-Za-z_][A-Za-z0-9_]*)["']?/g)) {
+      if (match[1]) {
+        heredocs.push(match[1]);
+      }
+    }
+  }
+  return found;
+};
+
 describe("non-JavaScript comments", () => {
+  test("Python comments and docstrings are rejected", () => {
+    expect(
+      pythonComments(
+        '"""module"""\n# note\nclass C:\n  """class"""\n  def f(self):\n    """function"""\n',
+      ),
+    ).toEqual([1, 2, 4, 6]);
+    expect(
+      pythonComments(
+        '#!/usr/bin/env python3\n# coding: utf-8\nx = "# text"  # noqa\n# type: ignore\n# pyright: ignore\n# pragma: no cover\n# fmt: off\n# fmt: on\n',
+      ),
+    ).toEqual([]);
+  });
+
+  test("Docker comments are rejected except top parser directives", () => {
+    expect(
+      dockerComments(
+        '# syntax=docker/dockerfile:1\n# escape=`\n# check=skip=all\nFROM image\n# note\nRUN echo "# text"\n# syntax=late\n',
+      ),
+    ).toEqual([5, 7]);
+  });
+
+  test("Docker heredoc bodies may contain hash lines", () => {
+    expect(dockerComments("RUN <<EOF\n# shell body\nEOF\n# outside\n")).toEqual([4]);
+  });
+
+  test("tracked Python files contain no comments or docstrings", () => {
+    const violations = files
+      .filter((path) => path.endsWith(".py"))
+      .flatMap((path) =>
+        pythonComments(readFileSync(resolve(root, path), "utf8")).map((line) => `${path}:${line}`),
+      );
+    expect(violations).toEqual([]);
+  }, 30_000);
+
+  test("tracked Dockerfiles contain no comments", () => {
+    const violations = files
+      .filter((path) => /^(?:Dockerfile(?:\..*)?|.*\.Dockerfile)$/.test(basename(path)))
+      .flatMap((path) =>
+        dockerComments(readFileSync(resolve(root, path), "utf8")).map((line) => `${path}:${line}`),
+      );
+    expect(violations).toEqual([]);
+  });
+
   test("tracked shell scripts contain only shebangs and shellcheck directives", () => {
     const violations = files
       .filter(isShellFile)
