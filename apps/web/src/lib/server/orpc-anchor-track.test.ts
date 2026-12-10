@@ -32,6 +32,29 @@ describe("oRPC anchor_track (POST /admin/catalogue/anchor)", () => {
     expect(anchorTrackMock).not.toHaveBeenCalled();
   });
 
+  it("returns 413 for a request body over the API limit", async () => {
+    const { handleOrpc } = await import("./orpc");
+    const response = await handleOrpc(
+      req(PATH, "POST", undefined, { candidates: [], trackId: "x".repeat(2 * 1024 * 1024) }),
+    );
+
+    expect(response?.status).toBe(413);
+    expect(anchorTrackMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves a file route's request body available to its handler", async () => {
+    const { handleOrpc } = await import("./orpc");
+    const body = new FormData();
+    body.set("file", new Blob(["audio"]));
+    const request = new Request("https://www.fluncle.com/api/v1/admin/tracks/example/preview", {
+      body,
+      method: "POST",
+    });
+
+    expect(await handleOrpc(request)).toBeNull();
+    expect(((await request.formData()).get("file") as Blob).size).toBe(5);
+  });
+
   it("lets the AGENT token anchor and returns the verdict envelope", async () => {
     anchorTrackMock.mockResolvedValueOnce({ anchored: true, verifiedBy: "isrc" });
 
