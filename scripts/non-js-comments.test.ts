@@ -235,6 +235,10 @@ describe("non-JavaScript comments", () => {
     ).toEqual([]);
   });
 
+  test("Python inline script metadata remains available to uv", () => {
+    expect(pythonComments('# /// script\n# dependencies = ["pytest"]\n# ///\nx = 1\n')).toEqual([]);
+  });
+
   test("Docker comments are rejected except top parser directives", () => {
     expect(
       dockerComments(
