@@ -6,13 +6,11 @@ import { parseSync } from "oxc-parser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CATALOGUE_PUBLIC_ENTITY_COUNT_DB_CONCURRENCY,
-  LOCAL_DB_CONCURRENCY,
   PRIMARY_DB_CONCURRENCY,
   REMOTE_DB_CONCURRENCY,
   TELEMETRY_DB_CONCURRENCY,
   WORKER_DB_ADMISSION_POLL_MAX_MS,
   WORKER_DB_AGGREGATE_CONCURRENCY,
-  WORKER_DB_HEAVY_READ_CONCURRENCY,
   WORKER_DB_LEASE_HOLD_MAX_MS,
   WorkerDatabaseConcurrencyGate,
   workerDatabaseConcurrencyGate,
