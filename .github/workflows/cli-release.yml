@@ -223,7 +223,11 @@ jobs:
           toolchain: stable
 
       - name: Install musl toolchain
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
+          git show "$WORKFLOW_SHA:scripts/quality/ensure-apt-sources.sh" | sudo bash
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools
 
