@@ -847,13 +847,18 @@ function accepts(op: unknown, input: unknown): boolean {
   };
   assert.equal(accepts(recordHealth, health), true, "complete health receipt metadata is accepted");
   assert.equal(
+    accepts(recordHealth, { at: health.at, checks: health.checks }),
+    false,
+    "a snapshot without receipt metadata is rejected",
+  );
+  assert.equal(
     accepts(recordHealth, {
       at: health.at,
       checks: health.checks,
       operationKey: health.operationKey,
     }),
-    true,
-    "the initialization-era operation key remains accepted until contraction",
+    false,
+    "a snapshot with only an operation key is rejected",
   );
   assert.equal(
     accepts(recordHealth, {
@@ -862,7 +867,7 @@ function accepts(op: unknown, input: unknown): boolean {
       producer: health.producer,
     }),
     false,
-    "partial receipt metadata without the compatibility key is rejected",
+    "partial receipt metadata without an operation key is rejected",
   );
   assert.equal(
     accepts(recordHealth, {
@@ -872,7 +877,7 @@ function accepts(op: unknown, input: unknown): boolean {
       producer: health.producer,
     }),
     false,
-    "partial receipt metadata beyond the compatibility shape is rejected",
+    "partial receipt metadata without a digest is rejected",
   );
   assert.equal(
     accepts(recordHealth, { ...health, operationKey: "é".repeat(100) }),
@@ -882,7 +887,13 @@ function accepts(op: unknown, input: unknown): boolean {
 }
 
 {
-  const snapshot = (checks: unknown) => ({ at: "2026-08-26T10:00:00.000Z", checks });
+  const snapshot = (checks: unknown) => ({
+    at: "2026-08-26T10:00:00.000Z",
+    checks,
+    operationKey: "health.snapshot:test:2026-08-26T10:00:00.000Z",
+    producer: "test",
+    requestDigest: "a".repeat(64),
+  });
   const check = (service: string) => ({
     latencyMs: null,
     message: null,

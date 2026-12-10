@@ -39,33 +39,20 @@ export const recordHealth = oc
     tags: ["Admin"],
   })
   .input(
-    z
-      .object({
-        at: z.string().max(64).datetime({ offset: true }),
-        checks: z.array(HealthCheckSchema).max(HEALTH_SNAPSHOT_CHECKS_MAX),
-        operationKey: z
-          .string()
-          .min(1)
-          .max(OPERATION_RECEIPT_KEY_MAX)
-          .regex(OPERATION_RECEIPT_KEY_PATTERN)
-          .optional(),
-        producer: z
-          .string()
-          .max(HEALTH_SNAPSHOT_PRODUCER_MAX)
-          .regex(HEALTH_SNAPSHOT_PRODUCER_PATTERN)
-          .optional(),
-        requestDigest: z.string().regex(OPERATION_RECEIPT_REQUEST_DIGEST_PATTERN).optional(),
-      })
-      .refine((input) => {
-        const values = [input.operationKey, input.producer, input.requestDigest];
-        const supplied = values.filter((value) => value !== undefined).length;
-
-        return (
-          supplied === 0 ||
-          supplied === values.length ||
-          (supplied === 1 && input.operationKey !== undefined)
-        );
-      }, "supply no receipt metadata, the compatibility operationKey, or all receipt fields"),
+    z.object({
+      at: z.string().max(64).datetime({ offset: true }),
+      checks: z.array(HealthCheckSchema).max(HEALTH_SNAPSHOT_CHECKS_MAX),
+      operationKey: z
+        .string()
+        .min(1)
+        .max(OPERATION_RECEIPT_KEY_MAX)
+        .regex(OPERATION_RECEIPT_KEY_PATTERN),
+      producer: z
+        .string()
+        .max(HEALTH_SNAPSHOT_PRODUCER_MAX)
+        .regex(HEALTH_SNAPSHOT_PRODUCER_PATTERN),
+      requestDigest: z.string().regex(OPERATION_RECEIPT_REQUEST_DIGEST_PATTERN),
+    }),
   )
   .output(z.object({ ok: z.literal(true) }));
 

@@ -326,14 +326,14 @@ export const DOMINANT_REGRESSION_INVENTORY = freezeInventory([
   {
     compatibility: {
       description:
-        "The health snapshot receipt cutover is default-off; disabled callers retain the legacy keyless write until contraction.",
+        "The healthcheck producer and the Worker share canonical receipt metadata for the same snapshot.",
       source: {
-        file: "apps/web/src/lib/server/health-receipt-cutover.ts",
-        marker: "HEALTH_SNAPSHOT_RECEIPTS_ENABLED_KEY",
+        file: "apps/web/src/lib/server/orpc/admin-health.ts",
+        marker: "recordHealthSnapshotRequestFor",
       },
       test: {
-        file: "apps/web/src/lib/server/health-receipt-cutover.integration.test.ts",
-        marker: "stays default-off for missing and malformed values",
+        file: "apps/web/src/lib/server/orpc/admin-health.integration.test.ts",
+        marker: "accepts the main caller's canonical receipt metadata without translation",
       },
     },
     finalImplementation: [

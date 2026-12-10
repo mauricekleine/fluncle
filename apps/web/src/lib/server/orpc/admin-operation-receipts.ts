@@ -1,5 +1,4 @@
 import { getDb } from "../db";
-import { getHealthSnapshotReceiptCutoverDisposition } from "../health-receipt-cutover";
 import { logEvent } from "../log";
 import {
   inspectOperationReceipt,
@@ -84,16 +83,7 @@ export function adminOperationReceiptHandlers(os: Implementer) {
             return { ok: true as const, receipt: inspectionSummary(inspection) };
           }
 
-          const cutover = await getHealthSnapshotReceiptCutoverDisposition();
-          if (cutover === "unavailable") {
-            throw new ApiError(
-              "operation_receipt_cutover_unavailable",
-              "The operation receipt cutover could not be reconciled safely.",
-              503,
-            );
-          }
-
-          const outcome = cutover === "enabled" ? "safely-retryable" : "cutover-disabled";
+          const outcome = "safely-retryable" as const;
           logEvent("info", "operation-receipt.reconciled", {
             operationId: input.operationId,
             outcome,

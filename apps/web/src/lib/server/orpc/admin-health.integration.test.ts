@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("cloudflare:workers", () => ({ env: {}, waitUntil: () => undefined }));
-import { HEALTH_SNAPSHOT_RECEIPTS_ENABLED_KEY } from "../health-receipt-cutover";
 import { createIntegrationDb } from "../integration-db";
 import {
   healthSnapshotOperationKey,
@@ -39,14 +38,6 @@ afterEach(async () => {
   await rm(directory, { force: true, recursive: true });
 });
 
-async function enableReceipts(): Promise<void> {
-  await db.execute({
-    args: [HEALTH_SNAPSHOT_RECEIPTS_ENABLED_KEY, "true"],
-    sql: `insert into settings (key, value) values (?, ?)
-      on conflict(key) do update set value = excluded.value`,
-  });
-}
-
 async function receiptInput() {
   return {
     at: OFFSET_AT,
@@ -57,53 +48,8 @@ async function receiptInput() {
   };
 }
 
-describe("admin health receipt cutover", () => {
-  it("rejects keyless writes while the cutover is enabled", async () => {
-    await enableReceipts();
-
-    const failure = recordHealthSnapshotRequestFor(db, { at: OFFSET_AT, checks: [CHECK] });
-    await expect(failure).rejects.toMatchObject({
-      code: "operation_receipt_required",
-      status: 400,
-    });
-    await expect(rowCount("service_status")).resolves.toBe(0);
-  });
-
-  it("preserves keyless, initialization-key, and receipt-shaped writes while default-off", async () => {
-    await recordHealthSnapshotRequestFor(db, { at: OFFSET_AT, checks: [CHECK] });
-    await recordHealthSnapshotRequestFor(db, {
-      at: OFFSET_AT,
-      checks: [CHECK],
-      operationKey: `health.snapshot:${UTC_AT}`,
-    });
-    await recordHealthSnapshotRequestFor(db, await receiptInput());
-
-    await expect(rowCount("operation_receipts")).resolves.toBe(0);
-    const status = await db.execute(
-      "select service, message, checked_at from service_status where service = 'web'",
-    );
-    expect(status.rows[0]).toMatchObject({
-      checked_at: UTC_AT,
-      message: "ready now",
-      service: "web",
-    });
-  });
-
-  it("requires the full receipt shape from initialization-era callers after flag-on", async () => {
-    await enableReceipts();
-
-    await expect(
-      recordHealthSnapshotRequestFor(db, {
-        at: OFFSET_AT,
-        checks: [CHECK],
-        operationKey: `health.snapshot:${UTC_AT}`,
-      }),
-    ).rejects.toMatchObject({ code: "operation_receipt_required", status: 400 });
-    await expect(rowCount("service_status")).resolves.toBe(0);
-  });
-
+describe("admin health receipts", () => {
   it("verifies canonical key and digest before executing the receipt-backed effect", async () => {
-    await enableReceipts();
     const input = await receiptInput();
     await recordHealthSnapshotRequestFor(db, input);
 
@@ -123,7 +69,6 @@ describe("admin health receipt cutover", () => {
   });
 
   it("accepts the main caller's canonical receipt metadata without translation", async () => {
-    await enableReceipts();
     const caller = await healthSnapshotReceiptMetadata(OFFSET_AT, [
       { ...CHECK, transitioned: true },
     ]);
@@ -145,7 +90,7 @@ describe("admin health receipt cutover", () => {
   });
 });
 
-async function rowCount(table: "operation_receipts" | "service_status"): Promise<number> {
+async function rowCount(table: "operation_receipts"): Promise<number> {
   const result = await db.execute(`select count(*) as count from ${table}`);
   return Number(result.rows[0]?.count ?? 0);
 }
