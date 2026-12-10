@@ -97,31 +97,41 @@ async function readError(response: Response): Promise<string> {
   return body?.message ?? body?.name ?? `${response.status} ${response.statusText}`;
 }
 
+async function subscriptionError(response: Response): Promise<never> {
+  if (response.status === 429) {
+    throw new ApiError("rate_limited", "Try again in a minute.", 503);
+  }
+  throw new ApiError("subscribe_failed", `Could not subscribe (${await readError(response)})`, 502);
+}
+
+async function readSubscription(response: Response): Promise<void> {
+  if (!response.ok && response.status !== 409 && response.status !== 422) {
+    await subscriptionError(response);
+  }
+}
+
 export async function addContactToSegment(email: string): Promise<void> {
   const segmentId = await readEnv("RESEND_SEGMENT_ID");
-
-  const readSubscription = async (response: Response): Promise<void> => {
-    if (!response.ok && response.status !== 409 && response.status !== 422) {
-      if (response.status === 429) {
-        throw new ApiError("rate_limited", "Try again in a minute.", 503);
-      }
-      throw new ApiError(
-        "subscribe_failed",
-        `Could not subscribe (${await readError(response)})`,
-        502,
-      );
+  const contactPath = `/contacts/${encodeURIComponent(email)}`;
+  const contact = await resendFetch(contactPath, { method: "GET" }, async (response) => {
+    if (response.status === 404) {
+      return undefined;
     }
-  };
+    if (!response.ok) {
+      return subscriptionError(response);
+    }
+    return (await response.json()) as { unsubscribed: boolean };
+  });
+
+  if (contact?.unsubscribed) {
+    return;
+  }
+  if (!contact) {
+    await resendFetch("/contacts", { body: { email }, method: "POST" }, readSubscription);
+  }
+
   await resendFetch(
-    "/contacts",
-    {
-      body: { email, unsubscribed: false },
-      method: "POST",
-    },
-    readSubscription,
-  );
-  await resendFetch(
-    `/contacts/${encodeURIComponent(email)}/segments/${encodeURIComponent(segmentId)}`,
+    `${contactPath}/segments/${encodeURIComponent(segmentId)}`,
     { method: "POST" },
     readSubscription,
   );

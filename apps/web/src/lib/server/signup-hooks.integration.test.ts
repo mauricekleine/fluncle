@@ -1,4 +1,5 @@
 import { type Client } from "@libsql/client";
+import { createEmailVerificationToken } from "better-auth/api";
 import { drizzle } from "drizzle-orm/libsql";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "../../db/schema";
@@ -6,6 +7,8 @@ import { createIntegrationDb } from "./integration-db";
 import { createIntegrationAuth } from "./integration-auth";
 
 let db: Client;
+
+const AUTH_SECRET = "test-crew-number-secret-please-change";
 
 const addContactToSegment = vi.fn<(email: string) => Promise<void>>();
 const notifyDiscordSignup = vi.fn<({ crewNumber }: { crewNumber?: number }) => Promise<void>>();
@@ -50,7 +53,7 @@ async function crewNumberOfEmail(email: string): Promise<number | null> {
 }
 
 beforeAll(async () => {
-  process.env.BETTER_AUTH_SECRET = "test-crew-number-secret-please-change";
+  process.env.BETTER_AUTH_SECRET = AUTH_SECRET;
   process.env.BETTER_AUTH_URL = "http://localhost:3000";
   db = await createIntegrationDb();
 });
@@ -71,7 +74,7 @@ afterAll(() => {
 });
 
 describe("sign-up hooks", () => {
-  it("stamps a crew number and auto-subscribes on email/password sign-up", async () => {
+  it("stamps a crew number on sign-up and subscribes only after verification", async () => {
     const auth = buildAuth();
 
     await auth.api.signUpEmail({
@@ -79,24 +82,32 @@ describe("sign-up hooks", () => {
     });
 
     expect(await crewNumberOfEmail("newjunglist@example.com")).toBeGreaterThanOrEqual(1);
-    expect(addContactToSegment).toHaveBeenCalledWith("newjunglist@example.com");
+    expect(addContactToSegment).not.toHaveBeenCalled();
     expect(notifyDiscordSignup).toHaveBeenCalledWith({
       crewNumber: await crewNumberOfEmail("newjunglist@example.com"),
     });
+
+    const token = await createEmailVerificationToken(AUTH_SECRET, "newjunglist@example.com");
+    await auth.api.verifyEmail({ query: { token } });
+
+    expect(addContactToSegment).toHaveBeenCalledExactlyOnceWith("newjunglist@example.com");
   });
 
-  it("never fails the sign-up when the newsletter subscribe faults", async () => {
+  it("keeps email verification successful when the newsletter subscription fails", async () => {
     addContactToSegment.mockRejectedValueOnce(new Error("resend exploded"));
 
     const auth = buildAuth();
 
-    await expect(
-      auth.api.signUpEmail({
-        body: { email: "resilient@example.com", name: "Resilient", password: "amenbreak99" },
-      }),
-    ).resolves.toBeDefined();
+    await auth.api.signUpEmail({
+      body: { email: "resilient@example.com", name: "Resilient", password: "amenbreak99" },
+    });
+    const token = await createEmailVerificationToken(AUTH_SECRET, "resilient@example.com");
 
-    expect(await crewNumberOfEmail("resilient@example.com")).toBeGreaterThanOrEqual(1);
+    await expect(auth.api.verifyEmail({ query: { token } })).resolves.toMatchObject({
+      status: true,
+    });
+
+    expect(addContactToSegment).toHaveBeenCalledExactlyOnceWith("resilient@example.com");
   });
 
   it("never fails the sign-up when the Discord alert faults", async () => {
@@ -111,6 +122,6 @@ describe("sign-up hooks", () => {
     ).resolves.toBeDefined();
 
     expect(await crewNumberOfEmail("quiet@example.com")).toBeGreaterThanOrEqual(1);
-    expect(addContactToSegment).toHaveBeenCalledWith("quiet@example.com");
+    expect(addContactToSegment).not.toHaveBeenCalled();
   });
 });

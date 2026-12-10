@@ -138,10 +138,12 @@ describe("magic-link sign-in", () => {
       body: { email: "dave@example.com", name: "Dave", password: "amenbreak-1994" },
     });
 
+    expect(addContactToSegment).not.toHaveBeenCalled();
     await requestLink(auth, { callbackURL: "/account", email: "dave@example.com" });
     const verified = await openLink(auth, sentUrl());
 
     expect(verified.status).toBe(302);
+    expect(addContactToSegment).toHaveBeenCalledExactlyOnceWith("dave@example.com");
 
     const count = await db.execute({
       args: ["dave@example.com"],

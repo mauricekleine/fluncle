@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readJson } from "./orpc-test-helpers";
-import { warmOrpcRouter } from "./orpc-test-kit";
+import { req, warmOrpcRouter } from "./orpc-test-kit";
 
 const backfillDiscogsIds = vi.fn();
 const backfillLastfmLoves = vi.fn();
@@ -70,6 +70,50 @@ describe("oRPC backfill_discogs (POST /admin/backfill/discogs)", () => {
 
     expect(response?.status).toBe(200);
     expect(backfillDiscogsIds).toHaveBeenCalled();
+  });
+
+  it("preserves the larger evidence budget for an authenticated backfill", async () => {
+    backfillDiscogsIds.mockResolvedValueOnce({
+      dryRun: false,
+      nextCursor: null,
+      rateLimited: false,
+      rateLimitedBy: null,
+      resolved: [],
+      resolvedCount: 0,
+      skipped: [],
+      skippedCount: 0,
+      unresolved: [],
+      unresolvedCount: 0,
+    });
+    const body = {
+      discogsCandidates: [
+        {
+          releases: Array.from({ length: 12 }, (_, index) => ({
+            artists: [],
+            formats: [],
+            id: index + 1,
+            labels: [],
+            styles: [],
+            tracklist: Array.from({ length: 500 }, () => ({ title: "Title ".repeat(20) })),
+          })),
+          trackId: "mb_test",
+        },
+      ],
+    };
+
+    const { handleOrpc } = await import("./orpc");
+    const denied = await handleOrpc(req("/admin/backfill/discogs", "POST", undefined, body));
+    expect(denied?.status).toBe(413);
+    expect(backfillDiscogsIds).not.toHaveBeenCalled();
+
+    const accepted = await handleOrpc(
+      req("/admin/backfill/discogs?limit=10", "POST", AGENT_TOKEN, body),
+    );
+    expect(accepted?.status).toBe(200);
+    expect(backfillDiscogsIds).toHaveBeenCalledExactlyOnceWith(10, false, undefined, {
+      boxFetch: false,
+      discogsCandidates: body.discogsCandidates,
+    });
   });
 
   it("runs a pass for the operator and returns the live envelope", async () => {

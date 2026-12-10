@@ -1,6 +1,6 @@
 import { ORPCError, os } from "@orpc/server";
 import { requireAccountMutation } from "./account-data";
-import { type AdminRole, adminRole, requireAdminMutationOrigin } from "./admin-auth";
+import { type AdminRole, requireAdminMutationOrigin, resolveAdminCredential } from "./admin-auth";
 import { type PublicUser, requirePublicUser } from "./public-auth";
 
 import { type OrpcContext } from "./orpc-context";
@@ -12,19 +12,19 @@ export type AdminContext = OrpcContext & {
 export const base = os.$context<OrpcContext>();
 
 export const adminAuth = base.middleware(async ({ context, next }) => {
-  const role = await adminRole(context.request);
+  const credential = await resolveAdminCredential(context.request);
 
-  if (!role) {
+  if (!credential) {
     throw new ORPCError("UNAUTHORIZED", { message: "Missing or invalid admin token" });
   }
 
-  const crossOrigin = requireAdminMutationOrigin(context.request);
+  const crossOrigin = requireAdminMutationOrigin(context.request, credential.carrier);
 
   if (crossOrigin) {
     await liftResponseToFault(crossOrigin);
   }
 
-  return next({ context: { role } });
+  return next({ context: { role: credential.role } });
 });
 
 export const adminProcedure = base.use(adminAuth);

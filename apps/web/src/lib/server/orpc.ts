@@ -1,13 +1,15 @@
-import { AnchorCandidateSchema, contract, HealthDatabaseDownSchema } from "@fluncle/contracts/orpc";
+import { contract, HealthDatabaseDownSchema } from "@fluncle/contracts/orpc";
 import { OpenAPIGenerator } from "@orpc/openapi";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
+import { StandardOpenAPIMatcher } from "@orpc/openapi/standard";
 import { implement, ORPCError } from "@orpc/server";
+import { BodyLimitPlugin, type FetchHandlerOptions } from "@orpc/server/fetch";
 import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
 import { type OrpcContext } from "./orpc-context";
 import { applyPublicCors, buildPublicCorsMatcher, corsPreflightResponse } from "./orpc-cors";
 import { dueWorkMaintenancePendingMiddleware } from "./orpc-backpressure";
 import { isApiFaultData } from "./orpc/_shared";
-import { logEvent } from "./log";
+import { requireAdmin } from "./admin-auth";
 import { adminAlbumsHandlers } from "./orpc/admin-albums";
 import { adminArtifactsHandlers } from "./orpc/admin-artifacts";
 import { adminArtistRulesHandlers } from "./orpc/admin-artist-rules";
@@ -180,7 +182,51 @@ function encodeErrorBody(error: ORPCError<string, unknown>) {
   };
 }
 
+const KiB = 1024;
+const MiB = KiB * KiB;
+
+function bodyLimit(maxBodySize: number) {
+  const options: FetchHandlerOptions<OrpcContext> = {};
+  new BodyLimitPlugin<OrpcContext>({ maxBodySize }).initRuntimeAdapter(options);
+  const [limit] = options.adapterInterceptors ?? [];
+  if (!limit) {
+    throw new Error("Missing oRPC body limit interceptor");
+  }
+  return limit;
+}
+
+const defaultBodyLimit = bodyLimit(512 * KiB);
+const largeBodyLimits = new Map([
+  ["backfill_discogs", bodyLimit(8 * MiB)],
+  ["backfill_discogs_facts", bodyLimit(8 * MiB)],
+  ["backfill_label_images", bodyLimit(32 * MiB)],
+  ["commit_anchor_batch", bodyLimit(MiB)],
+  ["commit_crawl_nodes", bodyLimit(9 * MiB)],
+  ["crawl_catalogue", bodyLimit(9 * MiB)],
+  ["submit_indexnow", bodyLimit(2 * MiB)],
+]);
+const requestMatcher = new StandardOpenAPIMatcher();
+requestMatcher.init(router);
+
 const handler = new OpenAPIHandler(router, {
+  adapterInterceptors: [
+    async (options) => {
+      const { request } = options;
+      if (!request.body) {
+        return options.next();
+      }
+
+      const path = new URL(request.url).pathname.slice(API_PREFIX.length);
+      const match = await requestMatcher.match(request.method, `/${path.replace(/^\/|\/$/g, "")}`);
+      if (!match) {
+        return { matched: false, response: undefined };
+      }
+
+      const largeLimit = largeBodyLimits.get(match.path[0] ?? "");
+      const limit = largeLimit && !(await requireAdmin(request)) ? largeLimit : defaultBodyLimit;
+      return limit(options);
+    },
+  ],
   customErrorResponseBodyEncoder: encodeErrorBody,
 });
 
@@ -212,9 +258,6 @@ export async function handleOrpc(request: Request): Promise<Response | null> {
   }
 
   const suffix = url.pathname.slice(API_PREFIX.length);
-  const anchorValidationRequest =
-    suffix === "/admin/catalogue/anchor" && request.method === "POST" ? request.clone() : null;
-
   const preflight = corsPreflightResponse(request, suffix, isPublicCorsPath);
 
   if (preflight) {
@@ -228,44 +271,6 @@ export async function handleOrpc(request: Request): Promise<Response | null> {
 
   if (!matched) {
     return null;
-  }
-
-  if (anchorValidationRequest && response.status === 400) {
-    try {
-      const input: unknown = await anchorValidationRequest.json();
-      const candidates =
-        typeof input === "object" && input !== null && "candidates" in input
-          ? input.candidates
-          : undefined;
-      const fields = new Set<string>();
-      if (Array.isArray(candidates)) {
-        if (candidates.length > 100) {
-          fields.add("candidates");
-        }
-        for (const candidate of candidates.slice(0, 100)) {
-          const parsed = AnchorCandidateSchema.safeParse(candidate);
-          if (!parsed.success) {
-            for (const issue of parsed.error.issues) {
-              fields.add(`candidates.${issue.path.map(String).join(".")}`);
-            }
-          }
-        }
-      } else {
-        fields.add("candidates");
-      }
-      if (
-        typeof input !== "object" ||
-        input === null ||
-        !("trackId" in input) ||
-        typeof input.trackId !== "string" ||
-        input.trackId.length === 0
-      ) {
-        fields.add("trackId");
-      }
-      logEvent("warn", "anchor.validation-failed", { fields: [...fields].sort() });
-    } catch {
-      logEvent("warn", "anchor.validation-failed", { fields: ["body"] });
-    }
   }
 
   if (isNoStoreSuffix(suffix)) {
