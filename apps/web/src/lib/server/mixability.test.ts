@@ -23,7 +23,7 @@ import {
   tasteSubScore,
   transitionsAlong,
 } from "./mixability";
-import { parseKey, toCamelot } from "../key-camelot";
+import { parseKey, toCamelot } from "@fluncle/contracts/util/key-camelot";
 
 function track(input: Partial<MixTrack>): MixTrack {
   return {

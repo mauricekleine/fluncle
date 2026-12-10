@@ -11,7 +11,7 @@ import { Textarea } from "@fluncle/ui/components/textarea";
 import { ensureAdmin } from "@/lib/admin-guard";
 import { AdminShell } from "@/components/admin/admin-shell";
 import { ObjectGlyph, ObjectLead, ObjectList, ObjectRow } from "@/components/admin/object-row";
-import { isLogId } from "@/lib/log-id";
+import { isLogId } from "@fluncle/contracts/log-id";
 import { mixReasonLabel } from "@/lib/mix-set";
 
 export const Route = createFileRoute("/admin/mixable-order")({

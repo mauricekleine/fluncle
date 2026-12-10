@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseKey } from "./key-camelot";
+import { parseKey } from "@fluncle/contracts/util/key-camelot";
 import {
   isBareToken,
   keySpellings,

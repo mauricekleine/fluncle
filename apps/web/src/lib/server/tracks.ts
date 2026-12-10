@@ -44,7 +44,7 @@ import {
   vectorFallbackCandidateLimitSql,
 } from "./vector-fallback";
 import { MIX_RAIL_DEADLINE_MS, MIX_RAIL_SCAN_DEADLINE_MS } from "../vector-budget";
-import { isLogId } from "../log-id";
+import { isLogId } from "@fluncle/contracts/log-id";
 import { dedupeByRecordingIdentity } from "./track-match";
 import { FINDING_TRACK_OR_LOG_ID_CTE, TRACK_OR_LOG_ID_CTE } from "./track-id-resolver";
 import {
@@ -64,7 +64,12 @@ import {
   tasteSubScore,
   toMixTrack,
 } from "./mixability";
-import { type Camelot, keyToCamelotCode, parseKey, toCamelot } from "../key-camelot";
+import {
+  type Camelot,
+  keyToCamelotCode,
+  parseKey,
+  toCamelot,
+} from "@fluncle/contracts/util/key-camelot";
 import { extractYoutubeChannelId } from "./youtube";
 import { catalogueTrackPublicWhere, publicTrackWhere } from "../../db/public-track-visibility";
 

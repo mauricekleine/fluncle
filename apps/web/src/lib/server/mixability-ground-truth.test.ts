@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import groundTruth from "./__fixtures__/mixability-ground-truth.json";
-import { parseKey, toCamelot } from "../key-camelot";
+import { parseKey, toCamelot } from "@fluncle/contracts/util/key-camelot";
 import { harmonicScore } from "./mixability";
 
 type Row = { bpm: number | null; i: number; key: string | null; logId: string };

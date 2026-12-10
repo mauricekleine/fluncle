@@ -30,7 +30,7 @@ import { setEnvProfile } from "./env";
 import { spotifyPlaylistUrl, telegramUrl } from "./links";
 import { maybePrintLiveCallout } from "./live";
 import { printJson, routeConsoleThroughBlockingWrites, toJsonFailure } from "./output";
-import { formatError } from "./retry";
+import { formatError } from "@fluncle/contracts/util";
 
 type GlobalOptions = {
   env?: string;

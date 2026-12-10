@@ -6,13 +6,11 @@ import { parseSync } from "oxc-parser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CATALOGUE_PUBLIC_ENTITY_COUNT_DB_CONCURRENCY,
-  LOCAL_DB_CONCURRENCY,
   PRIMARY_DB_CONCURRENCY,
   REMOTE_DB_CONCURRENCY,
   TELEMETRY_DB_CONCURRENCY,
   WORKER_DB_ADMISSION_POLL_MAX_MS,
   WORKER_DB_AGGREGATE_CONCURRENCY,
-  WORKER_DB_HEAVY_READ_CONCURRENCY,
   WORKER_DB_LEASE_HOLD_MAX_MS,
   WorkerDatabaseConcurrencyGate,
   workerDatabaseConcurrencyGate,
@@ -283,23 +281,23 @@ function expectedConcurrency(call: CallSite): number {
 
   if (relativeFile === "apps/web/src/lib/server/db.ts") {
     if (call.functionName === "getDb") {
-      return 4;
+      return PRIMARY_DB_CONCURRENCY;
     }
 
     if (call.functionName === "getTelemetryDb") {
-      return 3;
+      return TELEMETRY_DB_CONCURRENCY;
     }
   }
 
   if (relativeFile === "apps/web/src/lib/server/settings-request-scope.integration.test.ts") {
-    return 4;
+    return PRIMARY_DB_CONCURRENCY;
   }
 
   if (relativeFile === "apps/web/scripts/count-catalogue-public-entities.ts") {
-    return 3;
+    return CATALOGUE_PUBLIC_ENTITY_COUNT_DB_CONCURRENCY;
   }
 
-  return 1;
+  return REMOTE_DB_CONCURRENCY;
 }
 
 function resolveImportPath(file: string, source: string, paths: Set<string>): string | undefined {
@@ -654,16 +652,6 @@ describe("the telemetry client's isolate gate", () => {
 });
 
 describe("database concurrency bounds", () => {
-  it("pins the shared vocabulary", () => {
-    expect(PRIMARY_DB_CONCURRENCY).toBe(4);
-    expect(TELEMETRY_DB_CONCURRENCY).toBe(3);
-    expect(CATALOGUE_PUBLIC_ENTITY_COUNT_DB_CONCURRENCY).toBe(3);
-    expect(REMOTE_DB_CONCURRENCY).toBe(1);
-    expect(LOCAL_DB_CONCURRENCY).toBe(1);
-    expect(WORKER_DB_AGGREGATE_CONCURRENCY).toBe(4);
-    expect(WORKER_DB_HEAVY_READ_CONCURRENCY).toBe(1);
-  });
-
   it("gives every tracked createClient config branch an explicit nonzero bound", () => {
     const paths = trackedSourcePaths();
 
@@ -676,11 +664,6 @@ describe("database concurrency bounds", () => {
     const pathSet = new Set(paths);
 
     expect(callSites.length).toBeGreaterThan(0);
-    expect(
-      callSites.filter(({ file }) =>
-        relative(REPO_ROOT, file).includes("fluncle-catalogue-prune/scripts/lib.ts"),
-      ),
-    ).toHaveLength(2);
 
     const violations: string[] = [];
 

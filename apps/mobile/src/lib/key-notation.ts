@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useState } from "react";
-import { keyToCamelotCode } from "@/lib/key-camelot";
+import { keyToCamelotCode } from "@fluncle/contracts/util/key-camelot";
 import { type MeFetch } from "@/lib/me-fetch";
 
 export type KeyNotation = "camelot" | "scales";

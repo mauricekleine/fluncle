@@ -1,4 +1,4 @@
-import { isMixtapeLogId } from "../log-id";
+import { isMixtapeLogId } from "@fluncle/contracts/log-id";
 import { getMixtapeByLogId } from "./mixtapes";
 import { getTrackByIdOrLogId } from "./tracks";
 

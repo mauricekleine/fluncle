@@ -2,7 +2,7 @@
 
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { parseKey, toCamelot } from "../src/lib/key-camelot";
+import { parseKey, toCamelot } from "@fluncle/contracts/util/key-camelot";
 import { harmonicScore, type MixTrack, scoreMix } from "../src/lib/server/mixability";
 
 const TRACKLIST = resolve(

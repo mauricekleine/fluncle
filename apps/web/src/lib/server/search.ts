@@ -3,7 +3,7 @@ import { slugify } from "@fluncle/contracts/util/galaxy-slug";
 import { publicTrackWhere } from "../../db/public-track-visibility";
 import { isSonarSonicEnabled } from "./sonar-config";
 import { searchSonarCombinedPublicTracks } from "./sonar-public-catalogue";
-import { parseKey } from "../key-camelot";
+import { parseKey } from "@fluncle/contracts/util/key-camelot";
 import { mixtapeCoverUrl } from "../mixtapes";
 import {
   isBareToken,

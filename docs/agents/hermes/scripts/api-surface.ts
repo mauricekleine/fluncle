@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 export const REPO_ROOT = join(import.meta.dir, "..", "..", "..", "..");
@@ -21,10 +21,6 @@ export function apiPrefix(): string {
 
 export const RUN_EVENT_ENDPOINT = "/api/v1/admin/telemetry/runs";
 
-export const PENDING_WORKSPACE_PATHS = new Map<string, string>([
-  [RUN_EVENT_ENDPOINT, "PR #1006 — the record_run contract (admin-telemetry.ts)"],
-]);
-
 export const LEDGER_GATE_STATES = [
   "active",
   "admission-skipped",
@@ -37,11 +33,7 @@ export const LEDGER_GATE_STATES = [
 
 const RUN_EVENTS_MODULE = join(REPO_ROOT, "apps/web/src/lib/server/run-events.ts");
 
-function workspaceStringSet(name: string): null | string[] {
-  if (!existsSync(RUN_EVENTS_MODULE)) {
-    return null;
-  }
-
+function workspaceStringSet(name: string): string[] {
   const match = new RegExp(`const ${name} = new Set<string>\\(\\[([^\\]]*)\\]\\)`).exec(
     readFileSync(RUN_EVENTS_MODULE, "utf8"),
   );
@@ -53,11 +45,11 @@ function workspaceStringSet(name: string): null | string[] {
   return [...match[1].matchAll(/"([^"]+)"/g)].map(([, state]) => state ?? "").sort();
 }
 
-export function workspaceGateStates(): null | string[] {
+export function workspaceGateStates(): string[] {
   return workspaceStringSet("GATE_STATES");
 }
 
-export function workspaceNeverLookedGateStates(): null | string[] {
+export function workspaceNeverLookedGateStates(): string[] {
   return workspaceStringSet("GATE_STATES_THAT_NEVER_LOOKED");
 }
 
@@ -157,7 +149,6 @@ export function fileRoutePaths(): Set<string> {
 export type ResolvedApiPath =
   | { kind: "contract"; source: string }
   | { kind: "file-route"; source: string }
-  | { kind: "pending"; source: string }
   | { kind: "unresolved"; source: null };
 
 function handlerServedPaths(): Set<string> {
@@ -184,11 +175,7 @@ export function resolveApiPath(literal: string): ResolvedApiPath {
     return { kind: "file-route", source: "apps/web/src/lib/server/orpc.ts (HEALTH_SUFFIX)" };
   }
 
-  const pending = PENDING_WORKSPACE_PATHS.get(literal);
-
-  return pending === undefined
-    ? { kind: "unresolved", source: null }
-    : { kind: "pending", source: pending };
+  return { kind: "unresolved", source: null };
 }
 
 export type BoxScriptApiPath = { file: string; line: number; literal: string };

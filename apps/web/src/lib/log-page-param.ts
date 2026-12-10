@@ -1,4 +1,4 @@
-import { isLogId, isMixtapeLogId } from "./log-id";
+import { isLogId, isMixtapeLogId } from "@fluncle/contracts/log-id";
 
 const SPOTIFY_TRACK_ID_PATTERN = /^[0-9A-Za-z]{22}$/;
 
