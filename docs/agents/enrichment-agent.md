@@ -10,7 +10,7 @@ It is meant to run **anywhere**: the enrichment cron runs on the Hermes box, and
 
 - `bun` (runs the analysis script) and `ffmpeg` (decodes the audio — the captured full song, or a preview when there is none);
 - the `fluncle` CLI installed and, for the write step, authenticated (`FLUNCLE_API_TOKEN`); reads are public;
-- network access (the Fluncle API; Deezer/iTunes only for the preview fallback). The on-box sweep additionally holds read-only R2 credentials for the private `fluncle-source-audio` bucket, so it can fetch the captured full song.
+- network access (the Fluncle API; Deezer/iTunes only for the preview fallback; AcousticBrainz for the ISRC-keyed BPM fallback). The on-box sweep additionally holds read-only R2 credentials for the private `fluncle-source-audio` bucket, so it can fetch the captured full song.
 
 It does **not** need a checkout of this repo. The enrichment skill is self-contained.
 

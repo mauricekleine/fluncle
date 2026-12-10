@@ -139,7 +139,7 @@ Fresh feeds use release dates, including the first day represented by a month- o
 | `discovery.oembed`          | `/oembed`                              | `application/json+oembed`  | the oEmbed 1.0 provider — a pasted /log link unfurls as a rich finding card (frames `/embed/<logId>`), a /artist, /label, /album, or /mixtapes link as a link card | tertiary  |
 | `discovery.cli-installer`   | `/cli/latest.sh`                       | `text/x-shellscript`       | the one-line CLI installer — picks the right `fluncle` binary for the machine off the latest GitHub release and drops it in place                                  | tertiary  |
 
-`apps/web/public/llms.txt` is the body source imported by `handleAgentDiscovery`. Because Cloudflare serves static assets before Worker routes, `assets.run_worker_first` sends `/llms.txt` through that handler.
+`apps/web/public/llms.txt` is the body source imported by `handleAgentDiscovery`. Because Cloudflare serves static assets before Worker routes, `worker.assets.runWorkerFirst` in `apps/web/cloudflare.config.ts` sends `/llms.txt` through that handler.
 
 ### MCP — the Model Context Protocol server
 

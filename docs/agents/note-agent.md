@@ -95,7 +95,7 @@ Both dials are **bounded on read as well as on write** (`minPhraseWords` 2–20,
 
 ## The voice gate (a hard ship requirement)
 
-The note is a live, **public**, **written** Fluncle voice surface — it lands straight on `/log`. Its gate is the same defence-in-depth shape as the spoken observation's, sharing one banned-word source of truth (`scanObservationScript` in `observation.ts`):
+The note is a live, **public**, **written** Fluncle voice surface — it lands straight on `/log`. Its gate is the same defence-in-depth shape as the spoken observation's, sharing one banned-word source of truth (`scanObservationScript` in `voice-check.ts`):
 
 1. **Author through `copywriting-fluncle`** in the finding-note register (VOICE.md): dry confidence (the music brags, the copy doesn't), lead with the body, the Garnish Rule allows cosmos trim, say "I" never "we"-as-company.
 2. **The mechanical scan** (the Worker re-runs it, defence in depth — `gateNoteText` in `note.ts`): **zero** banned identity words (`signal`, `transmission`, …), zero `!` (the Dry Rule), no earthly geography (the cosmos replaces the map), no "we"-as-company. A violation hard-fails the store before the note is shown. The length is bounded to the public `NOTE_MAX_LENGTH` (280) budget — the same cap an operator-typed note is held to — with a short floor so a one-word stub doesn't land.
