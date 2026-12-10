@@ -173,16 +173,24 @@ jobs:
         if: matrix.leg == 'packages' && (steps.classify.outputs.turbo == 'true')
         run: node scripts/quality/measure.mjs --lane packages --metrics "$RUNNER_TEMP/quality-metrics.jsonl" -- node scripts/quality/run-lane.mjs --plan "$RUNNER_TEMP/quality-plan.json" --lane packages
 
-      - name: Setup uv for label-triage Python tests
-        if: matrix.leg == 'scripts' && (steps.classify.outputs.label_triage_python == 'true')
+      - name: Setup uv for Python tests
+        if: matrix.leg == 'scripts' && (steps.classify.outputs.python == 'true')
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
           version: "0.13.5"
 
-      - name: Run label-triage Python tests
-        if: matrix.leg == 'scripts' && (steps.classify.outputs.label_triage_python == 'true')
-        run: node scripts/quality/measure.mjs --lane label-triage-python --metrics "$RUNNER_TEMP/quality-metrics.jsonl" -- node scripts/quality/run-lane.mjs --plan "$RUNNER_TEMP/quality-plan.json" --lane label-triage-python
+      - name: Run Python tests
+        if: matrix.leg == 'scripts' && (steps.classify.outputs.python == 'true')
+        run: node scripts/quality/measure.mjs --lane python --metrics "$RUNNER_TEMP/quality-metrics.jsonl" -- node scripts/quality/run-lane.mjs --plan "$RUNNER_TEMP/quality-plan.json" --lane python
+
+      - name: Install ffmpeg for the script test fixtures
+        if: matrix.leg == 'scripts' && (steps.classify.outputs.scripts == 'true')
+        run: |
+          if ! ffmpeg -version >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
 
       - name: Run standalone script tests
         if: matrix.leg == 'scripts' && (steps.classify.outputs.scripts == 'true')

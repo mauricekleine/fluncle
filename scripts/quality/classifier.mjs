@@ -42,6 +42,12 @@ const FULL_DIRECTORIES = [".superset/", "patches/", "tools/"];
 const WORKTREE_SETUP_FILES = new Set([".config/wt.toml", ".worktreeinclude"]);
 const WORKFLOW_DIRECTORIES = [".github/"];
 const SCRIPT_DIRECTORIES = ["scripts/", ".husky/", ".claude/hooks/", ".codex/hooks/"];
+const PYTHON_DIRECTORIES = [
+  "packages/skills",
+  ".agents/skills",
+  "packages/live",
+  "scripts/discovery",
+];
 const QUALITY_HARNESS_DIRECTORIES = ["scripts/quality/"];
 const WEB_HERMES_MODULES = new Set(
   [
@@ -181,6 +187,14 @@ function isStandaloneScript(path) {
   );
 }
 
+function selectsPythonTests(path) {
+  return (
+    (path.endsWith(".py") && PYTHON_DIRECTORIES.some((directory) => isWithin(path, directory))) ||
+    isWithin(path, "packages/skills/fluncle-label-triage/scripts") ||
+    isWithin(path, ".agents/skills/fluncle-label-triage/scripts")
+  );
+}
+
 function classifyPath(
   path,
   { changedPackageNames, lanes, packages, reasons, release, unknownFiles },
@@ -212,12 +226,8 @@ function classifyPath(
     matched = true;
   }
 
-  if (
-    isWithin(path, "packages/skills/fluncle-label-triage/scripts") ||
-    isWithin(path, ".agents/skills/fluncle-label-triage/scripts")
-  ) {
-    lanes.labelTriagePython = true;
-    lanes.scripts = true;
+  if (selectsPythonTests(path)) {
+    lanes.python = true;
     matched = true;
   }
 
@@ -301,8 +311,8 @@ export function classifyPaths(paths, options = {}) {
     e2e: false,
     goDns: false,
     goSsh: false,
-    labelTriagePython: false,
     migrations: false,
+    python: false,
     scripts: false,
     sonar: false,
     static: changedFiles.length > 0,
@@ -339,8 +349,8 @@ export function classifyPaths(paths, options = {}) {
       e2e: true,
       goDns: true,
       goSsh: true,
-      labelTriagePython: true,
       migrations: true,
+      python: true,
       scripts: true,
       sonar: true,
       static: true,
@@ -362,8 +372,8 @@ export function classifyPaths(paths, options = {}) {
       e2e: true,
       goDns: true,
       goSsh: true,
-      labelTriagePython: true,
       migrations: true,
+      python: true,
       scripts: true,
       sonar: true,
       static: true,

@@ -84,10 +84,8 @@ export function commandsForLane(plan, lane, shard) {
     return plan.lanes.scripts ? [command("bun", ["run", "test:scripts"])] : [];
   }
 
-  if (lane === "label-triage-python") {
-    return plan.lanes.labelTriagePython
-      ? [command("bun", ["run", "test:label-triage:python"])]
-      : [];
+  if (lane === "python") {
+    return plan.lanes.python ? [command("bun", ["run", "test:python"])] : [];
   }
 
   if (lane === "go-ssh" || lane === "go-dns") {

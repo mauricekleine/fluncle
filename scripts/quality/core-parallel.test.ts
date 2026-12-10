@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,19 +11,13 @@ const quality = parse(
   readFileSync(join(import.meta.dir, "../../.github/workflows/quality-checks.yml"), "utf8"),
 );
 
-function enabled(step: Step, leg: string) {
+function enabled(step: Step, leg: string, scriptsSelected = true) {
   const outputs = Object.fromEntries(
-    [
-      "turbo",
-      "scripts",
-      "label_triage_python",
-      "go_ssh",
-      "go_dns",
-      "sonar",
-      "migrations",
-      "workflows",
-    ].map((key) => [key, "true"]),
+    ["turbo", "scripts", "python", "go_ssh", "go_dns", "sonar", "migrations", "workflows"].map(
+      (key) => [key, "true"],
+    ),
   );
+  outputs.scripts = String(scriptsSelected);
   return (
     !step.if ||
     runInNewContext(step.if.replace(/\.([\w]+-[\w-]+)/g, '["$1"]'), {
@@ -48,6 +43,22 @@ function laneExecutions(leg: string) {
 }
 
 describe("parallel core evidence", () => {
+  test("the scripts leg provisions ffmpeg before running standalone tests", () => {
+    const steps: Step[] = quality.jobs.core_lanes.steps;
+    const installIndex = steps.findIndex(
+      (step) => step.name === "Install ffmpeg for the script test fixtures",
+    );
+    const scriptsIndex = steps.findIndex((step) => step.name === "Run standalone script tests");
+    const install = steps[installIndex];
+    assert(install, "The scripts leg needs an ffmpeg setup step");
+    expect(installIndex).toBeLessThan(scriptsIndex);
+    expect(install.run).toContain("apt-get install -y --no-install-recommends ffmpeg");
+    expect(enabled(install, "scripts")).toBe(true);
+    expect(enabled(install, "scripts", false)).toBe(false);
+    expect(enabled(install, "packages")).toBe(false);
+    expect(enabled(install, "native")).toBe(false);
+  });
+
   test("the full classifier plan runs every core lane exactly once across hosted legs", () => {
     expect(quality.jobs.core_lanes?.strategy).toEqual({
       "fail-fast": false,
@@ -55,7 +66,7 @@ describe("parallel core evidence", () => {
     });
     expect(quality.jobs.core_lanes?.["runs-on"]).toBe("ubuntu-latest");
     expect(laneExecutions("packages")).toEqual(["packages", "static", "workflows"]);
-    expect(laneExecutions("scripts")).toEqual(["label-triage-python", "scripts"]);
+    expect(laneExecutions("scripts")).toEqual(["python", "scripts"]);
     expect(laneExecutions("native")).toEqual(["go-dns", "go-ssh", "sonar"]);
   });
 
