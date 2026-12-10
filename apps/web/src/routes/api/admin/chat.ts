@@ -3,20 +3,14 @@ import { createFileRoute } from "@tanstack/react-router";
 import { type ApiHandlers, aliasHandlers } from "../-alias";
 import { parseChatRequest, streamChat } from "../../../lib/server/chat";
 import { jsonError } from "../../../lib/server/http-errors";
-import { requireAdmin, requireAdminMutationOrigin } from "../../../lib/server/admin-auth";
+import { requireAdminMutation } from "../../../lib/server/admin-auth";
 
 export const serverHandlers: ApiHandlers = {
   POST: async ({ request }) => {
-    const unauthorized = await requireAdmin(request);
+    const denied = await requireAdminMutation(request);
 
-    if (unauthorized) {
-      return unauthorized;
-    }
-
-    const crossOrigin = requireAdminMutationOrigin(request);
-
-    if (crossOrigin) {
-      return crossOrigin;
+    if (denied) {
+      return denied;
     }
 
     let body: unknown;

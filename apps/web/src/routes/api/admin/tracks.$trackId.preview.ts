@@ -8,11 +8,7 @@ import {
   requireParam,
   trackNotFoundResponse,
 } from "../../../lib/server/http-errors";
-import {
-  requireAdmin,
-  requireAdminMutationOrigin,
-  requireOperator,
-} from "../../../lib/server/admin-auth";
+import { requireAdmin, requireAdminMutation } from "../../../lib/server/admin-auth";
 import {
   archivePreviewForTrack,
   getPreviewArchiveMetadata,
@@ -51,16 +47,10 @@ export const serverHandlers: ApiHandlers = {
     }
   },
   POST: async ({ params, request }) => {
-    const unauthorized = await requireOperator(request);
+    const denied = await requireAdminMutation(request, "operator");
 
-    if (unauthorized) {
-      return unauthorized;
-    }
-
-    const crossOrigin = requireAdminMutationOrigin(request);
-
-    if (crossOrigin) {
-      return crossOrigin;
+    if (denied) {
+      return denied;
     }
 
     const idOrLogId = requireParam(params.trackId, "trackId");

@@ -125,7 +125,9 @@ export type AdminRole = "operator" | "agent";
 
 const AGENT_TOKEN_ENV_NAMES = ["FLUNCLE_AGENT_TOKEN", "FLUNCLE_SOLITON_AGENT_TOKEN"] as const;
 
-export async function adminRole(request: Request): Promise<AdminRole | null> {
+type AdminCredential = { carrier: "bearer" | "cookie"; role: AdminRole };
+
+export async function resolveAdminCredential(request: Request): Promise<AdminCredential | null> {
   const header = request.headers.get("Authorization");
   const prefix = "Bearer ";
   const token = header?.startsWith(prefix) ? header.slice(prefix.length) : undefined;
@@ -134,23 +136,27 @@ export async function adminRole(request: Request): Promise<AdminRole | null> {
     const operatorToken = await readOptionalEnv("FLUNCLE_API_TOKEN");
 
     if (operatorToken && constantTimeEqual(token, operatorToken)) {
-      return "operator";
+      return { carrier: "bearer", role: "operator" };
     }
 
     for (const name of AGENT_TOKEN_ENV_NAMES) {
       const agentToken = await readOptionalEnv(name);
 
       if (agentToken && constantTimeEqual(token, agentToken)) {
-        return "agent";
+        return { carrier: "bearer", role: "agent" };
       }
     }
   }
 
   if (await hasValidAdminCookie(request)) {
-    return "operator";
+    return { carrier: "cookie", role: "operator" };
   }
 
   return null;
+}
+
+export async function adminRole(request: Request): Promise<AdminRole | null> {
+  return (await resolveAdminCredential(request))?.role ?? null;
 }
 
 const STATE_CHANGING_METHODS = new Set(["DELETE", "PATCH", "POST", "PUT"]);
@@ -159,8 +165,11 @@ export function hasBearerHeader(request: Request): boolean {
   return request.headers.get("Authorization")?.startsWith("Bearer ") ?? false;
 }
 
-export function requireAdminMutationOrigin(request: Request): Response | undefined {
-  if (!STATE_CHANGING_METHODS.has(request.method.toUpperCase()) || hasBearerHeader(request)) {
+export function requireAdminMutationOrigin(
+  request: Request,
+  carrier: AdminCredential["carrier"],
+): Response | undefined {
+  if (!STATE_CHANGING_METHODS.has(request.method.toUpperCase()) || carrier === "bearer") {
     return undefined;
   }
 
@@ -199,6 +208,21 @@ export async function requireOperator(request: Request): Promise<Response | unde
   }
 
   return role === "agent" ? forbidden() : unauthorized();
+}
+
+export async function requireAdminMutation(
+  request: Request,
+  requiredRole?: "operator",
+): Promise<Response | undefined> {
+  const credential = await resolveAdminCredential(request);
+  if (!credential) {
+    return unauthorized();
+  }
+  if (requiredRole === "operator" && credential.role !== "operator") {
+    return forbidden();
+  }
+
+  return requireAdminMutationOrigin(request, credential.carrier);
 }
 
 export async function hasValidAdminCookie(request: Request): Promise<boolean> {

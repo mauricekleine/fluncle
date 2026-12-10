@@ -58,32 +58,17 @@ function request(path: string, method: string, headers: Record<string, string>):
 
 describe("requireAdminMutationOrigin (the helper)", () => {
   const url = "https://www.fluncle.com/api/v1/admin/labels/x";
+  const requireCookieOrigin = (request: Request) => requireAdminMutationOrigin(request, "cookie");
 
   it("ignores safe methods (a read is never origin-checked)", () => {
     for (const method of ["GET", "HEAD", "OPTIONS"]) {
-      expect(requireAdminMutationOrigin(new Request(url, { method }))).toBeUndefined();
+      expect(requireCookieOrigin(new Request(url, { method }))).toBeUndefined();
     }
-  });
-
-  it("exempts a Bearer caller even with no Origin AND with a foreign one", () => {
-    expect(
-      requireAdminMutationOrigin(
-        new Request(url, { headers: { Authorization: "Bearer whatever" }, method: "PATCH" }),
-      ),
-    ).toBeUndefined();
-    expect(
-      requireAdminMutationOrigin(
-        new Request(url, {
-          headers: { Authorization: "Bearer whatever", origin: "https://evil.example" },
-          method: "PATCH",
-        }),
-      ),
-    ).toBeUndefined();
   });
 
   it("allows a matching Origin", () => {
     expect(
-      requireAdminMutationOrigin(
+      requireCookieOrigin(
         new Request(url, { headers: { origin: "https://www.fluncle.com" }, method: "POST" }),
       ),
     ).toBeUndefined();
@@ -96,7 +81,7 @@ describe("requireAdminMutationOrigin (the helper)", () => {
       "http://www.fluncle.com",
       "https://www.fluncle.com.evil.example",
     ]) {
-      const response = requireAdminMutationOrigin(
+      const response = requireCookieOrigin(
         new Request(url, { headers: { origin }, method: "POST" }),
       );
 
@@ -112,7 +97,7 @@ describe("requireAdminMutationOrigin (the helper)", () => {
 
   it("falls back to the Referer when Origin is absent", () => {
     expect(
-      requireAdminMutationOrigin(
+      requireCookieOrigin(
         new Request(url, {
           headers: { referer: "https://www.fluncle.com/admin/labels" },
           method: "DELETE",
@@ -120,24 +105,23 @@ describe("requireAdminMutationOrigin (the helper)", () => {
       ),
     ).toBeUndefined();
     expect(
-      requireAdminMutationOrigin(
+      requireCookieOrigin(
         new Request(url, { headers: { referer: "https://evil.example/x" }, method: "DELETE" }),
       )?.status,
     ).toBe(403);
     expect(
-      requireAdminMutationOrigin(
-        new Request(url, { headers: { referer: "not-a-url" }, method: "DELETE" }),
-      )?.status,
+      requireCookieOrigin(new Request(url, { headers: { referer: "not-a-url" }, method: "DELETE" }))
+        ?.status,
     ).toBe(403);
   });
 
   it("refuses a cookie-carried mutation with NEITHER header", () => {
-    expect(requireAdminMutationOrigin(new Request(url, { method: "POST" }))?.status).toBe(403);
+    expect(requireCookieOrigin(new Request(url, { method: "POST" }))?.status).toBe(403);
   });
 
   it("prefers Origin over Referer (a matching Referer cannot rescue a foreign Origin)", () => {
     expect(
-      requireAdminMutationOrigin(
+      requireCookieOrigin(
         new Request(url, {
           headers: {
             origin: "https://evil.fluncle.com",
@@ -185,6 +169,21 @@ describe("the guard on the live oRPC admin tier (POST /admin/auth/revoke-grants)
     expect(response?.status).toBe(403);
     expect(((await readJson(response)) as { code: string }).code).toBe("invalid_origin");
 
+    expect(epochValue).toBeUndefined();
+  });
+
+  it("requires the cookie origin check when a bearer credential did not match", async () => {
+    const { handleOrpc } = await import("./orpc");
+    const response = await handleOrpc(
+      request(REVOKE_PATH, "POST", {
+        Authorization: "Bearer unmatched-test-credential",
+        cookie: await grantCookieHeader(),
+        origin: "https://other.example",
+      }),
+    );
+
+    expect(response?.status).toBe(403);
+    expect(((await readJson(response)) as { code: string }).code).toBe("invalid_origin");
     expect(epochValue).toBeUndefined();
   });
 
