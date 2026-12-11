@@ -143,6 +143,24 @@ else
 			record "test:${package}" skipped "no-script"
 		fi
 	done
+
+	UNMAPPED=()
+	while IFS= read -r unmapped_dir; do
+		[ -n "${unmapped_dir}" ] && UNMAPPED+=("${unmapped_dir}")
+	done < <(
+		for changed_path in "${CHANGED[@]}"; do
+			case "${changed_path}" in
+			*.ts | *.tsx | *.mts | *.mjs | *.js | *.sh | *.py) ;;
+			*) continue ;;
+			esac
+			owner="$(printf '%s\n' "${changed_path}" | sed -n 's|^\(apps/[^/]*\)/.*|\1|p;s|^\(packages/[^/]*\)/.*|\1|p')"
+			[ -n "${owner}" ] && [ -r "${owner}/package.json" ] && continue
+			dirname -- "${changed_path}"
+		done | sort -u
+	)
+	for unmapped_dir in ${UNMAPPED[@]+"${UNMAPPED[@]}"}; do
+		record "test:${unmapped_dir}" skipped "no-package"
+	done
 fi
 
 printf '{"ran":%s,"skipped":%s,"failed":%s,"steps":[%s]}\n' "${RAN}" "${SKIPPED}" "${FAILED}" "${RECORDS}" >"${OUT}"

@@ -1,6 +1,6 @@
 import { type Client } from "@libsql/client";
 import { afterEach, beforeEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createIntegrationDb, seedUser } from "./integration-db";
+import { createIntegrationDb, seedLabel, seedUser } from "./integration-db";
 import {
   AGENT_TOKEN,
   OPERATOR_TOKEN,
@@ -137,6 +137,69 @@ describe("follow digest contract", () => {
       req(`/follow-digest/follows/missing?token=${encodeURIComponent(token)}`, "DELETE", undefined),
     );
     expect(response?.status).toBe(404);
+  });
+
+  it("lets a manage link unsubscribe, resubscribe, list its follows and remove one", async () => {
+    const { createFollowDigestToken } = await import("./follow-digest-tokens");
+    const { handleOrpc } = await import("./orpc");
+    await seedUser(db, { email: "one@example.com", id: "one" });
+    await seedLabel(db, { id: "label-1", name: "Hospital Records", slug: "hospital-records" });
+    await db.execute({
+      args: ["follow-1", "one", "label", "label-1", "2026-09-01T00:00:00.000Z"],
+      sql: `insert into user_watches (id, user_id, kind, entity_id, created_at) values (?, ?, ?, ?, ?)`,
+    });
+    const query = `token=${encodeURIComponent(await createFollowDigestToken("one", "manage"))}`;
+    const list = async () => {
+      const response = await handleOrpc(req(`/follow-digest/follows?${query}`, "GET", undefined));
+      expect(response?.status).toBe(200);
+      return response?.json();
+    };
+
+    const unsubscribe = await handleOrpc(
+      req(`/follow-digest/unsubscribe?${query}`, "POST", undefined, {}),
+    );
+    expect(unsubscribe?.status).toBe(200);
+    expect(await unsubscribe?.json()).toEqual({ ok: true, subscribed: false });
+    expect(await list()).toEqual({
+      follows: [
+        { id: "follow-1", kind: "label", name: "Hospital Records", slug: "hospital-records" },
+      ],
+      ok: true,
+      subscribed: false,
+    });
+
+    const subscribe = await handleOrpc(
+      req(`/follow-digest/subscribe?${query}`, "POST", undefined, {}),
+    );
+    expect(subscribe?.status).toBe(200);
+    expect(await subscribe?.json()).toEqual({ ok: true, subscribed: true });
+
+    const remove = await handleOrpc(
+      req(`/follow-digest/follows/follow-1?${query}`, "DELETE", undefined),
+    );
+    expect(remove?.status).toBe(200);
+    expect(await remove?.json()).toEqual({ ok: true });
+    expect(await list()).toEqual({ follows: [], ok: true, subscribed: true });
+  });
+
+  it("caps manage-link mutations at 20 an hour per account", async () => {
+    const { createFollowDigestToken } = await import("./follow-digest-tokens");
+    const { handleOrpc } = await import("./orpc");
+    await seedUser(db, { email: "one@example.com", id: "one" });
+    await seedUser(db, { email: "two@example.com", id: "two" });
+    const subscribe = async (userId: string) => {
+      const token = await createFollowDigestToken(userId, "manage");
+      const response = await handleOrpc(
+        req(`/follow-digest/subscribe?token=${encodeURIComponent(token)}`, "POST", undefined, {}),
+      );
+      return response?.status;
+    };
+
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      expect(await subscribe("one")).toBe(200);
+    }
+    expect(await subscribe("one")).toBe(429);
+    expect(await subscribe("two")).toBe(200);
   });
 
   it("admits the agent to send but only the operator may change the switch", async () => {

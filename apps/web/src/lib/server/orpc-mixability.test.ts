@@ -10,15 +10,19 @@ import {
 const getMixableTracks = vi.fn();
 const getMixableOrder = vi.fn();
 const getMixTracksByTokens = vi.fn();
+const getMixOpeners = vi.fn();
+const listMixableArtists = vi.fn();
 
 vi.mock("./tracks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./tracks")>();
 
   return {
     ...actual,
+    getMixOpeners: (...args: unknown[]) => getMixOpeners(...args),
     getMixTracksByTokens: (...args: unknown[]) => getMixTracksByTokens(...args),
     getMixableOrder: (...args: unknown[]) => getMixableOrder(...args),
     getMixableTracks: (...args: unknown[]) => getMixableTracks(...args),
+    listMixableArtists: (...args: unknown[]) => listMixableArtists(...args),
   };
 });
 
@@ -41,6 +45,8 @@ beforeEach(() => {
   getMixableTracks.mockReset();
   getMixableOrder.mockReset();
   getMixTracksByTokens.mockReset();
+  getMixOpeners.mockReset();
+  listMixableArtists.mockReset();
 });
 
 function get(url: string, token?: string): Request {
@@ -284,5 +290,95 @@ describe("oRPC list_set_tracks (GET /mix/set-tracks)", () => {
     expect(await readJson(junk)).toEqual({ ok: true, tracks: [] });
 
     expect(getMixTracksByTokens).not.toHaveBeenCalled();
+  });
+});
+
+describe("oRPC list_mixable_artists (GET /mix/artists)", () => {
+  const URL_BASE = "https://www.fluncle.com/api/v1/mix/artists";
+  const ARTIST = { name: "Netsky", slug: "netsky", trackCount: 12 };
+
+  it("serves the artists with the default limit, no auth needed", async () => {
+    listMixableArtists.mockResolvedValueOnce([ARTIST]);
+
+    const { handleOrpc } = await import("./orpc");
+    const response = await handleOrpc(get(URL_BASE));
+
+    expect(response?.status).toBe(200);
+    expect(await readJson(response)).toEqual({ artists: [ARTIST], ok: true });
+    expect(listMixableArtists).toHaveBeenCalledWith({ limit: 60, q: undefined });
+  });
+
+  it("passes the query through and clamps the limit to 200", async () => {
+    listMixableArtists.mockResolvedValue([]);
+
+    const { handleOrpc } = await import("./orpc");
+    await handleOrpc(get(`${URL_BASE}?q=net&limit=500`));
+    await handleOrpc(get(`${URL_BASE}?limit=25`));
+
+    expect(listMixableArtists.mock.calls).toEqual([
+      [{ limit: 200, q: "net" }],
+      [{ limit: 25, q: undefined }],
+    ]);
+  });
+
+  it.each(["0", "-3", "lots"])("falls back to the default limit for limit=%s", async (limit) => {
+    listMixableArtists.mockResolvedValueOnce([]);
+
+    const { handleOrpc } = await import("./orpc");
+    await handleOrpc(get(`${URL_BASE}?limit=${limit}`));
+
+    expect(listMixableArtists).toHaveBeenCalledWith({ limit: 60, q: undefined });
+  });
+
+  it("400s a query longer than 200 characters before reading", async () => {
+    const { handleOrpc } = await import("./orpc");
+    const response = await handleOrpc(get(`${URL_BASE}?q=${"a".repeat(201)}`));
+
+    expect(response?.status).toBe(400);
+    expect(listMixableArtists).not.toHaveBeenCalled();
+  });
+});
+
+describe("oRPC list_mix_openers (GET /mix/openers)", () => {
+  const URL_BASE = "https://www.fluncle.com/api/v1/mix/openers";
+  const OPENER = {
+    artists: ["Netsky"],
+    certified: true,
+    durationMs: 240000,
+    logId: "004.7.2I",
+    title: "Rio",
+    trackId: "track-rio",
+  };
+
+  it("parses the taste seed and serves the openers with the default limit", async () => {
+    getMixOpeners.mockResolvedValueOnce([OPENER]);
+
+    const { handleOrpc } = await import("./orpc");
+    const response = await handleOrpc(get(`${URL_BASE}?taste=Netsky,calibre,netsky`));
+
+    expect(response?.status).toBe(200);
+    expect(await readJson(response)).toEqual({ ok: true, tracks: [OPENER] });
+    expect(getMixOpeners).toHaveBeenCalledWith(["netsky", "calibre"], { limit: 24 });
+  });
+
+  it("clamps the limit to 60 and falls back to 24 for a junk limit", async () => {
+    getMixOpeners.mockResolvedValue([]);
+
+    const { handleOrpc } = await import("./orpc");
+    await handleOrpc(get(`${URL_BASE}?taste=netsky&limit=999`));
+    await handleOrpc(get(`${URL_BASE}?taste=netsky&limit=nope`));
+
+    expect(getMixOpeners.mock.calls).toEqual([
+      [["netsky"], { limit: 60 }],
+      [["netsky"], { limit: 24 }],
+    ]);
+  });
+
+  it("400s a request with no taste parameter before reading", async () => {
+    const { handleOrpc } = await import("./orpc");
+    const response = await handleOrpc(get(URL_BASE));
+
+    expect(response?.status).toBe(400);
+    expect(getMixOpeners).not.toHaveBeenCalled();
   });
 });

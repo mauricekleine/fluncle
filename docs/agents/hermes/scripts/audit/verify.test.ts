@@ -212,6 +212,28 @@ describe("the audit verification ladder", () => {
     expect(fixture.calls()).toContain("bun run --cwd packages/registry typecheck");
   });
 
+  test("a changed code path outside every workspace records the gap instead of vanishing", () => {
+    const fixture = box();
+    const skillScripts = join(fixture.repo, "packages", "skills", "fluncle-x", "scripts");
+    mkdirSync(skillScripts, { recursive: true });
+    writeFileSync(join(skillScripts, "lib.test.ts"), "export const a = 1;\n", "utf8");
+    writeFileSync(join(skillScripts, "SKILL.md"), "# notes\n", "utf8");
+    const hermes = join(fixture.repo, "docs", "agents", "hermes", "scripts");
+    mkdirSync(hermes, { recursive: true });
+    writeFileSync(join(hermes, "sweep.ts"), "export const a = 1;\n", "utf8");
+    writeFileSync(join(hermes, "sweep.test.ts"), "export const a = 1;\n", "utf8");
+    mkdirSync(join(fixture.repo, "docs", "notes"), { recursive: true });
+    writeFileSync(join(fixture.repo, "docs", "notes", "night.md"), "# notes\n", "utf8");
+
+    const { record, status } = fixture.run();
+
+    expect(status).toBe(0);
+    expect(record.steps.filter((step) => step.reason === "no-package")).toEqual([
+      { reason: "no-package", state: "skipped", step: "test:docs/agents/hermes/scripts" },
+      { reason: "no-package", state: "skipped", step: "test:packages/skills/fluncle-x/scripts" },
+    ]);
+  });
+
   test("a package whose whole-program pass does not fit the box is left to CI", () => {
     const fixture = box();
     mkdirSync(join(fixture.repo, "apps", "web"), { recursive: true });
