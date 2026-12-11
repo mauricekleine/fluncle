@@ -96,12 +96,14 @@ describe("CLI recognition", () => {
     );
     expect(() => throwIfCliRepairPending("fluncle admin x", 1, GENERIC_FAULT_BODY)).not.toThrow();
 
+    let thrown: unknown;
     try {
       throwIfCliRepairPending("fluncle admin x", 1, TYPED_PENDING_BODY);
     } catch (error) {
-      expect(isDueWorkRepairPending(error)).toBe(true);
-      expect(isDueWorkRepairPending(new Error("other"))).toBe(false);
+      thrown = error;
     }
+    expect(isDueWorkRepairPending(thrown)).toBe(true);
+    expect(isDueWorkRepairPending(new Error("other"))).toBe(false);
   });
 });
 
