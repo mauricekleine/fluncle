@@ -101,7 +101,7 @@ Use the globally installed `mk-agent-orchestration` skill for provider, model, e
 
 ## Architecture
 
-- `apps/web` owns public/admin APIs, integrations, and data mutations. Keep the CLI a thin HTTP client, Raycast a CLI consumer, and publishing authority behind authenticated admin APIs.
+- `apps/web` owns public/admin APIs, integrations, and data mutations. Keep the CLI a thin HTTP client, Raycast a CLI consumer, and publishing authority behind authenticated admin APIs. Before removing Worker response fields, test against the deployed Hermes consumer and keep the fields it needs through the rollout and any in-flight runs.
 - Read [docs/development.md#architecture](./docs/development.md#architecture) before adding HTTP surfaces or changing route data loading: oRPC ownership, file-route carve-outs, TanStack option order, loader-seeded query patterns, and sweep scheduling.
 
 ## Effect
