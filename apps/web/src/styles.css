@@ -4420,8 +4420,18 @@ a.catalogue-letter:focus-visible {
 
 .public-toaster [data-sonner-toast][data-styled="true"] {
   background: var(--sleeve-black);
-  box-shadow: none;
   font-family: var(--font-sans);
+}
+
+/* Every toast, public and admin, drops Sonner's stock `0 4px 12px` elevation (Through-the-Glass:
+   no drop shadows). Sonner also sets `outline: none` on the focusable toast and draws its focus
+   ring as a dark box-shadow, so with the shadow gone the toast needs the app's own gold ring back. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+  box-shadow: none;
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"]:focus-visible {
+  box-shadow: 0 0 0 2px var(--ring);
 }
 
 .saves-row-title {
@@ -6410,10 +6420,19 @@ a.catalogue-letter:focus-visible {
   background: var(--dust-veil);
 }
 
+/* The toggle is a raw <button>, so it carries the app's own focus ring rather than the browser's
+   half-strength default (the `.rec-add-pill` precedent, the same pick-a-thing gesture). */
+.taste-artist:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 /* Selected: the Gold Veil. Picking an artist is the reader CERTIFYING their own taste, which
    is the one moment on this page where the gold is theirs rather than Fluncle's. It is still
-   the certification light doing what it always does — marking the thing that was chosen. */
-.taste-artist--on {
+   the certification light doing what it always does — marking the thing that was chosen.
+   Doubled class so a pointer resting on a picked tile keeps the gold, rather than losing it to
+   `.taste-artist:hover`'s Dust Veil. */
+.taste-artist.taste-artist--on {
   background: var(--gold-veil);
   border-color: color-mix(in oklch, var(--eclipse-gold) 45%, transparent);
 }
@@ -8131,13 +8150,16 @@ html[data-player-docked] .nav-shell--workbench {
 
 /* The one filled control: play/pause, cream on the sleeve. It heats on hover
    (The Ignition Rule): to Eclipse Glow while a finding plays, to a Dust Line
-   ring while a catalogue track does (The Unlit Rule). */
-.player-button--main {
+   ring while a catalogue track does (The Unlit Rule). Doubled class so the fill outranks the
+   quiet controls' `.player-button:hover` / `:focus-visible` wash, which would otherwise swap
+   the cream for the near-transparent Dust Veil: a control that dims when reached for. */
+.player-button.player-button--main {
   background: var(--foreground);
   color: var(--sleeve-black);
 }
 
-.player-bar[data-lit] .player-button--main:hover {
+.player-bar[data-lit] .player-button--main:hover,
+.player-bar[data-lit] .player-button--main:focus-visible {
   background: var(--accent-foreground);
   color: var(--primary-foreground);
 }
