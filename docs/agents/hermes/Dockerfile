@@ -30,7 +30,7 @@ RUN apt-get update \
   && node --version && npm --version
 
 RUN mkdir -p /opt/hermes-scripts \
-  && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp_linux \
+  && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux \
        -o /opt/hermes-scripts/yt-dlp \
   && chmod 755 /opt/hermes-scripts/yt-dlp
 
