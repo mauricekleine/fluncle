@@ -7,7 +7,7 @@ import { mergeOnSignIn, setSavedTracksUser } from "@/lib/saved-tracks-sync";
 export function SavedTracksSync(): null {
   const { data, error, isPending } = authClient.useSession();
   const queryClient = useQueryClient();
-  const userId = data?.user.id;
+  const userId = data?.user?.id;
   const signedOut = !isPending && !error && !data;
 
   useEffect(() => {
