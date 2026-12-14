@@ -77,7 +77,7 @@ export function FollowButton({
 }) {
   const router = useRouter();
   const { data: session, isPending } = authClient.useSession();
-  const userId = session?.user.id;
+  const userId = session?.user?.id;
   const [face, setFace] = useState<Face>("loading");
   const [followId, setFollowId] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
