@@ -854,6 +854,9 @@ describe("mixtapeAlbumJsonLd", () => {
     expect(jsonLd.publisher).toEqual(fluncleNode);
 
     expect(jsonLd.numTracks).toBe(1);
+    expect(jsonLd.description).toBe(
+      "019.F.1A is Fluncle's Log ID for Checkpoint one, a drum & bass mixtape. A checkpoint in the archive.",
+    );
     expect(jsonLd.identifier).toEqual([
       { "@type": "PropertyValue", propertyID: "fluncle-log-id", value: "019.F.1A" },
       { "@type": "PropertyValue", propertyID: "fluncle-log-id", value: "fluncle://019.F.1A" },
@@ -888,6 +891,9 @@ describe("mixtapeAlbumJsonLd", () => {
     });
 
     expect(jsonLd.datePublished).toBe("2026-06-14");
+    expect(jsonLd.description).toBe(
+      "019.F.1A is Fluncle's Log ID for Checkpoint one, a drum & bass mixtape he recorded Jun 14, 2026.",
+    );
 
     expect(jsonLd.numTracks).toBe(0);
   });
@@ -912,7 +918,9 @@ describe("mixtapeAlbumJsonLd", () => {
 
     expect(mixtapeAlbumJsonLd(mixtape).name).toBe("Fluncle Drum & Bass Mixtape #1");
     expect(video.name).toBe("Fluncle Drum & Bass Mixtape #1");
-    expect(video.description).toBe("Fluncle drum & bass mixtape: Fluncle Drum & Bass Mixtape #1.");
+    expect(video.description).toBe(
+      "019.F.1A is Fluncle's Log ID for Fluncle Drum & Bass Mixtape #1, a drum & bass mixtape.",
+    );
 
     expect(video.creator).toEqual(fluncleNode);
     expect(video.publisher).toEqual(fluncleNode);

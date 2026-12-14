@@ -1,5 +1,9 @@
 import { formatDateLong } from "./format";
-import { META_DESCRIPTION_MAX, bioMetaDescription } from "./meta-description";
+import {
+  META_DESCRIPTION_MAX,
+  bioMetaDescription,
+  labelledMetaDescription,
+} from "./meta-description";
 
 export const NOTE_MAX_LENGTH = 280;
 
@@ -18,6 +22,12 @@ export type LogProseInput = {
 
   note?: string;
   releaseDate?: string;
+  title: string;
+};
+
+export type MixtapeProseInput = {
+  logId: string;
+  recordedAt?: string;
   title: string;
 };
 
@@ -81,6 +91,45 @@ export function logMetaDescription(track: LogProseInput): string {
   );
 }
 
+export const MIXTAPE_META_LABEL = "Fluncle drum & bass mixtape: ";
+
+function noteSentence(note: string | undefined): string | undefined {
+  const trimmed = note?.trim();
+
+  if (!trimmed) {
+    return undefined;
+  }
+
+  const sentence = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+
+  return /[.!?…]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
+export function mixtapeDefinitionalSentence(mixtape: MixtapeProseInput): string {
+  const recorded = mixtape.recordedAt ? ` he recorded ${formatDateLong(mixtape.recordedAt)}` : "";
+
+  return `${mixtape.logId} is Fluncle's Log ID for ${mixtape.title}, a drum & bass mixtape${recorded}.`;
+}
+
+export function mixtapeSchemaDescription(mixtape: MixtapeProseInput & { note?: string }): string {
+  const note = noteSentence(mixtape.note);
+  const definitional = mixtapeDefinitionalSentence(mixtape);
+
+  return note ? `${definitional} ${note}` : definitional;
+}
+
+export function mixtapeMetaDescription(mixtape: MixtapeProseInput): string {
+  const candidates = [
+    mixtapeDefinitionalSentence(mixtape),
+    mixtapeDefinitionalSentence({ logId: mixtape.logId, title: mixtape.title }),
+  ];
+
+  return (
+    candidates.find((candidate) => candidate.length <= META_DESCRIPTION_MAX) ??
+    labelledMetaDescription(MIXTAPE_META_LABEL, mixtape.title)
+  );
+}
+
 export function definitionalProseSegments(track: LogProseInput): ProseSegment[] {
   const segments: ProseSegment[] = [
     {
@@ -131,10 +180,9 @@ export function definitionalProseSegments(track: LogProseInput): ProseSegment[] 
     segments.push({ kind: "galaxy", name: track.galaxy.name, slug: track.galaxy.slug });
   }
 
-  const note = track.note?.trim();
+  const note = noteSentence(track.note);
   if (note) {
-    const sentence = note.charAt(0).toUpperCase() + note.slice(1);
-    segments.push({ kind: "text", text: /[.!?…]$/.test(sentence) ? sentence : `${sentence}.` });
+    segments.push({ kind: "text", text: note });
   }
 
   segments.push({

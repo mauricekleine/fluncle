@@ -1,7 +1,12 @@
 import { fluncleEntityRef, logPageUrl, siteUrl } from "./fluncle-links";
 import { trackPageUrl } from "./track-page";
 import { formatIsoDuration } from "./format";
-import { artistTitleLine, definitionalProse, type LogProseInput } from "./log-prose";
+import {
+  artistTitleLine,
+  definitionalProse,
+  type LogProseInput,
+  mixtapeSchemaDescription,
+} from "./log-prose";
 import { type MixtapeDTO, mixtapeDisplayTitle } from "./mixtapes";
 import { deriveRemixerNames, fold } from "./server/track-match";
 
@@ -281,8 +286,12 @@ export function mixtapeVideoObjectJsonLd(
     "@type": "VideoObject",
     contentUrl,
     creator: fluncleEntityRef,
-    description:
-      mixtape.note ?? `Fluncle drum & bass mixtape: ${mixtapeDisplayTitle(mixtape.title)}.`,
+    description: mixtapeSchemaDescription({
+      logId,
+      note: mixtape.note,
+      recordedAt: mixtape.recordedAt,
+      title: mixtapeDisplayTitle(mixtape.title),
+    }),
     name: mixtapeDisplayTitle(mixtape.title),
     publisher: fluncleEntityRef,
     thumbnailUrl,
@@ -301,7 +310,12 @@ export function mixtapeAlbumJsonLd(mixtape: MixtapeDTO): Record<string, unknown>
 
     byArtist: fluncleEntityRef,
     ...(mixtape.recordedAt ? { datePublished: mixtape.recordedAt.slice(0, 10) } : {}),
-    description: mixtape.note,
+    description: mixtapeSchemaDescription({
+      logId,
+      note: mixtape.note,
+      recordedAt: mixtape.recordedAt,
+      title: mixtapeDisplayTitle(mixtape.title),
+    }),
     duration: mixtape.durationMs ? formatIsoDuration(mixtape.durationMs) : undefined,
     genre: "Drum and Bass",
     identifier: [
