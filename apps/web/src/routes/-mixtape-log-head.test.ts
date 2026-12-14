@@ -51,22 +51,42 @@ describe("/log mixtape head", () => {
     );
   });
 
-  it("keeps a long mixtape note inside the search-snippet budget, cut at a sentence", () => {
-    const description = metaValue(mixtapeHead(longNote), "name", "description");
+  it("describes the mixtape in the plain third person, never as its first-person note", () => {
+    const head = mixtapeHead(longNote);
+    const description = metaValue(head, "name", "description");
 
     expect(description).toBe(
-      "My first mixtape. Seventeen findings I couldn't stop rewinding, so I mixed them live on Twitch in one pass, all liquid.",
+      "019.F.1A is Fluncle's Log ID for Fluncle Drum & Bass Mixtape #1, a drum & bass mixtape.",
     );
-    expect(metaValue(mixtapeHead(longNote), "property", "og:description")).toBe(description);
+    expect(metaValue(head, "property", "og:description")).toBe(description);
+    expect(metaValue(head, "name", "twitter:description")).toBe(description);
   });
 
-  it("falls back to the plain mixtape line its JSON-LD also carries when the mixtape has no note", () => {
-    expect(metaValue(mixtapeHead(), "name", "description")).toBe(
-      "Fluncle drum & bass mixtape: Fluncle Drum & Bass Mixtape #1.",
+  it("dates the definitional line from recordedAt when the mixtape carries one", () => {
+    const head = LogRoute.options.head?.({
+      loaderData: {
+        mixtape: {
+          addedAt: "2026-06-18T21:00:00.000Z",
+          artists: ["Fluncle"],
+          externalUrls: {},
+          logId: "019.F.1A",
+          memberCount: 0,
+          members: [],
+          recordedAt: "2026-06-14T22:00:00.000Z",
+          status: "published",
+          title: "Fluncle Drum & Bass Mixtape #1 | 019.F.1A",
+          type: "mixtape",
+        },
+        status: "found-mixtape",
+      },
+    } as never) as HeadResult;
+
+    expect(metaValue(head, "name", "description")).toBe(
+      "019.F.1A is Fluncle's Log ID for Fluncle Drum & Bass Mixtape #1, a drum & bass mixtape he recorded Jun 14, 2026.",
     );
   });
 
-  it("keeps the no-note fallback inside the search-snippet budget for a long legacy title", () => {
+  it("falls back to the labelled line inside the search-snippet budget for a long legacy title", () => {
     const head = mixtapeHead(undefined, legacyTitle);
     const description = metaValue(head, "name", "description");
 
@@ -77,7 +97,7 @@ describe("/log mixtape head", () => {
     expect(metaValue(head, "name", "twitter:description")).toBe(description);
   });
 
-  it("keeps a leading part of a long title with no spaces in the no-note fallback", () => {
+  it("keeps a leading part of a long title with no spaces in the labelled fallback", () => {
     const head = mixtapeHead(undefined, `${"夜の流れ".repeat(35)} | 019.F.1A`);
     const description = metaValue(head, "name", "description") as string;
 
