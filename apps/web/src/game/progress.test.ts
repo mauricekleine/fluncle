@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLifetimeMarkers, collectLifetimeLogIds, mergeProgress } from "./progress";
+import { applyLifetimeMarkers, mergeProgress } from "./progress";
 import { createSim, resetSim } from "./sim";
 import { type Star } from "./types";
 
@@ -59,7 +59,6 @@ describe("Galaxy lifetime progress", () => {
     expect(firstStar.lifetimeLogged).toBe(true);
     expect(secondStar.collected).toBe(false);
     expect(sim.collectedCount).toBe(1);
-    expect(collectLifetimeLogIds(sim)).toEqual(["241.0.1A"]);
   });
 
   it("unions local and server progress", () => {

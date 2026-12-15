@@ -57,7 +57,3 @@ export type Vec2 = {
   x: number;
   y: number;
 };
-
-export function isStar(entity: Entity): entity is Star {
-  return entity.kind === "star";
-}

@@ -1,4 +1,3 @@
-import { type SimState } from "./sim";
 import { type Star } from "./types";
 
 export type LifetimeProgress = {
@@ -39,10 +38,6 @@ export function applyLifetimeMarkers(stars: Star[], logIds: Iterable<string>): v
       star.collected = true;
     }
   }
-}
-
-export function collectLifetimeLogIds(state: SimState): string[] {
-  return state.stars.flatMap((star) => (star.collected || star.lifetimeLogged ? [star.logId] : []));
 }
 
 export function mergeProgress(

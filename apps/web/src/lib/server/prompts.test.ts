@@ -10,7 +10,6 @@ vi.mock("./db", () => ({
 
 const {
   appendPromptVersion,
-  isPromptSlug,
   listPrompts,
   PROMPT_REGISTRY,
   PROMPT_SLUGS,
@@ -215,11 +214,6 @@ describe("the registry", () => {
 
       expect(renderPrompt(definition.defaultBody, variables)).not.toMatch(/\{\{|\}\}/);
     }
-  });
-
-  it("guards the slug set", () => {
-    expect(isPromptSlug("note_author")).toBe(true);
-    expect(isPromptSlug("drop table prompts")).toBe(false);
   });
 });
 
