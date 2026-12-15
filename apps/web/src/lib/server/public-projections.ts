@@ -2212,36 +2212,6 @@ export async function readProjectedAnchorLeafAuditChunk(
   };
 }
 
-export async function readVerifiedProjectedAnchorLeaves(
-  client: Pick<Client, "execute">,
-  generation: string,
-  total: number,
-): Promise<[string, null | string, number][] | undefined> {
-  const anchors: [string, null | string, number][] = [];
-  let cursor: null | string = null;
-  for (;;) {
-    const chunk = await readProjectedAnchorLeafAuditChunk(client, generation, total, {
-      cursor,
-      limit: MAX_PUBLIC_PROJECTION_CHUNK_SIZE,
-    });
-    for (const row of chunk.rows) {
-      const [kind, id, key, page] = row;
-      if (
-        kind !== "anchor" ||
-        typeof id !== "string" ||
-        (key !== null && typeof key !== "string")
-      ) {
-        return undefined;
-      }
-      anchors.push([id, key, Number(page)]);
-    }
-    if (chunk.complete) {
-      return anchors;
-    }
-    cursor = chunk.cursor;
-  }
-}
-
 async function readCurrentLeafDocumentIdentity(
   client: Pick<Client, "execute">,
 ): Promise<{ generation: string; total: number } | undefined> {

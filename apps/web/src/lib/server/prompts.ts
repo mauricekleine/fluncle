@@ -16,10 +16,6 @@ export const PROMPT_SLUGS = [
 
 export type PromptSlug = (typeof PROMPT_SLUGS)[number];
 
-export function isPromptSlug(value: string): value is PromptSlug {
-  return (PROMPT_SLUGS as readonly string[]).includes(value);
-}
-
 export type PromptSurface = "box" | "worker";
 
 export type PromptDefinition = {

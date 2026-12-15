@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { makeRng, placeAsteroids, placeBlackHoles, placeStars } from "./placement";
 import { type SimInput, createSim, drainEvents, registerBehavior, stepSim } from "./sim";
-import { type FrontierEntity, type GameTrack, isStar } from "./types";
+import { type FrontierEntity, type GameTrack } from "./types";
 
 const STILL: SimInput = { boost: false, steer: 0 };
 
@@ -52,7 +52,6 @@ describe("placeStars", () => {
       expect(star.id).toBe(star.logId);
 
       expect(Math.hypot(star.x, star.y)).toBeCloseTo(star.radius, 5);
-      expect(isStar(star)).toBe(true);
     }
 
     const [first, second] = stars;

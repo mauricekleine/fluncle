@@ -43,14 +43,6 @@ export function parseAdmissionYieldReason(stderr: string): string | null {
 }
 
 let lastYieldReason: string | null = null;
-const activePhaseStops = new Set<() => Promise<void>>();
-let admissionPhasesStopping = false;
-
-export async function stopDatabaseAdmissionPhases(): Promise<void> {
-  admissionPhasesStopping = true;
-  await Promise.all([...activePhaseStops].map((stop) => stop()));
-}
-
 type DatabaseAdmissionPhaseInput = Readonly<{
   command: readonly string[];
   owner: string;
@@ -131,9 +123,6 @@ export async function runDatabaseAdmissionPhaseAsync(
   lastYieldReason = null;
 
   for (let attempt = 1; attempt <= maximumAttempts; attempt += 1) {
-    if (admissionPhasesStopping) {
-      throw new Error("database admission phase stopped for shutdown");
-    }
     if (input.signal?.aborted) {
       throw new Error("database admission phase aborted before it started");
     }
@@ -142,15 +131,6 @@ export async function runDatabaseAdmissionPhaseAsync(
         const child = spawn("bash", phaseRunnerArguments(input), {
           stdio: ["ignore", "pipe", "pipe"],
         });
-        let resolveClosed: (() => void) | undefined;
-        const closed = new Promise<void>((resolve) => {
-          resolveClosed = resolve;
-        });
-        const stop = async () => {
-          child.kill("SIGTERM");
-          await closed;
-        };
-        activePhaseStops.add(stop);
         const abort = () => child.kill("SIGTERM");
         input.signal?.addEventListener("abort", abort, { once: true });
         const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
@@ -191,9 +171,7 @@ export async function runDatabaseAdmissionPhaseAsync(
           reject(new Error(`failed to spawn database admission runner: ${error.message}`));
         });
         child.once("close", (status) => {
-          activePhaseStops.delete(stop);
           input.signal?.removeEventListener("abort", abort);
-          resolveClosed?.();
           for (const { listener, signal } of listeners) {
             process.off(signal, listener);
           }

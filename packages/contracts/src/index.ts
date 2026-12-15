@@ -201,10 +201,6 @@ export type TursoUsageBoard = {
   thresholdUsd: number;
 };
 
-export type GalaxiesAdminResponse = Ok<{ galaxies: GalaxyAdminItem[] }>;
-
-export type GalaxyMapUpdateResponse = Ok<{ galaxies: GalaxyAdminItem[] }>;
-
 export type LabelSeedState = z.infer<typeof LabelSeedStateSchema>;
 export type LabelTriageVerdict = z.infer<typeof LabelTriageVerdictSchema>;
 
@@ -223,10 +219,6 @@ export type ArtistRuleVerdict = z.infer<typeof ArtistRuleVerdictSchema>;
 export type LabelArtistRuleVerdict = z.infer<typeof LabelArtistRuleVerdictSchema>;
 
 export type ArtistRuleSource = z.infer<typeof ArtistRuleSourceSchema>;
-
-export type ArtistRulesResponse = Ok<{ rules: ArtistRule[] }>;
-
-export type ArtistRuleAddResponse = Ok<{ rule: ArtistRule }>;
 
 export type MergeLabelResult = z.infer<typeof MergeLabelResultSchema>;
 
@@ -275,8 +267,6 @@ export type CatalogueResponse = Ok<{ summary: CatalogueSummary; tracks: Catalogu
 
 export type CaptureBudgetState = z.infer<typeof CaptureBudgetStateSchema>;
 
-export type CaptureBudgetResponse = Ok<CaptureBudgetState>;
-
 export type TrackWorkKind = z.infer<typeof TrackWorkKindSchema>;
 
 export type TrackWorkScope = z.infer<typeof TrackWorkScopeSchema>;
@@ -284,11 +274,6 @@ export type TrackWorkScope = z.infer<typeof TrackWorkScopeSchema>;
 export type TrackWorkItem = z.infer<typeof TrackWorkItemSchema>;
 
 export type TrackEmbedding = z.infer<typeof TrackEmbeddingSchema>;
-
-export type TrackEmbeddingsResponse = Ok<{
-  embeddings: TrackEmbedding[];
-  nextCursor: string | null;
-}>;
 
 export type PublicUser = z.infer<typeof PublicUserSchema>;
 
@@ -365,17 +350,6 @@ export type RadioNowPlayingResponse = Ok<{ nowPlaying: RadioNowPlaying }>;
 
 export type MixtapesResponse = Ok<{ mixtapes: MixtapeDTO[] }>;
 
-export type ClipsResponse = Ok<{ clips: ClipDTO[] }>;
-
-export type ClipPresignResponse = Ok<{
-  clipId: string;
-  contentType: string;
-  key: string;
-  url: string;
-}>;
-
-export type ClipCutFinalizeResponse = Ok<{ clip: ClipDTO }>;
-
 export type ClipSocialPost = {
   caption?: string;
   clipId: string;
@@ -390,17 +364,7 @@ export type ClipSocialPost = {
 
 export type ClipSocialStatus = ClipSocialPost["status"];
 
-export type ClipSocialPostsResponse = Ok<{ posts: ClipSocialPost[] }>;
-
-export type ClipScheduleResponse = Ok<{ post: ClipSocialPost }>;
-
-export type ClipDripStateResponse = Ok<{ paused: boolean }>;
-
-export type RecordingsResponse = Ok<{ recordings: RecordingDTO[] }>;
-
 export type RecordingResponse = Ok<{ recording: RecordingDTO }>;
-
-export type MixtapeUpdateResponse = Ok<{ mixtape: MixtapeDTO }>;
 
 export type StudioPeak = {
   atMs: number;
@@ -437,9 +401,6 @@ export type AttentionQueue = z.infer<typeof AttentionQueueSchema>;
 export type AttentionResponse = Ok<{ attention: AttentionQueue }>;
 
 export type EditionDTO = z.infer<typeof EditionDTOSchema>;
-
-export type EditionsResponse = Ok<{ editions: EditionDTO[] }>;
-export type EditionResponse = Ok<{ edition: EditionDTO }>;
 
 export type LogbookEntryDTO = {
   body: string;
@@ -483,29 +444,13 @@ export type SubscriptionDTO = z.infer<typeof SubscriptionDTOSchema>;
 
 export type MixtapeSocialPostItem = z.infer<typeof MixtapeSocialPostItemSchema>;
 
-export type MixtapeSocialShowResponse = Ok<{ mixtapeId: string; posts: MixtapeSocialPostItem[] }>;
-
-export type MixtapeDistributeFinalizeResponse = Ok<{ mixtape: MixtapeDTO; platform: string }>;
-
 export type YouTubeAuthStartResponse = Ok<{ authUrl: string }>;
-
-export type RevokeAdminGrantsResponse = Ok<{ epoch: number }>;
 
 export type MixcloudAuthStartResponse = Ok<{ authUrl: string }>;
 
 export type TikTokAuthStartResponse = Ok<{ authUrl: string }>;
 
-export type LastfmAuthStartResponse = Ok<{ authUrl: string; token: string }>;
-
-export type LastfmAuthSessionResponse = Ok<{ name: string; sessionKey: string }>;
-
 export type MixcloudTokenResponse = Ok<{ accessToken: string }>;
-
-export type MixtapeYouTubeInitiateResponse = Ok<{ accessToken: string; sessionUri: string }>;
-
-export type MixtapeYouTubeResyncResponse = Ok<{ url: string; videoId: string }>;
-
-export type MixtapeMixcloudResyncResponse = Ok<{ url: string }>;
 
 export type SubmissionSource = "web" | "cli" | "ssh";
 export type SubmissionStatus = "pending" | "approved" | "rejected";
@@ -546,12 +491,6 @@ export type PublishAdvanceResponse = Ok<{
   pushed: PublishAdvancePush[];
 }>;
 
-export type PublishAdvanceStateResponse = Ok<{ paused: boolean }>;
-
-export type TrackSocialShowResponse = Ok<{ posts: SocialPostItem[]; trackId: string }>;
-
-export type TrackSocialUpdateResponse = Ok<{ platform: string; status: string; trackId: string }>;
-
 export type TrackSearchResult = z.infer<typeof TrackSearchResultSchema>;
 
 export type SearchResponse = Ok<{ results: TrackSearchResult[] }>;
@@ -580,17 +519,6 @@ export type PublishTrackResult = {
 
 export type PublishTrackResponse = Ok<PublishTrackResult>;
 
-export type PresignedUpload = {
-  contentType: string;
-  field: string;
-  key: string;
-  url: string;
-};
-
-export type PresignResponse = Ok<{ logId: string; trackId: string; uploads: PresignedUpload[] }>;
-
-export type FinalizeResponse = Ok<{ logId: string; trackId: string; videoUrl: string }>;
-
 export type SubscribeResponse = Ok<{}>;
 
 export type SpotifyAuthStartResponse = Ok<{ authUrl: string }>;
@@ -599,8 +527,6 @@ export type TrackUpdateResult = {
   fields: string[];
   trackId: string;
 };
-export type TrackUpdateResponse = Ok<TrackUpdateResult>;
-
 export type NewsletterRequest = {
   email: string;
   honeypot?: string;

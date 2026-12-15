@@ -5,6 +5,7 @@ import { getDb, typedRow, typedRows } from "./db";
 import { publishMixtape, setMixtapeMembers, updateMixtape } from "./mixtapes";
 import { copyObject, deleteObject } from "./r2-presign";
 import { ApiError } from "./api-error";
+import { parseArtistsJson } from "./artist-names";
 import { buildTrackMatchIndex, resolveTrackByText } from "./track-match";
 
 const titleMaxLength = 200;
@@ -616,16 +617,6 @@ async function resolveFindingIdsByText(
   );
 
   return items.map((item) => resolveTrackByText(index, item.artists, item.title));
-}
-
-function parseArtistsJson(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw);
-
-    return Array.isArray(parsed) ? parsed.map((value) => String(value)) : [];
-  } catch {
-    return [];
-  }
 }
 
 function serializeTracklist(value: unknown): RecordingTracklistItem[] {

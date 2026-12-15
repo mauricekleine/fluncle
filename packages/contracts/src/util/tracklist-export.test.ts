@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 
-import {
-  beatportSearchLinks,
-  checklist,
-  formatArtists,
-  m3u8,
-  type TrackInput,
-} from "./tracklist-export";
+import { checklist, formatArtists, m3u8, type TrackInput } from "./tracklist-export";
 
 const single: TrackInput[] = [{ artists: ["Shy FX"], title: "Original Nuttah" }];
 
@@ -15,34 +9,10 @@ const twoTrack: TrackInput[] = [
   { artists: ["Noisia"], title: "Shellshock" },
 ];
 
-const accentedBlend: TrackInput[] = [{ artists: ["Nü & Sōn"], title: "Réveillé" }];
-
 {
   assert.equal(formatArtists(["Shy FX"]), "Shy FX");
   assert.equal(formatArtists(["Calyx", "TeeBee"]), "Calyx, TeeBee");
   assert.equal(formatArtists([]), "");
-}
-
-{
-  assert.deepEqual(beatportSearchLinks([]), []);
-}
-
-{
-  const links = beatportSearchLinks(single);
-  assert.equal(links.length, 1);
-  assert.equal(links[0], "https://www.beatport.com/search?q=Shy%20FX%20Original%20Nuttah");
-}
-
-{
-  const [first, second] = beatportSearchLinks(twoTrack);
-  assert.equal(first, "https://www.beatport.com/search?q=Calyx%2C%20TeeBee%20Anatomy");
-  assert.ok(second?.startsWith("https://www.beatport.com/search?q="), "second URL has base");
-}
-
-{
-  const [url] = beatportSearchLinks(accentedBlend);
-  const expected = `https://www.beatport.com/search?q=${encodeURIComponent("Nü & Sōn Réveillé")}`;
-  assert.equal(url, expected);
 }
 
 {
@@ -113,4 +83,4 @@ const accentedBlend: TrackInput[] = [{ artists: ["Nü & Sōn"], title: "Réveill
   assert.ok(lines[2]?.startsWith("3. Logistics — Together"));
 }
 
-console.log("✓ tracklist-export: formatArtists, beatportSearchLinks, m3u8, checklist");
+console.log("✓ tracklist-export: formatArtists, m3u8, checklist");

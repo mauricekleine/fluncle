@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ownedCoverUrl } from "../lib/media";
 
 const FINDING = {
   added_at: "2026-06-15T20:00:00.000Z",
@@ -33,7 +34,26 @@ const MIXTAPE = {
   title: "Checkpoint",
   track_id: "019.F.1A",
 };
-const ROWS = [FINDING, FINDING_NO_COORD, MIXTAPE];
+const OWNED_COVER = {
+  added_at: "2026-06-12T20:00:00.000Z",
+  album_image_key: "covers/owned-master.jpg",
+  album_image_state: "resolved",
+  album_image_updated_at: "2026-06-12T00:00:00.000Z",
+  album_image_url: "https://i.scdn.co/image/hotlinked.jpg",
+  artists_json: '["Owned Artist"]',
+  item_type: "finding" as const,
+  log_id: "020.8.0A",
+  note: null,
+  spotify_url: "https://open.spotify.com/track/owned",
+  title: "Owned Cover",
+  track_id: "owned",
+};
+const ROWS = [FINDING, FINDING_NO_COORD, MIXTAPE, OWNED_COVER];
+const OWNED_COVER_URL = ownedCoverUrl(
+  OWNED_COVER.album_image_key,
+  OWNED_COVER.album_image_updated_at,
+  "large",
+);
 
 const getDb = vi.hoisted(() =>
   vi.fn(async () => ({ execute: vi.fn(async () => ({ rows: ROWS as unknown[] })) })),
@@ -163,5 +183,26 @@ describe("feed.json — findings link home", () => {
 
     const mixtape = feed.items.find((item) => item.url === MIXTAPE_LOG);
     expect(mixtape?.url).toBe(MIXTAPE_LOG);
+  });
+});
+
+describe("every feed serves the owned cover master before Spotify's CDN", () => {
+  it("rss.xml, atom.xml and feed.json carry the same owned cover for a resolved album", async () => {
+    expect(OWNED_COVER_URL).toBeDefined();
+    const ownedCover = OWNED_COVER_URL ?? "";
+
+    const rss = await (await (await handlerFor(import("./rss[.]xml")))()).text();
+    expect(rss).toContain(`<media:content url="${ownedCover}" medium="image"/>`);
+    expect(rss).not.toContain("hotlinked.jpg");
+
+    const atom = await (await (await handlerFor(import("./atom[.]xml")))()).text();
+    expect(atom).toContain(`&lt;img src=&quot;${ownedCover}&quot;`);
+    expect(atom).not.toContain("hotlinked.jpg");
+
+    const json = (await (await (await handlerFor(import("./feed[.]json")))()).json()) as {
+      items: { image?: string; url: string }[];
+    };
+    const item = json.items.find((entry) => entry.url.endsWith("/log/020.8.0A"));
+    expect(item?.image).toBe(ownedCover);
   });
 });
