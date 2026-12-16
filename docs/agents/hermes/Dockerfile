@@ -103,7 +103,7 @@ RUN rm -f /opt/hermes-scripts/*.test.ts \
 COPY apps/cli/assets/fonts/Oxanium-SemiBold.ttf /opt/fonts/Oxanium-SemiBold.ttf
 RUN chmod -R a+rX /opt/fonts
 
-RUN npm install -g @anthropic-ai/claude-code@2.1.347
+RUN npm install -g @anthropic-ai/claude-code@2.1.348
 COPY docs/agents/hermes/claude-managed-settings.d /etc/claude-code/managed-settings.d
 RUN chmod -R a+rX /etc/claude-code
 
