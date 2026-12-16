@@ -1,7 +1,14 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "./api-error";
-import { OPERATOR_TOKEN, readJson, req, setAdminTokenEnv, warmOrpcRouter } from "./orpc-test-kit";
+import {
+  AGENT_TOKEN,
+  OPERATOR_TOKEN,
+  readJson,
+  req,
+  setAdminTokenEnv,
+  warmOrpcRouter,
+} from "./orpc-test-kit";
 
 const captureException = vi.fn();
 const recordLabelTriage = vi.fn();
@@ -71,5 +78,39 @@ describe("record_label_triage keeps a typed ApiError typed", () => {
 
     expect(response?.status).toBe(500);
     expect(captureException).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("record_label_triage bounds what an agent token can store per call", () => {
+  const triageWithEvidence = (evidence: string) =>
+    import("./orpc").then(({ handleOrpc }) =>
+      handleOrpc(
+        req("/admin/labels/some-label/triage", "POST", AGENT_TOKEN, {
+          confidence: "high",
+          evidence,
+          roundId: "round-1",
+          verdict: "dnb",
+        }),
+      ),
+    );
+
+  it("accepts long evidence that fits under the API request ceiling", async () => {
+    recordLabelTriage.mockResolvedValue({
+      droppedInertRules: 0,
+      superseded: false,
+      triageCheckedAt: "2026-12-16T00:00:00.000Z",
+    });
+
+    const response = await triageWithEvidence("x".repeat(400 * 1024));
+
+    expect(response?.status).toBe(200);
+    expect(recordLabelTriage).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers 413 and writes nothing when the body passes the API request ceiling", async () => {
+    const response = await triageWithEvidence("x".repeat(512 * 1024));
+
+    expect(response?.status).toBe(413);
+    expect(recordLabelTriage).not.toHaveBeenCalled();
   });
 });
