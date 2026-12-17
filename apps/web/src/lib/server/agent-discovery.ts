@@ -315,6 +315,7 @@ ${tracks.join("\n")}
 - [Findings API](${siteUrl}/api/v1/findings): the feed as JSON, newest found first, cursor-paginated; accepts limit (max 48) and cursor query params
 - [Tracks API](${siteUrl}/api/v1/tracks): every track, newest release first, numbered pages (page); certified=true narrows to findings, certified=false to the rest
 - [Fresh API](${siteUrl}/api/v1/tracks/fresh): what just came out, the newest releases over a 30-day window, as JSON; accepts limit (max 100)
+- [Track by id](${siteUrl}/api/v1/tracks/{idOrLogId}): one finding or mixtape by Log ID coordinate or Spotify track id, as JSON
 - [Random track](${siteUrl}/api/v1/tracks/random): one pick from the archive, as JSON
 - [Archive search API](${siteUrl}/api/v1/search/archive): search the archive by coordinate, artist, label, album, a bare word, or a plain-language question, as JSON. This searches the archive itself; the track search under Submit is a different endpoint
 - [Reach](${siteUrl}/reach): how far the findings have carried, platform by platform, and the crew aboard over time. The same numbers as JSON at ${siteUrl}/api/v1/reach/stats
