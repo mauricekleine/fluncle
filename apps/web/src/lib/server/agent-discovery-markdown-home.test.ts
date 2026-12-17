@@ -33,4 +33,15 @@ describe("the markdown home — Accept: text/markdown on /", () => {
       expect(body, `markdown home is missing ${page}`).toContain(`(${page})`);
     }
   });
+
+  it("names the track-by-id API that llms.txt lists under Data", async () => {
+    const res = await handleAgentDiscovery(
+      new Request("https://www.fluncle.com/", { headers: { accept: "text/markdown" } }),
+    );
+    const body = (await res?.text()) ?? "";
+    const trackById = "(https://www.fluncle.com/api/v1/tracks/{idOrLogId})";
+
+    expect(llmsTxt).toContain(trackById);
+    expect(body).toContain(`[Track by id]${trackById}`);
+  });
 });

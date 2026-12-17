@@ -703,6 +703,19 @@ export const SURFACES: readonly Surface[] = [
     url: `${SITE}/api/v1/health`,
     weights: { status: "tertiary", web: "tertiary" },
   },
+  {
+    apiFormat: "application/json",
+    exposedContent: [
+      "the /status board as JSON: each public service's health and recent report, the live-set callout, and how long since the prober last reported",
+    ],
+    kind: "api",
+    name: "api.status",
+    operatorNotes:
+      "A file route (apps/web/src/routes/api/v1/status.ts), so it is not in the OpenAPI document. The rave terminal, `fluncle status` and the web status pill read it.",
+    route: "/api/v1/status",
+    url: `${SITE}/api/v1/status`,
+    weights: { web: "tertiary" },
+  },
 
   {
     apiFormat: "application/rss+xml",

@@ -100,6 +100,7 @@ Backfill query controls stay optional strings in the contracts because their han
 | `api.stories`           | `/api/v1/stories`           | the Stories payload as JSON                                                                                                                      | tertiary  |
 | `api.radio.now-playing` | `/api/v1/radio/now-playing` | the radio shared-clock now-playing slot                                                                                                          | tertiary  |
 | `api.health`            | `/api/v1/health`            | the canonical web health check: deployed sha plus a bounded primary database probe, 200 when the database is ok or degraded, 503 when it is down | tertiary  |
+| `api.status`            | `/api/v1/status`            | the `/status` board as JSON: each public service's health and recent report, the live-set callout, and how long since the prober last reported   | tertiary  |
 
 ### Feeds — subscribable syndication documents
 
@@ -329,6 +330,7 @@ The weight ladder within a context is unchanged — **`primary`** (the loud fron
 | `api.stories`                 | tertiary  |           |           |           |
 | `api.radio.now-playing`       | tertiary  |           |           |           |
 | `api.health`                  | tertiary  |           |           | tertiary  |
+| `api.status`                  | tertiary  |           |           |           |
 | `feed.rss`                    | primary   |           |           |           |
 | `feed.atom`                   | secondary |           |           |           |
 | `feed.json`                   | secondary |           |           |           |
