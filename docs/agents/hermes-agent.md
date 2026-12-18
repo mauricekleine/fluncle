@@ -170,7 +170,7 @@ Bearer headers, Cloudflare authentication headers, Discord webhook URLs, and bea
 
 - The boundary is the **server-side role**: the box holds only the `agent`-scoped token, and publish-/irreversible-class actions are refused at the Worker for that role. The private no-public-TCP box shrinks the network surface.
 - An injected `fluncle admin tracks publish …` (say, from a `claude -p` authoring step steered by fetched content) is refused by the Worker no matter how it is dispatched (the CLI, raw `curl` with the printenv'd token), because the token is `agent`-scoped. There is no local wrapper to bypass; there is nothing the token can do that the server allows.
-- **Residual surface:** the sweeps' scoped token. A fully-compromised root box is bounded to the agent role — reads (incl. `enrich-queue`), analysis write-back (`track update`), a TikTok inbox draft. All reversible/internal, none public without the operator; all publish-class is blocked for everyone but the operator.
+- **Residual surface:** the sweeps' scoped token. A fully-compromised root box is bounded to the agent role — reads (incl. `enrich --queue`), analysis write-back (`track update`), a TikTok inbox draft. All reversible/internal, none public without the operator; all publish-class is blocked for everyone but the operator.
 - The scoped credential remains the publish boundary. Every host-timer sweep enters the container as `hermes`; the only root process inside is the idle `tini` → `sleep` main process, bounded by `no-new-privileges` and an empty capability set.
 - Back up `~/.hermes` as an encrypted/snapshot copy only (it holds the sweep secrets file, the cron markers, and the render conductor's state) — never a plaintext off-box tarball.
 

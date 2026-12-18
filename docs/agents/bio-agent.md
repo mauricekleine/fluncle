@@ -39,7 +39,7 @@ The `draft-bio` read gathers facts Worker-side, so the box requires no `FIRECRAW
 
 ## The cardinal safety guarantee: fill an EMPTY bio only
 
-`describe_artist` / `describe_label` fill an entity's bio **only when it is empty**. An entity that already carries a bio — operator-written **or** previously auto-authored — is a no-op (`skipped: true`); the box **never** clobbers an existing bio. **The operator override always wins**, enforced **server-side** (the atomic `fillEmptyArtistBio` / `fillEmptyLabelBio` SQL predicate gated on `bio IS NULL/''`). A gate rejection leaves the entity queued for another pass — up to its attempt budget (below), never forever.
+`describe_artist` / `describe_label` / `describe_album` fill an entity's bio **only when it is empty**. An entity that already carries a bio — operator-written **or** previously auto-authored — is a no-op (`skipped: true`); the box **never** clobbers an existing bio. **The operator override always wins**, enforced **server-side** (the atomic `fillEmptyArtistBio` / `fillEmptyLabelBio` / `fillEmptyAlbumBio` SQL predicate gated on `bio IS NULL/''`). A gate rejection leaves the entity queued for another pass — up to its attempt budget (below), never forever.
 
 ## The voice gate (a hard ship requirement)
 
@@ -121,7 +121,7 @@ So the bypass now writes state, and the state is a queue row. It is deliberately
 
 ## The prompt lives in the DATABASE, not in the image
 
-The authoring prompt is the `describe_artist` / `describe_label` entry in the **prompt registry** ([prompt-registry.md](./prompt-registry.md)). The Worker resolves and renders the registry entry, so the operator can retune it from `/admin/prompts` or the CLI with **no deploy and no rebake**; the box consumes that rendered prompt and carries no independent prompt copy. Every bio records the version that drafted it (the Worker returns `promptVersion`, stamped via `--prompt-version` onto the entity's `*_bio_prompt_version`; `0` = registry default, `N` = override N).
+The authoring prompt is the `describe_artist` / `describe_label` / `describe_album` entry in the **prompt registry** ([prompt-registry.md](./prompt-registry.md)). The Worker resolves and renders the registry entry, so the operator can retune it from `/admin/prompts` or the CLI with **no deploy and no rebake**; the box consumes that rendered prompt and carries no independent prompt copy. Every bio records the version that drafted it (the Worker returns `promptVersion`, stamped via `--prompt-version` onto the entity's `*_bio_prompt_version`; `0` = registry default, `N` = override N).
 
 ## Operator activation
 

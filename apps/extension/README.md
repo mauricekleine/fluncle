@@ -72,7 +72,7 @@ One command. It runs a fresh build and zips the **contents** of `dist/` (so `man
 bun run --cwd apps/extension icons     # → icons-variants/icon128-{a,b,c}.png + wires icons/ to the default
 ```
 
-`scripts/make-icons.sh` (ImageMagick) regenerates three 128×128 store-icon candidates from the source art and fans the chosen one (default `a`; pass `a`/`b`/`c`) out to the `16/32/48/128` set the manifest loads. Each candidate is 96×96 of art inside 16px of transparent padding (the store guideline):
+`scripts/make-icons.sh` (ImageMagick) regenerates three 128×128 store-icon candidates from the source art and fans the chosen one (default `a`; pass `a`/`b`/`c`) out to the `16/32/48/128` set the manifest loads. Candidates **b** and **c** are 96×96 of art inside 16px of transparent padding (the store guideline); **a** is a near-full-bleed 120px coin inside 4px of padding:
 
 - **a** — the cosmonaut mark on a gold-rimmed deep-field disc (clean brand coin; the wired default).
 - **b** — a circular crop of the cover (eclipse + cosmonaut porthole).
