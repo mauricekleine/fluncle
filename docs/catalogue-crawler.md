@@ -243,7 +243,7 @@ The cadence is a budget decision, not a taste one. Every enabled label costs abo
 
 Each due pass re-arms eligible MusicBrainz label nodes, probes the tail, pages backward, and stops when a page adds no release nodes. `REARM_BATCH` bounds each tick, oldest-done-first; a label the tick skips stays due and comes round on the next one.
 
-The **allowed-artist tail re-arm** is deliberately NOT on this schedule. It is a much narrower population — one node per identity carrying an allow rule, minted by the operator rather than by the crawl — so its daily cadence (`ALLOWED_ARTIST_REARM_AFTER_DAYS`) is a rounding error against the same budget. The scoped label re-arm and the allow-rule re-arm are watermark-driven, not cadence-driven, and are likewise untouched by the schedule.
+The **allowed-artist tail re-arm** is deliberately NOT on this schedule. It is a much narrower population — one node per identity carrying an allow rule, minted by the operator rather than by the crawl — so its daily cadence (`STALE_ALLOWED_ARTIST_MS`, `crawl-due-work.ts`) is a rounding error against the same budget. The scoped label re-arm and the allow-rule re-arm are watermark-driven, not cadence-driven, and are likewise untouched by the schedule.
 
 Scope changes get their own re-arm legs, because a `done` frontier node never revives on its own and a widened scope would otherwise silently strand the back catalogue that was walked-and-refused under the old rules:
 

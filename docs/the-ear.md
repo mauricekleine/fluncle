@@ -22,14 +22,14 @@ So the arithmetic happens **once, ahead of time**, in a periodic sweep, exactly 
 
 Six columns on `tracks`, written **only** by the sweep and meaningful **only** on a catalogue row (the sweep anti-joins `findings` and never touches one, so a non-null `nearest_finding_score` is itself a catalogue marker):
 
-| column                     | what it holds                                                                                                                                             |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `nearest_finding_score`    | cosine similarity to the nearest finding (`1 − vector_distance_cos`, so higher is nearer). The Ear's sort key.                                            |
-| `nearest_finding_track_id` | **which** finding. The row's WHY.                                                                                                                         |
-| `capture_priority`         | −3…3, the pre-audio ladder (−1 a ruled-out label, −2 a duplicate, −3 unauthorized). The capture queue's sort key.                                         |
-| `duplicate_of_track_id`    | the finding OR canonical catalogue sibling this row is the SAME RECORDING as. The duplicate's WHY — see _Duplicates_.                                     |
-| `catalogue_rank_corpus`    | the corpus fingerprint the values above were computed against, `"<logic-version>:<findings>:<embedded>:<qualified-count>:<qualified-digest>"`. Staleness. |
-| `catalogue_ranked_at`      | when. Freshness for the operator; never a predicate.                                                                                                      |
+| column                     | what it holds                                                                                                                                                               |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nearest_finding_score`    | cosine similarity to the nearest finding (`1 − vector_distance_cos`, so higher is nearer). The Ear's sort key.                                                              |
+| `nearest_finding_track_id` | **which** finding. The row's WHY.                                                                                                                                           |
+| `capture_priority`         | −3…3, the pre-audio ladder (−1 a ruled-out label, −2 a duplicate, −3 unauthorized). The capture queue's sort key.                                                           |
+| `duplicate_of_track_id`    | the finding OR canonical catalogue sibling this row is the SAME RECORDING as. The duplicate's WHY — see _Duplicates_.                                                       |
+| `catalogue_rank_corpus`    | the corpus fingerprint the values above were computed against, `"<logic-version>:<findings>:<embedded>:<qualified-count>:<qualified-digest>:<material-digest>"`. Staleness. |
+| `catalogue_ranked_at`      | when. Freshness for the operator; never a predicate.                                                                                                                        |
 
 The Ear read uses `tracks_catalogue_ear_idx` (`is_catalogue`, `dismissed_at`, `nearest_finding_score`, `track_id`) so the active catalogue slice and stable score order share one composite walk. Its capture lens uses `tracks_catalogue_capture_idx` (`is_catalogue`, `dismissed_at`, `capture_priority`, `track_id`); vendor capture work uses the sibling `tracks_vendor_worklist_idx` without the dismissed-state key. NULLs sort first in an ASC index, so a DESC walk reaches ranked rows first and stops at the page's `LIMIT` — the cost is the page, not the corpus.
 
@@ -43,7 +43,7 @@ Per [docs/local-database.md](./local-database.md):
 
 ### Self-healing, by fingerprint
 
-Staleness has two halves. The **corpus half** is a fingerprint stored on every ranked row: `"<version>:<findings>:<embedded findings>:<qualified-artist set size>:<set digest>"`. The two finding counts move whenever the corpus side could change (log a finding, or embed one). The **qualified-artist set** (its size, plus a digest — see below) moves whenever a SECOND-ORDER authorization change could happen: an artist crossing the qualification line (a certified finding, or a weighted release count ≥ 3 on `enabled` labels) flips the answer for _every_ catalogue track that credits them — an unbounded, un-enumerable fan-out that a global re-stale is the right tool for. A row whose stored fingerprint differs from the live one is stale and re-ranks on a later tick. A leading logic version (`v5`) forces one self-healing full re-rank when the sweep's algorithm itself changes.
+Staleness has two halves. The **corpus half** is a fingerprint stored on every ranked row: `"<version>:<findings>:<embedded findings>:<qualified-artist set size>:<set digest>:<material digest>"`. The two finding counts move whenever the corpus side could change (log a finding, or embed one). The **qualified-artist set** (its size, plus a digest — see below) moves whenever a SECOND-ORDER authorization change could happen: an artist crossing the qualification line (a certified finding, or a weighted release count ≥ 3 on `enabled` labels) flips the answer for _every_ catalogue track that credits them — an unbounded, un-enumerable fan-out that a global re-stale is the right tool for. A row whose stored fingerprint differs from the live one is stale and re-ranks on a later tick. A leading logic version (`v6`) forces one self-healing full re-rank when the sweep's algorithm itself changes.
 
 Staleness combines a qualified-artist-set fingerprint with targeted invalidation: null a track's rank when its artist edges change, null a label's tracks when its ruling changes, and re-rank a vectored row that still carries a non-negative pre-audio tier.
 
@@ -276,7 +276,7 @@ A ranked list he can only read is a report; the operator ruled it must be a plac
 
 Both `adminAuth` (operator **or** agent), registered in the contract as `admin-catalogue`:
 
-- **`list_catalogue_tracks`** → `GET /admin/catalogue?lens=&limit=` — the ranked read + the summary. `lens` is `ear` | `capture` | `quarantine` | `dismissed`.
+- **`list_catalogue_tracks`** → `GET /admin/catalogue?lens=&limit=` — the ranked read + the summary. `lens` is `ear` | `capture` | `quarantine` | `dismissed` | `failed` | `long` | `unmatched`.
 - **`rank_catalogue`** → `POST /admin/catalogue/rank?limit=` — one tick of the sweep. `remaining > 0` means run it again.
 - **`clear_wrong_audio`** → `POST /admin/catalogue/wrong-audio/clear` — the operator's override on the wrong-audio quarantine (§ Wrong audio). **OPERATOR tier**, unlike the two above: an agent does not get to reverse the machine's verdict on its own output.
 - **`force_capture`** → `POST /admin/catalogue/force-capture` — the dupe-veto escape hatch (§ Duplicates): lift a WRONG duplicate veto so the row is captured anyway. **OPERATOR tier**, the `clear_wrong_audio` class — overruling the machine's own duplicate verdict is not an agent's call.
@@ -322,8 +322,8 @@ Fluncle's Frontier (§ above — the per-user playlist, shipped DARK):
 
 - `apps/web/src/lib/server/frontier-playlist.ts` — the kill switch, the daily mint cap, mint-or-refresh (the mirror guard + the shared-Spotify-budget defer), the paced `refreshAllFrontierPlaylists` drain (the per-user cursor + due-gate), and the cover upload leg (`putFrontierCover` + the worklist).
 - `apps/web/src/lib/server/frontier-playlist.integration.test.ts` — **the behaviour proof** (switch-off makes no Spotify call, create-once idempotence, the URI order, the description, the mirror guard, the daily cap, the sweep's iteration, the scope-failure degradation).
-- `packages/contracts/src/orpc/me-frontier.ts` + `apps/web/src/lib/server/orpc/me-frontier.ts` — the two `/me` ops (mint + read).
-- `packages/contracts/src/orpc/admin-frontier.ts` + `apps/web/src/lib/server/orpc/admin-frontier.ts` — the admin `refresh_frontier_playlists` op; `apps/cli/src/commands/admin-frontier.ts` is the thin client.
+- `packages/contracts/src/orpc/me-frontier.ts` + `apps/web/src/lib/server/orpc/me-frontier.ts` — the four `/me` ops (mint, read, and the two edition reads).
+- `packages/contracts/src/orpc/admin-frontier.ts` + `apps/web/src/lib/server/orpc/admin-frontier.ts` — the admin `refresh_frontier_playlists`, `get_frontier_minting` / `set_frontier_minting`, and `upload_frontier_covers` ops; `apps/cli/src/commands/admin-frontier.ts` is the thin client.
 - `apps/web/src/lib/server/frontier-cover-html.ts` + `apps/web/src/lib/server/frontier-cover.ts` — the Worker-compatible cover markup, render, upload, and bounded backfill.
 - `docs/agents/hermes/scripts/frontier-refresh-sweep.{ts,sh}` (+ `.test.ts`) + `docs/agents/hermes/frontier-refresh-timer/` — the paced `fluncle-frontier-refresh` cron (every ~15 min).
 
