@@ -117,7 +117,7 @@
   "engines": {
     "bun": ">=1.4.4"
   },
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "// overrides": {
     "@cloudflare/config>zod": "Drop when @cloudflare/config requires Zod 4.6.6 or newer instead of pinning 4.4.3.",
     "@cloudflare/vite-plugin>ws": "Drop when @cloudflare/vite-plugin requires ws 8.23.0 or newer instead of pinning 8.21.0 (GHSA-37g9-w4hg-h9qr).",
