@@ -67,11 +67,11 @@ describe("adminContractRequest path building", () => {
   });
 
   test("refuses a path parameter that is not a string before any request leaves", async () => {
-    await expect(
-      adminContractRequest("remove_artist_rule", {
-        id: 7,
-      } as unknown as Input<"remove_artist_rule">),
-    ).rejects.toThrow(TypeError);
+    const failure = await adminContractRequest("remove_artist_rule", {
+      id: 7,
+    } as unknown as Input<"remove_artist_rule">).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(TypeError);
     expect(calls).toEqual([]);
   });
 });
