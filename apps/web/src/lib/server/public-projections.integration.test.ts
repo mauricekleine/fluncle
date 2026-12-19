@@ -946,6 +946,12 @@ describe("public shadow projections", () => {
 
     await drainRepairs(1);
     await rebuildDefaultTrackHubAnchors(db, { generation: "anchors-b", now: () => NOW });
+    expect(await auditPublicProjections(db)).toMatchObject({
+      aggregatesMatched: true,
+      artistMatched: true,
+      scheduledArtistRepairs: [],
+      scheduledTrackRepairs: [],
+    });
   });
 
   it("resumes sorted generations, preserves live rows, detects drift, and converges in bounded passes", async () => {
