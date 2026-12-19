@@ -143,7 +143,7 @@ describe("the audit verification ladder", () => {
 
     expect(status).toBe(0);
     expect(fixture.calls()).toContain(
-      "bun scripts/bun-canary.ts lint --no-script --no-type-aware --no-error-on-unmatched-pattern touched.ts",
+      "bun lint --no-script --no-type-aware --no-error-on-unmatched-pattern touched.ts",
     );
   });
 
@@ -157,12 +157,8 @@ describe("the audit verification ladder", () => {
     expect(record).toMatchObject({ failed: 0, ran: 2 });
     const calls = fixture.calls();
     expect(calls).toContain("bun fmt --check --no-error-on-unmatched-pattern touched.ts");
-    expect(
-      calls.some((call) => /^bun scripts\/bun-canary\.ts lint .* touched\.ts$/.test(call)),
-    ).toBe(true);
-    expect(
-      calls.some((call) => /^bun (?:fmt|scripts\/bun-canary\.ts lint)( --\S+)*$/.test(call)),
-    ).toBe(false);
+    expect(calls.some((call) => /^bun lint .* touched\.ts$/.test(call))).toBe(true);
+    expect(calls.some((call) => /^bun (?:fmt|lint)( --\S+)*$/.test(call))).toBe(false);
     expect(calls.some((call) => call.includes("run check"))).toBe(false);
     expect(calls.some((call) => call.endsWith("typecheck") && !call.includes("--cwd"))).toBe(false);
   });
@@ -264,9 +260,7 @@ describe("the audit verification ladder", () => {
     const { record } = fixture.run();
 
     expect(record.steps).toContainEqual({ reason: "no-headroom", state: "skipped", step: "lint" });
-    expect(fixture.calls().some((call) => call.startsWith("bun scripts/bun-canary.ts lint"))).toBe(
-      false,
-    );
+    expect(fixture.calls().some((call) => call.startsWith("bun lint"))).toBe(false);
   });
 
   test("a failing check fails the ladder so the driver can call the branch red", () => {

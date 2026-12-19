@@ -87,7 +87,7 @@ if (stage === "lint" && process.cwd() === path.join(root, "apps/raycast")) {
 if (["format:check", "lint"].includes(stage) && (args.includes("--list-files") || fs.existsSync(path.join(root, ".turbo/real-static")))) {
   const argv = stage === "format:check"
     ? ["fmt", "--check", ...args.slice(2)]
-    : [process.env.FIXTURE_LINT_SCRIPT, "lint", "--no-script", ...args.slice(2)];
+    : ["lint", "--no-script", ...args.slice(2)];
   const result = require("node:child_process").spawnSync(process.env.FIXTURE_BUN, argv, { stdio: "inherit" });
   process.exit(result.status ?? 1);
 }
@@ -127,7 +127,6 @@ function verify(root: string, ...args: string[]) {
     env: {
       ...process.env,
       FIXTURE_BUN: process.execPath,
-      FIXTURE_LINT_SCRIPT: join(source, "scripts/bun-canary.ts"),
       FIXTURE_ROOT: root,
       FLUNCLE_VITEST_COVERAGE: "true",
       PATH: `${root}/bin:${process.env.PATH}`,

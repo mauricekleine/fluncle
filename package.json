@@ -63,8 +63,8 @@
     "format": "bun fmt",
     "format:check": "bun fmt --check",
     "go:check": "TURBO_CACHE_DIR=\"${TURBO_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/turbo/fluncle}\" turbo run lint format:check --filter=@fluncle/ssh --filter=@fluncle/dns",
-    "lint": "bun scripts/bun-canary.ts lint --no-script",
-    "lint:fix": "bun scripts/bun-canary.ts lint --no-script --fix",
+    "lint": "bun lint --no-script",
+    "lint:fix": "bun lint --no-script --fix",
     "quality:classify": "node scripts/quality/classify.mjs",
     "quality:history": "node scripts/quality/history-report.mjs",
     "quality:workflows": "bun test scripts/quality/workflows.test.ts",
@@ -115,7 +115,7 @@
     "vue": "3.5.47"
   },
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   },
   "packageManager": "bun@1.5.0",
   "// overrides": {

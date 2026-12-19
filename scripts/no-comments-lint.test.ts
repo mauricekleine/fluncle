@@ -4,7 +4,6 @@ import { join } from "node:path";
 
 import { expect, test } from "bun:test";
 
-const BUN_CANARY = Bun.fileURLToPath(new URL("bun-canary.ts", import.meta.url));
 const REPOSITORY = Bun.fileURLToPath(new URL("../", import.meta.url));
 const PLUGIN = Bun.fileURLToPath(new URL("../tools/oxlint/no-comments/index.ts", import.meta.url));
 
@@ -77,7 +76,6 @@ async function runLint(fixture: string, fix: boolean): Promise<RunResult> {
     const run = Bun.spawn(
       [
         process.execPath,
-        BUN_CANARY,
         "lint",
         "--no-script",
         "--format=json",

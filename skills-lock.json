@@ -43,7 +43,7 @@
       "sourceType": "local"
     },
     "fluncle-hetzner-ops": {
-      "computedHash": "21f3d8f29f4206147091e168b8c8c5398889902510b4b0f68141555d8a5289b1",
+      "computedHash": "c1d3ab7176e4b8c6fafe7afc842e047a63cc3a9fbbcc2071158a76ba7fa4a0fb",
       "source": "./packages/skills/fluncle-hetzner-ops",
       "sourceType": "local"
     },
