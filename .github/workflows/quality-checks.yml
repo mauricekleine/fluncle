@@ -137,14 +137,6 @@ jobs:
             turbo-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'turbo.json') }}-
             turbo-v2-${{ runner.os }}-
 
-      - name: Install Bun canary for lint
-        if: matrix.leg == 'packages'
-        env:
-          BUN_CANARY_DIR: ${{ runner.temp }}/bun-canary
-        run: |
-          bun scripts/bun-canary.ts --revision
-          echo "$BUN_CANARY_DIR" >> "$GITHUB_PATH"
-
       - name: Run static policy
         if: matrix.leg == 'packages'
         run: node scripts/quality/measure.mjs --lane static --metrics "$RUNNER_TEMP/quality-metrics.jsonl" -- node scripts/quality/run-lane.mjs --plan "$RUNNER_TEMP/quality-plan.json" --lane static

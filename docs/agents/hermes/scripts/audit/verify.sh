@@ -114,9 +114,8 @@ if [ -z "${CHANGED[*]+set}" ]; then
 else
 	log "${#CHANGED[@]} changed path(s)"
 
-	BUN_CANARY=(bun scripts/bun-canary.ts)
 	step format 256 -- bun fmt --check --no-error-on-unmatched-pattern "${CHANGED[@]}"
-	step lint "${AUDIT_VERIFY_LINT_HEADROOM_MB}" -- "${BUN_CANARY[@]}" lint --no-script --no-type-aware --no-error-on-unmatched-pattern "${CHANGED[@]}"
+	step lint "${AUDIT_VERIFY_LINT_HEADROOM_MB}" -- bun lint --no-script --no-type-aware --no-error-on-unmatched-pattern "${CHANGED[@]}"
 
 	PACKAGES=()
 	while IFS= read -r package_dir; do
