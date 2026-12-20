@@ -61,7 +61,6 @@ export type CrawlDueClaim = {
   artistsRearmed: number;
   claimExpiresAt: string;
   claimToken: string;
-  hasMore: boolean;
   items: CrawlDueRow[];
   promoted: number;
   reaped: number;
@@ -1165,11 +1164,6 @@ export async function claimCrawlDueWork(
           where state = 'leased' and claimed_by = ? and claim_token = ?
           order by claim_position`,
       },
-      {
-        args: [],
-        sql: `select node_id from crawl_due_work indexed by crawl_due_work_ready_idx
-          where state = 'ready' order by hop, demand_rank, created_at, node_id limit 1`,
-      },
     ],
     "write",
   );
@@ -1178,7 +1172,6 @@ export async function claimCrawlDueWork(
     artistsRearmed: promotion.artistsRearmed,
     claimExpiresAt: items[0]?.claimExpiresAt ?? claimExpiresAt,
     claimToken,
-    hasMore: (results[2]?.rows.length ?? 0) > 0,
     items,
     promoted: promotion.promoted,
     reaped,
