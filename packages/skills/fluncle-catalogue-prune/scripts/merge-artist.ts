@@ -4,6 +4,8 @@ import { writeFileSync } from "node:fs";
 
 import { type Client, type Row } from "@libsql/client/web";
 
+import { publicTrackWhere } from "../../../../apps/web/src/db/public-track-visibility";
+
 import {
   type Catalogue,
   loadCatalogue,
@@ -57,6 +59,35 @@ export function referenceStatements(
   out.push({ args: [duplicateId], sql: `delete from ${ref.table} where ${refWhere(ref)}` });
 
   return out;
+}
+
+export function movedEdgeCensusStatement(duplicateId: string, canonicalId: string): MergeStatement {
+  return {
+    args: [duplicateId, canonicalId],
+    sql: `select coalesce(sum(case when ${publicTrackWhere("t")} then 1 else 0 end), 0) as renderable,
+             coalesce(sum(case when t.is_catalogue = 0 then 1 else 0 end), 0) as certified,
+             coalesce(sum(case when t.key is not null and t.has_embedding = 1 then 1 else 0 end), 0)
+               as rankable
+        from track_artists ta
+        join tracks t on t.track_id = ta.track_id
+       where ta.artist_id = ?
+         and not exists (select 1 from track_artists c
+                          where c.track_id = ta.track_id and c.artist_id = ?)`,
+  };
+}
+
+async function readMovedEdgeCredit(
+  db: Client,
+  duplicateId: string,
+  canonicalId: string,
+): Promise<{ certified: number; rankable: number; renderable: number }> {
+  const census = (await db.execute(movedEdgeCensusStatement(duplicateId, canonicalId))).rows[0];
+
+  return {
+    certified: Number(census?.["certified"] ?? 0),
+    rankable: Number(census?.["rankable"] ?? 0),
+    renderable: Number(census?.["renderable"] ?? 0),
+  };
 }
 
 export type MergePlan = {
@@ -479,28 +510,13 @@ export async function main(
     );
   }
 
-  const census = duplicate
-    ? ((
-        await db.execute({
-          args: [duplicate.id, canonical.id],
-          sql: `select count(*) as renderable,
-                   coalesce(sum(case when t.is_catalogue = 0 then 1 else 0 end), 0) as certified
-              from track_artists ta
-              join tracks t on t.track_id = ta.track_id
-             where ta.artist_id = ?
-               and not exists (select 1 from track_artists c
-                                where c.track_id = ta.track_id and c.artist_id = ?)`,
-        })
-      ).rows[0] as { certified?: unknown; renderable?: unknown } | undefined)
-    : undefined;
-  const credit = {
-    certified: Number(census?.certified ?? 0),
-    renderable: Number(census?.renderable ?? 0),
-  };
+  const credit = duplicate
+    ? await readMovedEdgeCredit(db, duplicate.id, canonical.id)
+    : { certified: 0, rankable: 0, renderable: 0 };
 
   if (duplicate) {
     console.log(
-      `\nhub counts on ${canonical.slug}: renderable +${credit.renderable} · certified +${credit.certified}`,
+      `\nhub counts on ${canonical.slug}: renderable +${credit.renderable} · certified +${credit.certified} · rankable +${credit.rankable}`,
     );
   }
 
@@ -551,10 +567,11 @@ export async function main(
     });
 
     statements.push({
-      args: [credit.renderable, credit.certified, canonical.id],
+      args: [credit.renderable, credit.certified, credit.rankable, canonical.id],
       sql: `update artists
             set renderable_track_count = max(0, renderable_track_count + ?),
-                certified_finding_count = max(0, certified_finding_count + ?)
+                certified_finding_count = max(0, certified_finding_count + ?),
+                rankable_track_count = max(0, rankable_track_count + ?)
           where id = ?`,
     });
   }

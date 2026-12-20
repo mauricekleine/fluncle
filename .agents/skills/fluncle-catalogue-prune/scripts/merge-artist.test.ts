@@ -7,7 +7,17 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { type Client } from "@libsql/client/web";
 
 import { type Catalogue } from "./lib";
-import { ARTIST_REFERENCES, main, planMerge, reconcile, referenceStatements } from "./merge-artist";
+import { LONG_FORM_MS } from "../../../../apps/web/src/lib/catalogue-eligibility";
+import { createProjectionTestDb } from "../../../../apps/web/src/test/projection-schema";
+
+import {
+  ARTIST_REFERENCES,
+  main,
+  movedEdgeCensusStatement,
+  planMerge,
+  reconcile,
+  referenceStatements,
+} from "./merge-artist";
 
 type Row = Record<string, unknown>;
 type Statement = { args?: unknown; sql: string };
@@ -91,8 +101,8 @@ function stub(rowsFor: (sql: string) => Row[] | undefined = () => undefined): St
         return { rows: row ? [row] : [], rowsAffected: 1 };
       }
 
-      if (/count\(\*\) as renderable/.test(sql)) {
-        return { rows: [{ certified: 0, renderable: 2 }], rowsAffected: 1 };
+      if (/as rankable/.test(sql)) {
+        return { rows: [{ certified: 0, rankable: 1, renderable: 2 }], rowsAffected: 1 };
       }
 
       return { rows: [], rowsAffected: 1 };
@@ -388,7 +398,8 @@ describe("--confirm", () => {
     const hub = s.batches[0]?.stmts.find((st) => /renderable_track_count = max/.test(st.sql));
     expect(hub).toBeDefined();
 
-    expect(hub?.args).toEqual([2, 0, "A_CANON"]);
+    expect(hub?.sql).toContain("rankable_track_count = max(0, rankable_track_count + ?)");
+    expect(hub?.args).toEqual([2, 0, 1, "A_CANON"]);
   });
 
   test("--set-mbid overrides the identity and clears resolved_at for a re-walk", async () => {
@@ -711,4 +722,31 @@ test("an identity repoint that changes credit visibility purges the canonical tr
     "https://www.fluncle.com/track/t_canon_only",
     "https://www.fluncle.com/track/t_shared",
   ]);
+});
+
+describe("movedEdgeCensusStatement", () => {
+  test("credits only the edges the merge moves, counted the way reconcile_hub_counts counts them", async () => {
+    const db = await createProjectionTestDb();
+    await db.executeMultiple(`
+      alter table tracks add column is_catalogue integer not null default 1;
+      insert into tracks (track_id, title, duration_ms, key, has_embedding, is_catalogue) values
+        ('t_public', 'Public Roller', 300000, '8A', 1, 1),
+        ('t_long', 'Two Hour Mix', ${LONG_FORM_MS + 1}, '8A', 1, 1),
+        ('t_spoken', 'Public Roller (Interview)', 300000, null, 0, 1),
+        ('t_finding_long', 'Certified Mix', ${LONG_FORM_MS + 1}, null, 0, 0),
+        ('t_shared', 'Shared Roller', 300000, '8A', 1, 0);
+      insert into findings (track_id) values ('t_finding_long'), ('t_shared');
+      insert into track_artists (track_id, artist_id) values
+        ('t_public', 'A_DUP'), ('t_long', 'A_DUP'), ('t_spoken', 'A_DUP'),
+        ('t_finding_long', 'A_DUP'), ('t_shared', 'A_DUP'), ('t_shared', 'A_CANON');
+    `);
+
+    const census = (await db.execute(movedEdgeCensusStatement("A_DUP", "A_CANON"))).rows[0];
+
+    expect({
+      certified: Number(census?.["certified"]),
+      rankable: Number(census?.["rankable"]),
+      renderable: Number(census?.["renderable"]),
+    }).toEqual({ certified: 1, rankable: 2, renderable: 2 });
+  });
 });

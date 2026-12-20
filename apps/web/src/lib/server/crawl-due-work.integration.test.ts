@@ -390,13 +390,24 @@ describe("crawl due-work runtime", () => {
     ];
     await promoteCrawlDueWork(db, { limit: 5, now: () => NOW });
 
-    const claim = await claimCrawlDueWork(db, {
-      claimedBy: "worker-a",
-      leaseMs: 60_000,
-      limit: 5,
-      now: () => NOW,
-      token: "claim-a",
-    });
+    const claimBatches: Parameters<Client["batch"]>[0][] = [];
+    const claim = await claimCrawlDueWork(
+      {
+        batch: async (...args: Parameters<Client["batch"]>) => {
+          claimBatches.push(args[0]);
+          return db.batch(...args);
+        },
+        execute: db.execute.bind(db),
+      },
+      {
+        claimedBy: "worker-a",
+        leaseMs: 60_000,
+        limit: 5,
+        now: () => NOW,
+        token: "claim-a",
+      },
+    );
+    expect(claimBatches.at(-1)).toHaveLength(2);
     expect(claim.items.map((row) => row.nodeId)).toEqual(expectedNodeIds);
     expect(claim.items.map((row) => row.claimPosition)).toEqual([0, 1, 2, 3, 4]);
     expect(claim.items.every((row) => row.claimedBy === "worker-a")).toBe(true);
