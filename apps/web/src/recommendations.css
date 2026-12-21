@@ -354,6 +354,15 @@
   outline-offset: 2px;
 }
 
+/* On an unlit row the pill heats in cream and the Dust Veil (The Unlit Rule): it answers the hand
+   without the certification light. The focus ring above stays Eclipse Gold. */
+:is(.rec-row--unlit, .rec-candidate--unlit) .rec-add-pill:hover:not(:disabled),
+:is(.rec-row--unlit, .rec-candidate--unlit) .rec-add-pill:focus-visible {
+  background: var(--dust-veil);
+  border-color: color-mix(in oklch, var(--starlight-cream) 42%, transparent);
+  color: var(--starlight-cream);
+}
+
 .rec-add-pill:disabled {
   cursor: default;
   opacity: 0.62;

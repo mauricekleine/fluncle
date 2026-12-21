@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { type ChatFinding, FindingCard } from "@/components/chat/finding-card";
 import { SpotifyIcon } from "@/components/platform-icons";
 import { TrackArtwork } from "@/components/track-artwork";
+import { TrackChips } from "@/components/track-row";
 import { formatKey, type KeyNotation } from "@/lib/key-notation";
 import { albumCoverAtSize } from "@/lib/media";
 import { toQueueTrack } from "@/lib/player-tracks";
@@ -145,7 +146,12 @@ function ChainStep({
             </Link>
           ) : null}
           {step.reason ? <Badge variant="secondary">{step.reason}</Badge> : null}
-          {keyText ? <span className="text-xs text-muted-foreground">{keyText}</span> : null}
+          <TrackChips
+            bpm={step.bpm}
+            className="mt-0"
+            durationMs={step.durationMs}
+            musicalKey={keyText || undefined}
+          />
         </div>
       </div>
 

@@ -7,7 +7,6 @@ import {
   GearSixIcon,
   MegaphoneIcon,
   ScissorsIcon,
-  TrashIcon,
   UploadSimpleIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
@@ -24,6 +23,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { readError } from "@/lib/read-error";
 import { ensureAdmin } from "@/lib/admin-guard";
 import { AdminShell } from "@/components/admin/admin-shell";
+import { DeleteClipButton } from "@/components/admin/clip-card";
 import { RecordingCueRail } from "@/components/admin/recording-cue-rail";
 import { StudioCropFrame } from "@/components/admin/studio-crop-frame";
 import { StudioEnergyLane } from "@/components/admin/studio-energy-lane";
@@ -720,15 +720,11 @@ function ClipRow({
         </span>
       </button>
       <Badge variant={clip.status === "done" ? "default" : "outline"}>{clip.status}</Badge>
-      <Button
-        aria-label="Delete clip"
-        disabled={deleting}
-        onClick={onDelete}
-        size="icon-sm"
-        variant="ghost"
-      >
-        <TrashIcon aria-hidden="true" />
-      </Button>
+      <DeleteClipButton
+        deleting={deleting}
+        onDelete={onDelete}
+        rangeLabel={`${formatClock(clip.inMs / 1000)} – ${formatClock(clip.outMs / 1000)}`}
+      />
     </li>
   );
 }

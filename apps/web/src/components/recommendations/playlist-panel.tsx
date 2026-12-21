@@ -354,7 +354,12 @@ function CandidateRow({
       <span className="rec-candidate-body">
         <span className="rec-candidate-title">{hit.title}</span>
         <span className="rec-candidate-artists">{artistLine}</span>
-        <TrackReadout bpm={hit.bpm} musicalKey={hit.key} notation={notation} />
+        <TrackReadout
+          bpm={hit.bpm}
+          durationMs={hit.durationMs}
+          musicalKey={hit.key}
+          notation={notation}
+        />
       </span>
       <span className="rec-candidate-tail">
         {hit.certified && hit.logId ? (
