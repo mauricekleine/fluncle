@@ -2167,6 +2167,11 @@ a.catalogue-letter:focus-visible {
   color: var(--eclipse-gold);
 }
 
+.hub-this-month-row a.hub-tile-certified:hover .artist-grid-line,
+.hub-this-month-row a.hub-tile-certified:focus-visible .artist-grid-line {
+  color: var(--eclipse-glow);
+}
+
 .hub-this-month-row a:focus-visible {
   border-radius: var(--rounded-md);
   outline: 2px solid var(--ring);
@@ -2434,6 +2439,11 @@ a.catalogue-letter:focus-visible {
    about the artist, independent of the browse mode). */
 .hub-grid .hub-tile-select.hub-tile-certified .artist-grid-line {
   color: var(--eclipse-gold);
+}
+
+.hub-grid .hub-tile-select.hub-tile-certified:hover .artist-grid-line,
+.hub-grid .hub-tile-select.hub-tile-certified:focus-visible .artist-grid-line {
+  color: var(--eclipse-glow);
 }
 
 /* Keyboard focus — the canonical Eclipse ring, as everywhere. */
@@ -4491,6 +4501,13 @@ a.catalogue-letter:focus-visible {
 .saves-row--unlit:hover .saves-cover,
 .saves-row--unlit:focus-within .saves-cover {
   border-color: var(--border);
+}
+
+/* The unlit row's ⋮ heats to cream, never gold: the canonical row menu's own heat
+   (`.track-menu-trigger`), so the control still answers the hand without spending the light. */
+.saves-row--unlit .saves-row-menu:hover,
+.saves-row--unlit .saves-row-menu:focus-visible {
+  color: var(--foreground);
 }
 
 /* The Sent ledger, held clearly apart from the keep-lists above it. A status

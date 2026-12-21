@@ -16,6 +16,17 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { readError } from "@/lib/read-error";
 import { InstagramIcon, TiktokIcon } from "@/components/platform-icons";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@fluncle/ui/components/alert-dialog";
 import { Button } from "@fluncle/ui/components/button";
 import { Checkbox } from "@fluncle/ui/components/checkbox";
 import { Input } from "@fluncle/ui/components/input";
@@ -230,19 +241,72 @@ export function ClipCard({
             <span className="text-xs text-muted-foreground">Cutting…</span>
           )}
 
-          <Button
-            aria-label="Delete clip"
+          <DeleteClipButton
             className="ml-auto"
+            deleting={deleting}
+            onDelete={onDelete}
+            rangeLabel={rangeLabel}
+            setTitle={setTitle}
+          />
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export function DeleteClipButton({
+  className,
+  deleting,
+  onDelete,
+  rangeLabel,
+  setTitle,
+}: {
+  className?: string;
+  deleting: boolean;
+  onDelete: () => void;
+  rangeLabel: string;
+  setTitle?: string;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <AlertDialog onOpenChange={setOpen} open={open}>
+      <AlertDialogTrigger
+        render={
+          <Button
+            aria-label={`Delete the ${rangeLabel} clip`}
+            className={className}
             disabled={deleting}
-            onClick={onDelete}
             size="icon-sm"
             variant="ghost"
           >
             <TrashIcon aria-hidden="true" />
           </Button>
-        </div>
-      </div>
-    </article>
+        }
+      />
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete the {rangeLabel} clip?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {setTitle ? `Cut from ${setTitle}. ` : ""}Its in and out points, crop and caption go
+            with it, and there is no undo. The set itself stays.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep it</AlertDialogCancel>
+          <AlertDialogAction
+            disabled={deleting}
+            onClick={() => {
+              setOpen(false);
+              onDelete();
+            }}
+            variant="destructive"
+          >
+            Delete clip
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
