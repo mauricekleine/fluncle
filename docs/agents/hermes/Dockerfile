@@ -108,9 +108,12 @@ COPY docs/agents/hermes/claude-managed-settings.d /etc/claude-code/managed-setti
 RUN chmod -R a+rX /etc/claude-code
 
 ENV CLAUDE_CONFIG_DIR=/opt/claude
+COPY packages/skills /opt/packages/skills
 COPY .agents/skills /opt/claude/skills
-RUN chmod -R a+rX /opt/claude/skills \
-  && chmod 1777 /opt/claude
+RUN chmod -R a+rX /opt/packages/skills /opt/claude/skills \
+  && chmod 1777 /opt/claude \
+  && test -r /opt/claude/skills/copywriting-fluncle/SKILL.md \
+  && test -r /opt/claude/skills/fluncle-label-triage/SKILL.md
 
 COPY packages/skills/fluncle-track-enrichment/scripts /opt/hermes-skills/fluncle-track-enrichment/scripts
 RUN chmod -R a+rX /opt/hermes-skills

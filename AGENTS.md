@@ -35,7 +35,7 @@ Concise rules for working in Fluncle. User instructions override this file; nest
 
 ## Architecture, Effect, UI, DB & Skills
 
-- **Architecture:** `apps/web` owns APIs and mutations; CLI is a thin HTTP client, Raycast consumes CLI, publishing stays behind authenticated admin APIs; preserve deployed Hermes response fields through rollouts. See [docs/development.md#architecture](./docs/development.md#architecture).
+- **Architecture:** `apps/web` owns APIs and mutations; CLI is a thin HTTP client, Raycast consumes CLI, and publishing stays behind authenticated admin APIs. Before removing Worker response fields, test against the deployed Hermes consumer and keep the fields it needs through the rollout and any in-flight runs. See [docs/development.md#architecture](./docs/development.md#architecture).
 - **Effect:** Keep within existing Effect modules unless approved; contracts, mobile, extensions, and client chunks stay Effect-free. See [docs/development.md#effect](./docs/development.md#effect).
 - **UI:** Dark-only, cover-led, centered, quiet, fast, music-first; preserve WCAG AA, keyboard access, and reduced motion. See [PRODUCT.md](./PRODUCT.md) and [docs/development.md#ui-components](./docs/development.md#ui-components).
 - **Database:** Generate DDL migrations via `bun run --cwd apps/web db:generate` and keep metadata paired; never hand-write DDL (authored data backfills inside a generated migration require an explicit reason comment). Everyday local dev uses per-worktree local libSQL (`apps/web/.dev/`); validate query/vector scale on hosted Turso ([docs/local-database.md](./docs/local-database.md)).
