@@ -476,8 +476,12 @@ jobs:
         run: |
           set -euo pipefail
           for ((attempt = 0; attempt < 120; attempt++)); do
-            jobs=$(gh api --paginate --slurp "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100")
-            lanes=$(jq '[.[].jobs[] | select(.name == "Selected quality lanes" or (.name | test("^Public flows when selected \\([1-4]/4\\)$")))]' <<< "$jobs")
+            if ! jobs=$(gh api --paginate --slurp "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100") ||
+              ! lanes=$(jq '[.[].jobs[] | select(.name == "Selected quality lanes" or (.name | test("^Public flows when selected \\([1-4]/4\\)$")))]' <<< "$jobs"); then
+              echo "::warning::Could not read this run's jobs; retrying."
+              sleep 15
+              continue
+            fi
             if jq -e 'any(.[]; .status == "completed" and .conclusion != "success")' <<< "$lanes" > /dev/null; then
               echo "::error::Selected quality lanes did not all succeed: $lanes"
               exit 1
