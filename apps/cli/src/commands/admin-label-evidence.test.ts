@@ -678,6 +678,57 @@ describe("parsers", () => {
     ]);
   });
 
+  test("tallies Beatport track rows when the page carries no facets", () => {
+    const track = (genre: string, artists: string[], subGenre?: string) => ({
+      artists: artists.map((name) => ({ name })),
+      genre: { name: genre },
+      sub_genre: subGenre ? { name: subGenre } : null,
+    });
+    const page = {
+      props: {
+        pageProps: {
+          dehydratedState: {
+            queries: [
+              {
+                queryKey: ["tracks", { label_id: "777" }],
+                state: {
+                  data: {
+                    count: 40,
+                    results: [
+                      track("Drum & Bass", ["Roller", "Guest"], "Jungle"),
+                      track("Drum & Bass", ["Roller"]),
+                      track("Drum & Bass", ["Roller"]),
+                      track("House", ["Other"]),
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    expect(
+      parseBeatportTracksPage(
+        `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify(page)}</script>`,
+      ),
+    ).toEqual({
+      genres: [
+        { count: 3, name: "Drum & Bass", share: 0.75 },
+        { count: 1, name: "House", share: 0.25 },
+      ],
+      sampledTracks: 4,
+      subGenres: [{ count: 1, name: "Jungle" }],
+      topArtists: [
+        { count: 3, name: "Roller" },
+        { count: 1, name: "Guest" },
+        { count: 1, name: "Other" },
+      ],
+      trackCount: 40,
+    });
+  });
+
   test("validates --sources and --census-pages", () => {
     expect(parseEvidenceSources(undefined)).toEqual([...EVIDENCE_SOURCES]);
     expect(parseEvidenceSources("apple, MusicBrainz")).toEqual(["musicbrainz", "apple"]);
