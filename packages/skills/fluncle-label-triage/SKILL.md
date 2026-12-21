@@ -95,7 +95,7 @@ The CLI collects labels serially under the shared source limiters, atomically wr
 
 The briefs and [worker rulings](references/worker-rulings.md#evidence-layout) give each source's nested data layout. MusicBrainz release items live at `sources.musicbrainz.data.releases.releases[]`; Discogs samples at `sources.discogs.data.releases.sample[]`, with styles aggregated separately. The text summary prints release details, Discogs identity and top artists, and each Apple match so workers can rule without JSON queries. A source status is collection state, not a genre verdict.
 
-`--census` counts DISTINCT recordings using the crawler's first credit (recording, else release), under the same shared MusicBrainz limiter. Beatport needs `FIRECRAWL_API_KEY` or the Firecrawl CLI. Research extra web sources only when the returned evidence leaves a question open; use the command for the sources it already covers. On partial workflow failure, resume with `resumeFromRunId`: completed batches replay from cache and only dead slices rerun.
+`--census` counts DISTINCT recordings using the crawler's first credit (recording, else release), under the same shared MusicBrainz limiter. Beatport needs `FIRECRAWL_API_KEY` or the Firecrawl CLI. Discogs needs `DISCOGS_USER_TOKEN` in the environment, because it answers anonymous reads with 401; when the workers' shells lack it, collect the whole pile once with it set and they read the week-long cache. Research extra web sources only when the returned evidence leaves a question open; use the command for the sources it already covers. On partial workflow failure, resume with `resumeFromRunId`: completed batches replay from cache and only dead slices rerun.
 
 ### 2a · Stage the round
 

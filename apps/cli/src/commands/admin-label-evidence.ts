@@ -134,6 +134,7 @@ export type DiscogsEvidence = {
 export type BeatportEvidence = {
   genres: Array<Count & { share: number }>;
   labelUrl: string;
+  sampledTracks: null | number;
   subGenres: Count[];
   topArtists: Count[];
   trackCount: number;
@@ -875,6 +876,12 @@ async function readDiscogsStyles(
 
 type BeatportFacetRow = { count?: number; name?: string };
 
+type BeatportTrackRow = {
+  artists?: Array<{ name?: string }> | null;
+  genre?: { name?: string } | null;
+  sub_genre?: { name?: string } | null;
+};
+
 type BeatportTracksQuery = {
   queryKey?: unknown[];
   state?: {
@@ -887,6 +894,7 @@ type BeatportTracksQuery = {
           sub_genre?: BeatportFacetRow[];
         };
       };
+      results?: BeatportTrackRow[];
     };
   };
 };
@@ -897,6 +905,17 @@ function facetCounts(rows: BeatportFacetRow[] | undefined): Count[] {
       row.name && typeof row.count === "number" ? [{ count: row.count, name: row.name }] : [],
     )
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+function tallyNames(names: Array<string | undefined>): BeatportFacetRow[] {
+  const counts = new Map<string, number>();
+  for (const name of names) {
+    if (name) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
+
+  return [...counts].map(([name, count]) => ({ count, name }));
 }
 
 export function parseBeatportTracksPage(
@@ -919,15 +938,22 @@ export function parseBeatportTracksPage(
   }
 
   const tracks = queries.find(
-    (query) => query.queryKey?.[0] === "tracks" && query.state?.data?.facets?.fields,
+    (query) =>
+      query.queryKey?.[0] === "tracks" &&
+      (query.state?.data?.facets?.fields || query.state?.data?.results),
   )?.state?.data;
 
   if (!tracks) {
     return null;
   }
 
-  const fields = tracks.facets?.fields;
-  const genres = facetCounts(fields?.genre);
+  const rows = tracks.results ?? [];
+  const fields = tracks.facets?.fields ?? {
+    artists: tallyNames(rows.flatMap((row) => row.artists?.map((artist) => artist.name) ?? [])),
+    genre: tallyNames(rows.map((row) => row.genre?.name)),
+    sub_genre: tallyNames(rows.map((row) => row.sub_genre?.name)),
+  };
+  const genres = facetCounts(fields.genre);
   const total = genres.reduce((sum, genre) => sum + genre.count, 0);
 
   return {
@@ -935,8 +961,9 @@ export function parseBeatportTracksPage(
       ...genre,
       share: total > 0 ? Math.round((genre.count / total) * 1000) / 1000 : 0,
     })),
-    subGenres: facetCounts(fields?.sub_genre),
-    topArtists: facetCounts(fields?.artists).slice(0, 15),
+    sampledTracks: tracks.facets?.fields ? null : rows.length,
+    subGenres: facetCounts(fields.sub_genre),
+    topArtists: facetCounts(fields.artists).slice(0, 15),
     trackCount: tracks.count ?? total,
   };
 }
@@ -982,8 +1009,7 @@ async function gatherBeatport(
         errors: [
           {
             kind: "parse",
-            message:
-              "The Beatport page carried no tracks facet (a missing label or a layout change)",
+            message: "The Beatport page carried no track data (a missing label or a layout change)",
             request: tracksUrl,
           },
         ],
@@ -1377,7 +1403,7 @@ export function labelEvidenceLines(evidence: LabelEvidence): string[] {
 
   const bp = beatport.data;
   const bpDetail = bp
-    ? `${bp.trackCount} tracks; genres: ${bp.genres
+    ? `${bp.trackCount} tracks; genres${bp.sampledTracks === null ? "" : ` (newest ${bp.sampledTracks} tracks)`}: ${bp.genres
         .slice(0, 5)
         .map((genre) => `${genre.name} ${Math.round(genre.share * 100)}%`)
         .join(", ")}`
