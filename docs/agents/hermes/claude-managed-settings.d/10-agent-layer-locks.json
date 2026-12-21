@@ -6,7 +6,8 @@
     "OTEL_LOG_TOOL_DETAILS": "0",
     "OTEL_LOG_TOOL_CONTENT": "0",
     "OTEL_LOG_RAW_API_BODIES": "0",
-    "OTEL_LOG_MANAGED_SETTINGS": "0"
+    "OTEL_LOG_MANAGED_SETTINGS": "0",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
   },
   "enableArtifact": false,
   "syncClaudeAiSkills": false,
