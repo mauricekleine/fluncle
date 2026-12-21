@@ -1,149 +1,43 @@
 # Repository Instructions
 
-Concise rules for working in Fluncle. Use MUST/SHOULD/NEVER to guide decisions.
+Concise rules for working in Fluncle. User instructions override this file; nested docs and skills override root guidance for their scope; system/tool safety rules win on conflict (note the conflict). Prefer the smallest complete change.
 
-## Instruction Scope
+## Public Repo & Operator Boundary
 
-- User instructions for the current task override this file.
-- More specific instructions from tools, skills, or nested agent files override root guidance for their scope.
-- If instructions conflict with system/tool safety rules, follow the higher-priority rule and mention the conflict.
-- Prefer the smallest change that fully solves the task.
+- **Open source and public (`github.com/mauricekleine/fluncle`).** Everything committed is world-readable forever.
+- NEVER commit secret values (tokens, keys, passwords) or the secret/topology map: concrete `op://<vault>/<item>` paths, hostnames, IPs, identifying service ports, internal URLs, tailnet names, webhook URLs, or local `/Users/...` paths. Use placeholders (`op://$FLUNCLE_1PASSWORD_ENV_ITEM/<field>`) and keep concrete operator recipes in private operator skills. Well-known default/conventional ports (Tailscale UDP 41641, alt-SSH 2222) and allowlisted public runtime identifiers in `.gitleaks.toml` are fine.
+- This repo builds, runs, tests, and deploys without private operator docs. The `mk-repos` skill maps repo relationships. Never read secrets through the sweep host's service account; when the Mac's 1Password is locked, use the M5 service account or wait.
 
-## Public Repo
+## Git & External Effects
 
-- This repository is **open source and public** (`github.com/mauricekleine/fluncle`). Everything committed is world-readable forever, git history included — write every file for that audience.
-- NEVER commit secret VALUES (tokens, keys, passwords). gitleaks guards this in CI; never rely on it alone.
-- NEVER commit the secret-management MAP either: concrete `op://<vault>/<item>` 1Password paths, hostnames, IPs, identifying service ports, internal URLs, tailnet names, webhook URLs, or local `/Users/...` paths. They are references rather than secrets, but they hand out the topology. A port is forbidden only when it identifies THIS topology: a well-known default or a conventional alternate that any host could be running grants nothing and may be committed in runnable form (Tailscale's UDP 41641, the alt-SSH 2222 in the [fluncle-hetzner-ops](./packages/skills/fluncle-hetzner-ops) scripts). Use a PLACEHOLDER (`op://$FLUNCLE_1PASSWORD_ENV_ITEM/<field>` as in `apps/web/.dev.vars.tpl`, or `op://<vault>/<item>/<field>`); keep the concrete map in private operator documentation. A working-tree grep in CI (`.github/workflows/gitleaks.yml`) backstops the `op://` case.
-- Public runtime IDENTIFIERS are fine (the R2 account id, the IndexNow token, the two Sentry DSNs, the Cloudflare cache-purge zone id — all allowlisted in `.gitleaks.toml`): they grant nothing without the matching secret.
-- Keep committed docs and skills at the architecture/procedure level; keep secret-bearing operator commands in private operator documentation.
+- MUST: Keep the main checkout read-only apart from `git pull`; work in a Worktrunk worktree (`wt switch -c <branch>`) off `main`. Deliver as a PR and shepherd with `mk-pr-shepherd` (`mk-agent-orchestration` for delegation). For draft-guarded CI, keep the PR draft through local checks and review, mark ready once for protected contexts, then follow the normal reviewed PR path.
+- NEVER disable commit signing (`commit.gpgsign=false`) without explicit user approval; retry signing helper failures with elevated permissions first. On headless runs without 1Password SSH agent, push over HTTPS with `git -c credential.helper='!gh auth git-credential'`.
+- Reviewed PRs merged by `hyperspeed-ci` are the approved deploy path. Ask before destructive operations, direct pushes to `main`, manual deploys, paid infra changes, bulk sends, credential rotations, or publishing to Spotify, Telegram, Discord, or Cloudflare outside CI.
+- After merge, run `bun run deploy:verify <merged-sha>` and resolve failures. See [docs/quality-system.md#deploy-completion-and-fallback](./docs/quality-system.md#deploy-completion-and-fallback).
 
-## Operator-only material
+## Machine Roles & Routing
 
-- **This repo is self-contained.** It builds, runs, tests, and deploys without private operator documentation.
-- Keep exact runtime recipes, the concrete secret/topology map, and operator-only support out of this public repo. Consult the relevant operator skill before acting; ask the operator when private details are unavailable.
-- The `mk-repos` skill maps how this repo relates to the others.
-- A session never reads secrets through the sweep host's service account; when the Mac's 1Password is locked, use the M5 service account or wait.
+- Run `uname -s` first (on Linux neither Mac role applies); on macOS key off `M5` / `M2` in `sysctl -n machdep.cpu.brand_string`. See [docs/live-show-setup.md](./docs/live-show-setup.md).
+- **M5:** browser, prod CLI, OBS, masters, `ffmpeg`, distribute, live glass/bridge (sliding render window: 3 concurrent attended, 4 max overnight). **M2:** Rekordbox, DDJ-FLX4, `master.db`, `fluncle-mixtapes`/`fluncle-rekordbox-sync`, `m2-sender`/`deckwatch`. Large multi-GB media uploads run directly in an operator Terminal on M5 (see [fluncle-mixtapes](./packages/skills/fluncle-mixtapes)).
+- Use `mk-agent-orchestration` for delegation and review. Work requiring `copywriting-fluncle` or `canon-reviewer` uses a Claude-capable executor.
 
-## Git
+## Work Standard & Commands
 
-- MUST: Keep the main checkout read-only apart from `git pull`, and do every change in a Worktrunk worktree (`wt switch -c <branch>`, or `EnterWorktree` in Claude Code) branched from a freshly pulled `main`. Deliver it as a PR and use `mk-pr-shepherd` through review, merge, and the completion check under External Effects. Delegated sub-agents follow the same path; see the `mk-agent-orchestration` skill.
-- For draft-guarded CI, keep the PR draft through edits, local checks, and local review; mark it ready once for protected contexts, then follow the normal reviewed PR path after they succeed on that head.
-- MUST: If `git commit` fails because Git cannot write commit metadata or access signing helpers, retry the commit with elevated permissions before changing Git config.
-- On headless/automation runs the 1Password SSH agent can be unavailable — signing and SSH push fail even with the sandbox off; fetch/push over HTTPS with `git -c credential.helper='!gh auth git-credential'` instead (`gh` itself is keyring-backed, so it also needs the sandbox off).
-- NEVER: Disable commit signing with `commit.gpgsign=false` unless the user explicitly asks for an unsigned commit.
+- Inspect existing patterns and `git status --short` before editing; read owning area docs first ([docs/README.md](./docs/README.md), [README.md](./README.md)). Search before adding code or deps; verify factual claims with live output; reconcile background jobs before ending.
+- Use `bun` for scripts/packages (never `npm`/`pnpm`/`yarn`) and `rg` for code search. Never run `prettier` outside `apps/raycast` (`bun run format` / `bun fmt` owns formatting elsewhere; `bun run --cwd apps/raycast lint -- --fix` owns Raycast). Quote shell variables, use parameterized SQL, and use `agent-browser` for browser checks / Chrome DevTools MCP for perf traces.
+- Before commit/handoff, run `bun run verify [paths...]` (or `bun run verify --full`; ensure `cargo` is on `PATH` when Sonar is selected). Start long local gates once in the background and read their receipt ([docs/quality-system.md#local-checks](./docs/quality-system.md#local-checks), [docs/development.md#quality-checks](./docs/development.md#quality-checks)). Inside package scripts use `bun lint --no-script`.
 
-## External Effects
+## Docs, Code & Canon
 
-- A reviewed PR that the `hyperspeed-ci` App merges is the approved deploy path. A direct push to `main` or a manual deploy still needs Maurice's approval.
-- MUST: Ask before destructive operations, paid infrastructure changes, bulk sends, credential rotations, changes that publish to Spotify, Telegram, or Discord, and Cloudflare publishing outside the approved deploy path.
-- MUST: Report when required validation depends on external services and could not be run locally.
-- NEVER: Invent secrets, credentials, listener data, analytics data, or production state.
-- After a merge, run `bun run deploy:verify <merged-sha>` and resolve failed checks. Before changing deployment or diagnosing a missing build, read [docs/quality-system.md#deploy-completion-and-fallback](./docs/quality-system.md#deploy-completion-and-fallback) for watch paths, build gates, coalescing, and recovery.
+- Keep `AGENTS.md` principle-level, Markdown prose on single logical lines, and code/config free of comments (Python free of docstrings) except the [static policy carve-outs](./docs/quality-system.md#static-policy).
+- Canon: [LORE.md](./LORE.md) (wins on story), [PRODUCT.md](./PRODUCT.md), [DESIGN.md](./DESIGN.md), [VOICE.md](./VOICE.md). `docs/planning/`, `docs/rfcs/`, and `docs/*-brief.md` are non-canonical brainstorms; delete RFCs once shipped. Prefer deleting/merging stale docs.
+- **Public copy:** Draft every non-operator string (public web outside `/admin`, mobile, meta/OG, feeds, SSH/CLI, social) with `copywriting-fluncle` BEFORE writing, then pass `canon-reviewer` (Flat Copy Test is blocking). Admin routes and `fluncle admin` follow [copywriting-fluncle/references/voice.md](./packages/skills/copywriting-fluncle/references/voice.md) §5.
 
-## Which machine am I on?
+## Architecture, Effect, UI, DB & Skills
 
-- This repo is worked from two Macs and from Linux agent hosts; the machine determines what is SAFE, so detect it before large uploads or commits. Run `uname -s` first: on Linux neither Mac role applies. On a Mac, detect with `sysctl -n machdep.cpu.brand_string` and match loosely on the chip generation (the string is like `Apple M5 Pro` / `Apple M2` — key off `M5` / `M2`). The physical rig behind this split is [docs/live-show-setup.md](./docs/live-show-setup.md).
-- **M5 (build/compose + capture/stream):** browser + prod `fluncle` CLI; OBS + the audio/video masters + the recording upload + `ffmpeg` + distribute + the live glass/bridge all live here. Orchestrate, dev, capture, and stream here. Heavy render batches run as a sliding window — 3 concurrent attended, 4 max overnight, never wider (this CPU is also the show rig).
-- **M2 (mixing):** Rekordbox + the DDJ-FLX4 + `master.db` — the `fluncle-mixtapes` Rekordbox scripts and the `fluncle-rekordbox-sync` key/BPM sync run here (they read `master.db`), and during an unordered live set the `m2-sender` + `deckwatch` scripts (they need the controller's MIDI and Rekordbox on screen). No OBS, no browser.
-- Large media uploads (`fluncle admin recordings create --video`, `fluncle admin mixtapes distribute`) run on the M5 and must be started by the operator in a direct Terminal session. Agent shell sessions do not reliably sustain multi-GB transfers. Use `dangerouslyDisableSandbox` for SSH-signed commits through the 1Password agent socket and moderate transfers; follow the [fluncle-mixtapes](./packages/skills/fluncle-mixtapes) skill for the upload workflow.
-
-## Work Standard
-
-- Deliver the finished implementation, relevant checks, and documentation. Prefer the durable fix when it is within reach and close directly related, low-risk follow-through.
-- Search existing code, patterns, helpers, and dependencies before adding another.
-- Automate repeatable work. A documented platform constraint may require an operator action; automate the surrounding workflow and capture its result.
-- Support factual claims, numbers, and blockers with current command output or specific code. Verify the code and current Git state before attributing a failure.
-- Reconcile every launched task, render, and background job before ending a session, and report anything still running.
-- Ask before expanding into unrelated refactors, production changes, paid infrastructure, destructive operations, or product direction. Record adjacent work and stay on task; consult the repository before asking for a decision it can settle.
-
-## Routing
-
-Use the globally installed `mk-agent-orchestration` skill for provider, model, effort, delegation, and review. Work that must pass Fluncle's `copywriting-fluncle` or `canon-reviewer` house gates uses a Claude-capable executor; split mixed work where practical.
-
-## Before Editing
-
-- MUST: Inspect existing code patterns before changing implementation.
-- MUST: Check `git status --short` and avoid reverting unrelated user changes.
-- MUST: Read area docs before touching UI, API routes, database schema, publishing flows, Raycast integration, deployment, or CLI behavior.
-- SHOULD: Prefer focused reads/searches over loading broad docs by default.
-
-## Commands
-
-- MUST: Use `bun` for repo scripts and package management unless a documented tool requires otherwise.
-- MUST: Use `rg` for code search when available.
-- NEVER: Use `npm`, `pnpm`, or `yarn` for installs unless the task targets tooling that explicitly requires them.
-- NEVER: Run `prettier` or `bunx prettier` outside `apps/raycast`. Formatting is owned by `bun fmt` for the repo, except `apps/raycast` where Raycast's CLI is the source of truth and `ray lint` runs a Prettier check over `src/**`. Use `bun run format <files>` or `bun run check` for non-Raycast files; use `bun run --cwd apps/raycast lint -- --fix` only for Raycast formatting fixes.
-- MUST: Quote shell variables and iterate with explicit arrays so expansions resolve to the intended targets. In DB scripts use parameterized SQL (or proper escaping), and confirm a table actually has a column before querying it.
-
-## Quality Checks
-
-- Before a commit or handoff, run `bun run verify [paths...]` from the root for focused checks; without paths it uses the diff since the merge base with `origin/main`. `bun run verify --full` runs the existing `check` gate. When verification selects Sonar, confirm `command -v cargo` finds Cargo in that shell and add the Rust toolchain’s bin directory to `PATH` if needed. Read [local checks](./docs/quality-system.md#local-checks) for selection, fallbacks, and the receipt. CI classification remains available through `bun run quality:classify -- --base <sha> --head <sha>`; unknown paths, lockfiles, root configuration, workflow topology, and scheduled/manual runs select the full matrix; worktree setup selects static policy only.
-- MUST: Start long local gates once in the harness background, wait on their job handle or completion event, then read the receipt; use that result for unchanged source instead of supervising logs or processes.
-- Edit hooks format the touched file. Quality Checks owns the full matrix; `deploy:gate` checks what the Worker build deploys. For docs-only changes, verify formatting, links, and readability.
-- Read [docs/development.md#quality-checks](./docs/development.md#quality-checks) for package-specific commands; read [docs/quality-system.md](./docs/quality-system.md) before changing CI, the classifier, or deploy verification.
-- Formatting and lint use the pinned Bun release's `bun fmt` and `bun lint`. `bun fmt` takes `flavor = "oxfmt"` from `bunfig.toml` and exclusions from `.oxfmtrc.json`; `bun lint` reads `.oxlintrc.json`. Inside a package script, call `bun lint --no-script`: without the flag, `bun lint` runs the package's own `lint` script.
-- For browser inspection use the global `agent-browser` skill; use Chrome DevTools MCP for performance traces.
-
-## Library and API Docs
-
-- Use the vendor's official docs for current library, framework, SDK, API, CLI and cloud-service behavior.
-
-## Docs
-
-- MUST: Keep `AGENTS.md` principle-level. Put repeatable workflows in scripts, high-risk operator flows in runbooks, and task-specific routing in skills.
-- MUST: Keep code and config free of comments and Python free of docstrings. Oxlint covers JS/TS. The tracked-file gates cover JSON, shell, YAML, Python, and Dockerfiles with the [syntax allowances and path carve-outs](./docs/quality-system.md#static-policy). Go, Rust, systemd units, CSS, TOML, and SQL migrations are out of scope. Put a reason in a name, test, error message, or owning doc. Test names state standing constraints. Keep history in Git and dated ledgers.
-- MUST: Keep Markdown prose paragraphs on single logical lines; do not add hard line breaks mid-sentence or reflow text just to wrap at a fixed column.
-- SHOULD: Prefer deleting, merging, or linking stale docs over adding another parallel explanation.
-- MUST: Treat everything under `docs/planning/` (roadmaps, e.g. `docs/planning/ROADMAP.md`) and `docs/rfcs/`, plus any `docs/*-brief.md`, as non-canonical brainstorms and planning, never specification — these are never listed in the canon list below. Where such a doc deviates from the codebase or from canon (`LORE.md`, `DESIGN.md`, `PRODUCT.md`, `VOICE.md`), the codebase and canon win; translate the idea into Fluncle's terms when picking it up.
-- MUST: Delete an RFC once its work ships; `docs/rfcs/` (and any `docs/*-rfc.md`) holds only in-flight or unbuilt plans. Shipped work is documented in the code and the canon docs, and Git history keeps the deleted RFC.
-- Read [docs/README.md](./docs/README.md) before editing an area: it maps catalogue entities, search, APIs, surfaces, media, runtime agents, rig operation, and release workflows to their owning docs and skills.
-- [README.md](./README.md) maps packages and local development. [LORE.md](./LORE.md) owns story, [PRODUCT.md](./PRODUCT.md) purpose and product direction, [DESIGN.md](./DESIGN.md) visuals, and [VOICE.md](./VOICE.md) language. LORE wins over the other canons on story.
-
-## Architecture
-
-- `apps/web` owns public/admin APIs, integrations, and data mutations. Keep the CLI a thin HTTP client, Raycast a CLI consumer, and publishing authority behind authenticated admin APIs. Before removing Worker response fields, test against the deployed Hermes consumer and keep the fields it needs through the rollout and any in-flight runs.
-- Read [docs/development.md#architecture](./docs/development.md#architecture) before adding HTTP surfaces or changing route data loading: oRPC ownership, file-route carve-outs, TanStack option order, loader-seeded query patterns, and sweep scheduling.
-
-## Effect
-
-- Keep Effect within modules already using it; broader adoption needs Maurice's approval. Contracts, mobile, extensions, and client chunks remain Effect-free.
-- Before editing Effect, read [docs/development.md#effect](./docs/development.md#effect): installed v4 docs, Promise exports, typed errors, cancellation, background work, and the cross-request fiber boundary.
-
-## UI Components
-
-- Read [PRODUCT.md](./PRODUCT.md) and [docs/development.md#ui-components](./docs/development.md#ui-components) before UI changes: shared Shadcn ownership, generated exports, icon sources, tokens, and installation.
-- Keep the public app dark-only, cover-led, centered, quiet, fast, and music-first. Preserve WCAG AA contrast, keyboard access, and reduced motion.
-
-## Public Copy
-
-- MUST: Write every public-facing string through the `copywriting-fluncle` skill — load it BEFORE drafting and run its final checks before committing. Public-facing means anything a non-operator reads: web pages outside `/admin`, mobile, meta/OG/link-preview text, feeds, SSH/CLI human-facing text, and social. This applies to one-line edits and empty states; small strings count.
-- MUST: Treat the operator tier as the other side of that boundary — the `fluncle admin …` CLI and every `/admin` route are not public copy, and their register carve-out (the em-dash clause join and terse ALL-CAPS status words, nothing else) is written into [packages/skills/copywriting-fluncle/references/voice.md](./packages/skills/copywriting-fluncle/references/voice.md) §5.
-- MUST: Run `canon-reviewer` after every public-copy change, including delegated work, and treat its Flat Copy Test as blocking: copy that describes the page's mechanism (the query window, the sort order, a data-model distinction) instead of speaking from Fluncle's body is off-voice even when mechanically clean. Name both the `copywriting-fluncle` drafting gate and the `canon-reviewer` acceptance gate in each public-surface brief.
-
-## Database
-
-- MUST: Generate SQL migrations via `bun run --cwd apps/web db:generate`.
-- MUST: Keep generated migration metadata with the schema change that caused it.
-- NEVER: Write SQL migrations by hand. The one exception is a DATA MOVE the generator cannot express (backfilling rows a schema change is about to strand, e.g. `drizzle/0022` and `drizzle/0068`): add that statement to the generated file and say in a comment above it that it is authored and why it must run inside the migration. The DDL stays generated.
-- SHOULD: Treat Turso/libSQL as the source of persisted app data. Everyday local dev runs against a per-worktree local libSQL server (see [docs/local-database.md](./docs/local-database.md)); never commit database files or ad hoc database state (the local db lives under the gitignored `apps/web/.dev/`).
-- MUST: Validate performance and scale claims against hosted Turso. Read [docs/local-database.md](./docs/local-database.md), especially "Local is not production", before query or vector work: it defines raw-BLOB vector binding, populated-index write locks, SQL-side ranking, and single-pass multi-probe scans. Local sqld behavior is not evidence of hosted performance.
-
-## Dependencies
-
-- Keep lockfile changes with their dependency change; follow the workspace catalog and range style. Prefer existing packages or platform APIs.
-- Use `mk-dependency-upgrades` for upgrades and read [docs/development.md#dependencies](./docs/development.md#dependencies) for coupled groups, holds, and smoke checks. Sweep-host pins follow `fluncle-maintenance`.
-
-## Agent Skills
-
-- Put local skills in `packages/skills`. Before creating or editing one, read [docs/development.md#agent-skills](./docs/development.md#agent-skills) for validation, reinstallation, and the source/copy/link files to commit.
-
-<!-- BEGIN:turborepo-agent-rules -->
-
-# This is NOT the Turborepo you know
-
-Turborepo configuration, task behavior, and CLI commands can vary between installed versions and may differ from your training data. Resolve the `turbo` package from this file's directory or relevant workspace; in monorepos, it may not be visible from the repository root. For example, run `node -p "require.resolve('turbo/package.json')"` from a workspace that depends on `turbo`.
-
-Read `docs/README.md` inside that installed package first, then read the relevant pages from its `docs/` directory before changing Turborepo configuration or commands. Heed deprecation notices. These bundled docs match the installed package version and are available without network access.
-
-This block is written and re-added by `turbo` before repository-scoped commands when an AI agent is detected. In the Turborepo source repository, its template is defined in `crates/turborepo-cli/src/cli/agent_guidance.rs`. Removing the managed block while updates are enabled means a later qualifying invocation will add it again. Set `"agentGuidance": false` in the root `turbo.json` or `turbo.jsonc` to opt out; this does not remove an existing block. Keep the block committed with your work to avoid an uncommitted change on the next agent invocation.
-<!-- END:turborepo-agent-rules -->
+- **Architecture:** `apps/web` owns APIs and mutations; CLI is a thin HTTP client, Raycast consumes CLI, and publishing stays behind authenticated admin APIs. Before removing Worker response fields, test against the deployed Hermes consumer and keep the fields it needs through the rollout and any in-flight runs. See [docs/development.md#architecture](./docs/development.md#architecture).
+- **Effect:** Keep within existing Effect modules unless approved; contracts, mobile, extensions, and client chunks stay Effect-free. See [docs/development.md#effect](./docs/development.md#effect).
+- **UI:** Dark-only, cover-led, centered, quiet, fast, music-first; preserve WCAG AA, keyboard access, and reduced motion. See [PRODUCT.md](./PRODUCT.md) and [docs/development.md#ui-components](./docs/development.md#ui-components).
+- **Database:** Generate DDL migrations via `bun run --cwd apps/web db:generate` and keep metadata paired; never hand-write DDL (authored data backfills inside a generated migration require an explicit reason comment). Everyday local dev uses per-worktree local libSQL (`apps/web/.dev/`); validate query/vector scale on hosted Turso ([docs/local-database.md](./docs/local-database.md)).
+- **Dependencies:** Keep lockfile changes paired, follow the workspace catalog, use `mk-dependency-upgrades`, and read [docs/development.md#dependencies](./docs/development.md#dependencies).
+- **Agent Skills:** Source local skills in `packages/skills`; `.agents/skills/<name>` symlinks to `../../packages/skills/<name>`. See [docs/development.md#agent-skills](./docs/development.md#agent-skills).

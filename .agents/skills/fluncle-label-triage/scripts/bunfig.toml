@@ -1,2 +1,0 @@
-[test]
-preload = ["@fluncle/test-support/preload"]
