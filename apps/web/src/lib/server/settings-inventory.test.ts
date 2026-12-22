@@ -10,6 +10,7 @@ const SETTINGS_INVENTORY = {
     "anchor_apify_daily_rows",
     "anchor_apify_disabled_at",
     "anchor_apify_enabled",
+    "anchor_paid_held_since",
   ],
   "anchor-spotify-search.ts": ["anchor_spotify_search_enabled"],
   "apple-breaker.ts": [
@@ -227,7 +228,7 @@ describe("settings inventory drift", () => {
     expect(orphaned, "Registered settings keys with no reader and no writer").toEqual([]);
     expect(unregistered, "Settings keys used by code but missing from the inventory").toEqual([]);
     expect(wrongOwner, "Settings keys used outside their registered owner module").toEqual([]);
-    expect(registered.size).toBe(46);
+    expect(registered.size).toBe(47);
     expect(Object.keys(SETTINGS_INVENTORY)).toHaveLength(21);
   });
 });

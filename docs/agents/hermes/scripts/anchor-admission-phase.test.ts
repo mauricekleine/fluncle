@@ -216,10 +216,18 @@ const server = Bun.serve({ port: 0, async fetch(request) {
     writeFileSync(at("reported-" + body.trackId), "1");
     return json({ anchored: true, verifiedBy: "isrc" });
   }
+  if (path.includes("/v2/") && existsSync(at("apify-status"))) {
+    appendFileSync(at("timeline"), "apify-refused:" + request.method + "\\n");
+    return new Response("refused", { status: Number(readFileSync(at("apify-status"), "utf8")) });
+  }
   if ((path.includes("/v2/acts/") || path.includes("/v2/actors/")) && path.endsWith("/runs")) {
     if (request.method === "GET") {
-      appendFileSync(at("timeline"), "actor-list\\n");
       const search = new URL(request.url).searchParams;
+      if (search.get("limit") === "1") {
+        appendFileSync(at("timeline"), "credential-check\\n");
+        return json({ data: { count: 0, items: [], total: 0 } });
+      }
+      appendFileSync(at("timeline"), "actor-list\\n");
       const now = Number(readFileSync(at("actor-list-clock"), "utf8"));
       const recent = existsSync(at("actor-list-overflow")) ? Array.from({ length: 51 }, (_, index) => ({ id: "run-overflow-" + index, startedAt: new Date(now - index).toISOString() })) : existsSync(at("actor-list-many")) ? Array.from({ length: 26 }, (_, index) => ({ id: "run-other-" + index, startedAt: new Date(now - index).toISOString() })) : [];
       const matches = existsSync(at("actor-list-match")) ? [{ id: "run-ambiguous", startedAt: new Date(existsSync(at("actor-clock-behind-19m")) ? now - 19 * 60_000 : existsSync(at("actor-clock-behind")) ? now - 30_000 : now).toISOString() }] : [];
@@ -2081,6 +2089,119 @@ test(
     const timeline = readFileSync(join(fixture.directory, "timeline"), "utf8");
     expect(timeline).toContain("report:track-1");
     expect(timeline).not.toContain("actor-run:");
+  },
+  { timeout: 15_000 },
+);
+
+function seedAmbiguousStart(directory: string): string {
+  const progress = join(directory, "paid-progress");
+  mkdirSync(progress);
+  const file = `${createHash("sha256").update("track-1").digest("hex")}.json`;
+  writeFileSync(
+    join(progress, file),
+    JSON.stringify({
+      actorQueries: ["query-track-1"],
+      actorStartedAt: Date.now() - 60 * 60_000,
+      anchorQuery: "query-track-1",
+      createdAt: Date.now() - 60 * 60_000,
+      evidence: "evidence:track-1",
+      paidResultToken: "result:track-1",
+      prepared: "prepared:track-1",
+      receiptAt: "receipt:track-1",
+      stage: "actor_started",
+      trackId: "track-1",
+    }),
+  );
+  writeFileSync(join(directory, "paid-commit-track-1"), "1");
+  return file;
+}
+
+function sweepOnce(environment: Record<string, string | undefined>, limit: string) {
+  const result = Bun.spawnSync(["bash", SCRIPT, "--limit", limit], {
+    env: environment,
+    stderr: "pipe",
+    stdout: "pipe",
+  });
+  return { exitCode: result.exitCode, summary: JSON.parse(result.stdout.toString()) };
+}
+
+test(
+  "a rejected Apify credential fails the run after the free rungs ran and spends nothing",
+  async () => {
+    for (const status of ["401", "403"]) {
+      const fixture = await rig({ paid: true });
+      const file = seedAmbiguousStart(fixture.directory);
+      writeFileSync(join(fixture.directory, "apify-status"), status);
+      const { exitCode, summary } = sweepOnce(fixture.environment, "2");
+      expect(exitCode).toBe(1);
+      expect(summary).toMatchObject({
+        blockedReason: "paid_result_recovery",
+        ok: false,
+        produced: 1,
+        reason: "apify_credential_rejected",
+      });
+      expect(summary.errors).toBeGreaterThanOrEqual(1);
+      expect(summary.error).toContain(status);
+      const timeline = readFileSync(join(fixture.directory, "timeline"), "utf8");
+      expect(timeline).toContain("free-commit:track-2");
+      expect(timeline).not.toContain("paid-commit:");
+      expect(timeline).not.toContain("apify-refused:POST");
+      expect(timeline).not.toContain("cancel-paid:");
+      expect(readdirSync(join(fixture.directory, "paid-progress"))).toContain(file);
+    }
+  },
+  { timeout: 30_000 },
+);
+
+test(
+  "a rejected Apify credential without a checkpoint stops paid admission before any charge",
+  async () => {
+    const fixture = await rig({ paid: true });
+    writeFileSync(join(fixture.directory, "apify-status"), "401");
+    const { exitCode, summary } = sweepOnce(fixture.environment, "2");
+    expect(exitCode).toBe(1);
+    expect(summary).toMatchObject({
+      ok: false,
+      produced: 2,
+      reason: "apify_credential_rejected",
+    });
+    const timeline = readFileSync(join(fixture.directory, "timeline"), "utf8");
+    expect(timeline).toContain("free-commit:track-1");
+    expect(timeline).not.toContain("paid-commit:");
+    expect(timeline).not.toContain("apify-refused:POST");
+    expect(timeline).not.toContain("cancel-paid:");
+  },
+  { timeout: 15_000 },
+);
+
+test(
+  "a transient Apify failure during recovery is not a credential failure",
+  async () => {
+    const fixture = await rig({ paid: true });
+    const file = seedAmbiguousStart(fixture.directory);
+    writeFileSync(join(fixture.directory, "apify-status"), "503");
+    const { exitCode, summary } = sweepOnce(fixture.environment, "2");
+    expect(exitCode).toBe(0);
+    expect(summary).toMatchObject({ blockedReason: "paid_result_recovery", ok: true });
+    expect(summary.reason).not.toBe("apify_credential_rejected");
+    expect(readdirSync(join(fixture.directory, "paid-progress"))).toContain(file);
+  },
+  { timeout: 15_000 },
+);
+
+test(
+  "a disabled paid rung never checks the Apify credential",
+  async () => {
+    const fixture = await rig({ paid: true });
+    writeFileSync(join(fixture.directory, "apify-disabled"), "1");
+    writeFileSync(join(fixture.directory, "free-batch"), "1");
+    writeFileSync(join(fixture.directory, "apify-status"), "401");
+    const { exitCode, summary } = sweepOnce(fixture.environment, "2");
+    expect(exitCode).toBe(0);
+    expect(summary.reason).not.toBe("apify_credential_rejected");
+    expect(readFileSync(join(fixture.directory, "timeline"), "utf8")).not.toContain(
+      "apify-refused:",
+    );
   },
   { timeout: 15_000 },
 );

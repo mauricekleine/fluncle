@@ -525,6 +525,35 @@ describe("watchdog regression replays", () => {
     expect(evaluate("anchor", markers).cause).toBe("paid_result_recovery");
   });
 
+  test("blocked paid recovery outranks the scheduled quota hold", () => {
+    const start = Date.parse("2026-09-23T10:00:00Z");
+    const ticks = (latest: Record<string, unknown>) =>
+      [
+        { blockedReason: "quota_hold", gateReason: "quota_hold", ok: true, produced: 0 },
+        { blockedReason: "quota_hold", gateReason: "quota_hold", ok: true, produced: 0 },
+        latest,
+      ].map((summary, index) => ({ at: start + index * 60 * 60_000, summary }));
+    const blocked = { gateReason: "quota_hold", ok: true, produced: 0 };
+    expect(
+      evaluate("anchor", ticks({ ...blocked, blockedReason: "paid_result_recovery" })),
+    ).toMatchObject({ cause: "paid_result_recovery", state: "stalled" });
+    const rejected = evaluate(
+      "anchor",
+      ticks({
+        ...blocked,
+        blockedReason: "paid_result_recovery",
+        ok: false,
+        reason: "apify_credential_rejected",
+      }),
+    );
+    expect(rejected).toMatchObject({ cause: "apify_credential_rejected", state: "stalled" });
+    expect(rejected.message).toContain("Replace the Apify token");
+    expect(evaluate("anchor", ticks({ ...blocked, blockedReason: "quota_hold" }))).toMatchObject({
+      cause: "quota_hold",
+      state: "scheduled_pause",
+    });
+  });
+
   test("anchor tick lock contention has a named watchdog cause", () => {
     const start = Date.parse("2026-09-23T10:00:00Z");
     const markers = Array.from({ length: 3 }, (_, index) => ({
