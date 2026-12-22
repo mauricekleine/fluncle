@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -47,6 +48,10 @@ function writeRunner(
   }
   const outputDir = join(root, "output");
   const script = join(root, "run.sh");
+  const helperDir = join(root, "hermes-scripts");
+  const helper = join(helperDir, "cron-output.sh");
+  mkdirSync(helperDir, { recursive: true });
+  copyFileSync(HELPER, helper);
 
   const payloadPath = join(root, "payload.sh");
 
@@ -64,7 +69,7 @@ function writeRunner(
       ...Object.entries(options.env ?? {}).map(
         ([key, value]) => `export ${key}=${JSON.stringify(value)}`,
       ),
-      `. ${JSON.stringify(HELPER)}`,
+      `. ${JSON.stringify(helper)}`,
       `emit_cron_output ${job} -- bash ${JSON.stringify(payloadPath)}`,
     ].join("\n"),
     "utf8",
@@ -259,12 +264,13 @@ type LedgerCall = { auth: string; body: string; method: string; path: string };
 type LedgerRecord = {
   ended_at: string;
   exit_code: number;
+  release?: string;
   started_at: string;
   summary_raw: string;
   unit: string;
 };
 
-type LedgerMode = "accepts" | "hangs" | "notFound" | "rejects";
+type LedgerMode = "accepts" | "hangs" | "notFound" | "rejects" | ((body: string) => number);
 
 async function withLedger<T>(
   mode: LedgerMode,
@@ -273,12 +279,17 @@ async function withLedger<T>(
   const calls: LedgerCall[] = [];
   const server = Bun.serve({
     async fetch(request) {
+      const payload = await request.text();
       calls.push({
         auth: request.headers.get("authorization") ?? "",
-        body: await request.text(),
+        body: payload,
         method: request.method,
         path: new URL(request.url).pathname,
       });
+
+      if (typeof mode === "function") {
+        return new Response(null, { status: mode(payload) });
+      }
 
       if (mode === "hangs") {
         await new Promise(() => {});
@@ -535,6 +546,80 @@ describe("emit_cron_output — the run-ledger POST", () => {
     expect(replay).toHaveLength(2);
     expect(replay[0]?.body).toBe(failed.calls[0]?.body);
     expect(readdirSync(spool).filter((file) => file.endsWith(".json"))).toHaveLength(0);
+  });
+
+  test.each([400, 413, 422])(
+    "discards a replay rejected with %i and posts the next record",
+    async (status) => {
+      const root = mkdtempSync(join(tmpdir(), "fluncle-ledger-replay-"));
+      temporaryDirectories.push(root);
+      const spool = join(root, "cron", "run-event-spool");
+      mkdirSync(spool, { mode: 0o700, recursive: true });
+      const rejected = '{"unit":"fluncle-crawl"}';
+      const accepted =
+        '{"unit":"fluncle-enrich","started_at":"2026-01-01T00:00:00Z","ended_at":"2026-01-01T00:01:00Z","exit_code":0}';
+      writeFileSync(join(spool, "20260101000100-first.json"), rejected, { mode: 0o600 });
+      writeFileSync(join(spool, "20260101000200-second.json"), accepted, { mode: 0o600 });
+
+      const { calls, stderr } = await withLedger(
+        (payload) => (payload === rejected ? status : 200),
+        async (base, calls) => {
+          const run = await emitAsync("backup", "true", { env: ledgerEnv(base), sharedRoot: root });
+          return { calls, stderr: run.stderr };
+        },
+      );
+
+      expect(calls.map((call) => call.body).slice(0, 2)).toEqual([rejected, accepted]);
+      expect(calls).toHaveLength(3);
+      expect(stderr.split("\n").filter((line) => line.includes(`http-${status}`))).toHaveLength(1);
+      expect(readdirSync(spool).filter((file) => file.endsWith(".json"))).toEqual([]);
+    },
+  );
+
+  test.each([401, 403, 408, 429])(
+    "spools a live event rejected with %i and retains it on replay",
+    async (status) => {
+      const root = mkdtempSync(join(tmpdir(), "fluncle-ledger-retry-"));
+      temporaryDirectories.push(root);
+      const spool = join(root, "cron", "run-event-spool");
+
+      await withLedger(
+        () => status,
+        async (base, calls) => {
+          const options = { env: ledgerEnv(base), sharedRoot: root };
+          const run = await emitAsync("crawl", "true", options);
+          expect(run.marker).toContain(`http-${status}`);
+          expect(calls).toHaveLength(1);
+          const posted = calls[0]?.body ?? "";
+          const first = readdirSync(spool).find((file) => file.endsWith(".json")) ?? "";
+          expect(readFileSync(join(spool, first), "utf8")).toBe(posted);
+          const tail = "99991231235959-tail.json";
+          writeFileSync(join(spool, tail), posted, { mode: 0o600 });
+
+          await emitAsync("backup", "true", options);
+          expect(calls).toHaveLength(3);
+          expect(calls[1]?.body).toBe(calls[0]?.body);
+          expect(readdirSync(spool)).toContain(first);
+          expect(readdirSync(spool)).toContain(tail);
+        },
+      );
+    },
+  );
+
+  test("posts the baked image fingerprint as the release", async () => {
+    const root = mkdtempSync(join(tmpdir(), "fluncle-ledger-release-"));
+    temporaryDirectories.push(root);
+    const releaseFile = join(root, ".hermes-baked-fp");
+    const release = "0123456789abcdef".repeat(4);
+    writeFileSync(releaseFile, release);
+
+    await withLedger("accepts", async (base, calls) => {
+      await emitAsync("backup", "true", {
+        env: ledgerEnv(base),
+        sharedRoot: root,
+      });
+      expect(recordOf(calls).release).toBe(release);
+    });
   });
 
   test("does not retry or spool a rejected 4xx record", async () => {
