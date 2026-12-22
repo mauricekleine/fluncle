@@ -65,7 +65,6 @@ export const BACKFILL_WORKER_LEGS = [
   "deezer",
   "discogs",
   "discogs-facts",
-  "lastfm",
 ] as const;
 
 const WORKER_BODY_LEGS: readonly string[] = ["discogs", "discogs-facts"];
@@ -83,14 +82,6 @@ type DiscogsSummary = {
   resolvedCount?: number;
   skippedCount?: number;
   unresolvedCount?: number;
-};
-
-type LastfmSummary = {
-  failedCount?: number;
-  lovedCount?: number;
-  ok?: boolean;
-  rateLimited?: boolean;
-  skippedCount?: number;
 };
 
 type AppleMusicSummary = {
@@ -432,9 +423,6 @@ const countOf = (pass: Record<string, number>, key: string): number => pass[key]
 const handledResolver = (pass: Record<string, number>): number =>
   countOf(pass, "resolvedCount") + countOf(pass, "unresolvedCount") + countOf(pass, "failedCount");
 
-const handledLastfm = (pass: Record<string, number>): number =>
-  countOf(pass, "lovedCount") + countOf(pass, "failedCount");
-
 const handledDeezer = (pass: Record<string, number>): number =>
   handledResolver(pass) + countOf(pass, "unvouchableCount");
 
@@ -543,7 +531,6 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
     },
     errors: 0,
     failed: 0,
-    lastfm: { error: null as string | null, failed: 0, loved: 0, skipped: 0, throttled: false },
     musicbrainz: { throttled: false },
     ok: true,
     produced: 0,
@@ -755,47 +742,6 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
       summary.errors += 1;
       summary.discogs.error = error instanceof Error ? error.message : String(error);
       log(`discogs backfill failed: ${summary.discogs.error}`);
-    }
-  };
-
-  const runLastfm = async (): Promise<void> => {
-    try {
-      const { payload: lastfm, stop } = await legPayload<LastfmSummary>(
-        ["admin", "backfills", "lastfm", ...limit],
-        {
-          cursor: true,
-          failed: failedOnly,
-          handled: handledLastfm,
-          leg: "lastfm",
-          limit: BATCH_LIMIT,
-        },
-      );
-      summary.lastfm.loved = lastfm.lovedCount ?? 0;
-      summary.lastfm.failed = lastfm.failedCount ?? 0;
-      summary.lastfm.skipped = lastfm.skippedCount ?? 0;
-      summary.lastfm.throttled = lastfm.rateLimited ?? false;
-      summary.checked += summary.lastfm.loved + summary.lastfm.failed;
-      summary.produced += summary.lastfm.loved;
-      summary.failed += summary.lastfm.failed;
-
-      if (lastfm.ok === false) {
-        summary.ok = false;
-
-        log(`lastfm backfill partial: ${summary.lastfm.failed} item(s) failed this tick`);
-      }
-
-      if (stop) {
-        throw stop;
-      }
-    } catch (error) {
-      if (deferredLeg("lastfm", error)) {
-        return;
-      }
-
-      summary.ok = false;
-      summary.errors += 1;
-      summary.lastfm.error = error instanceof Error ? error.message : String(error);
-      log(`lastfm backfill failed: ${summary.lastfm.error}`);
     }
   };
 
@@ -1070,7 +1016,6 @@ export async function runBackfillSweep(effects: BackfillSweepEffects = {}) {
 
   const legs: [string, () => Promise<void>][] = [
     ["discogs", runDiscogs],
-    ["lastfm", runLastfm],
     ["apple-music", runAppleMusic],
     ["apple-catalogue", runAppleCatalogue],
     ["beatport", runBeatport],
