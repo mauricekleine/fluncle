@@ -4,12 +4,12 @@
   "requiredProfiles": ["1x", "2x", "4x"],
   "productionInventory": {
     "currentFinalSchemaBeforeContraction": {
-      "indexes": 180,
-      "tracksIndexes": 32
+      "indexes": 177,
+      "tracksIndexes": 29
     },
     "finalSchemaAfterContraction": {
-      "indexes": 174,
-      "tracksIndexes": 30
+      "indexes": 171,
+      "tracksIndexes": 27
     }
   },
   "tracksIndexes": [
@@ -649,34 +649,6 @@
       ]
     },
     {
-      "name": "tracks_mb_recording_id_queue_idx",
-      "columns": ["track_id"],
-      "partialPredicate": "mb_recording_id IS NULL AND mb_recording_id_attempted_at IS NULL",
-      "decision": "keep",
-      "finalConsumer": {
-        "coordinates": [
-          {
-            "file": "apps/web/src/db/schema.ts",
-            "marker": "tracks_mb_recording_id_queue_idx"
-          }
-        ],
-        "query": "The index evidence harness measures the unfilled recording MBID query on the retained physical index."
-      },
-      "structuralRationale": "The partial recording-MBID worklist supports the real usable-ISRC and crawler-origin residual filters in deterministic track-id order.",
-      "performanceContracts": [
-        {
-          "id": "index.tracks-mb-recording-id-queue",
-          "requiredProfiles": ["1x", "2x", "4x"],
-          "consumer": [
-            {
-              "file": "apps/web/scripts/db-performance/index-evidence.ts",
-              "marker": "tracks_mb_recording_id_queue_idx"
-            }
-          ]
-        }
-      ]
-    },
-    {
       "name": "tracks_mb_recording_id_idx",
       "columns": ["mb_recording_id"],
       "partialPredicate": null,
@@ -783,62 +755,6 @@
             {
               "file": "apps/web/src/lib/server/identity-envelope.ts",
               "marker": "readIdentity"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "name": "tracks_artist_edges_backfill_queue_idx",
-      "columns": ["track_id"],
-      "partialPredicate": "artist_edges_backfilled_at IS NULL",
-      "decision": "keep",
-      "finalConsumer": {
-        "coordinates": [
-          {
-            "file": "apps/web/src/db/schema.ts",
-            "marker": "tracks_artist_edges_backfill_queue_idx"
-          }
-        ],
-        "query": "The index evidence harness measures the unattempted artist-edge query on the retained physical index."
-      },
-      "structuralRationale": "Indexes the stamp-gated shrinking candidate walk; the anti-join portion uses track_artists indexes.",
-      "performanceContracts": [
-        {
-          "id": "index.tracks-artist-edges-backfill-queue",
-          "requiredProfiles": ["1x", "2x", "4x"],
-          "consumer": [
-            {
-              "file": "apps/web/scripts/db-performance/index-evidence.ts",
-              "marker": "tracks_artist_edges_backfill_queue_idx"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "name": "tracks_artist_credits_backfill_queue_idx",
-      "columns": ["track_id"],
-      "partialPredicate": "artist_credits_backfilled_at IS NULL AND artist_edges_backfilled_at IS NOT NULL",
-      "decision": "keep",
-      "finalConsumer": {
-        "coordinates": [
-          {
-            "file": "apps/web/src/db/schema.ts",
-            "marker": "tracks_artist_credits_backfill_queue_idx"
-          }
-        ],
-        "query": "The index evidence harness measures the credit-unattempted query on the retained physical index."
-      },
-      "structuralRationale": "Precisely fronts the residual zero-match credit-recovery queue.",
-      "performanceContracts": [
-        {
-          "id": "index.tracks-artist-credits-backfill-queue",
-          "requiredProfiles": ["1x", "2x", "4x"],
-          "consumer": [
-            {
-              "file": "apps/web/scripts/db-performance/index-evidence.ts",
-              "marker": "tracks_artist_credits_backfill_queue_idx"
             }
           ]
         }
@@ -1998,15 +1914,15 @@
     }
   ],
   "summary": {
-    "totalIndexes": 64,
-    "tracksIndexes": 32,
+    "totalIndexes": 61,
+    "tracksIndexes": 29,
     "databaseScaleIndexes": 32,
     "decisions": {
-      "keep": 58,
+      "keep": 55,
       "drop": 6,
       "add": 0
     },
-    "planContractCount": 69,
+    "planContractCount": 66,
     "missingConsumers": 0,
     "missingProfileEvidence": 0
   }

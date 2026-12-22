@@ -42,7 +42,6 @@ export const INDEX_EVIDENCE_RUNTIME_LOCKED_INDEXES = [
   "tracks_anchor_order_idx",
   "tracks_anchor_queue_idx",
   "tracks_label_id_idx",
-  "tracks_mb_recording_id_queue_idx",
   "tracks_release_date_track_id_idx",
 ] as const;
 
@@ -207,14 +206,6 @@ function genericTrackPlan(indexName: string): IndexPlanSpec {
       indexName,
       "select id from perf_tracks indexed by __INDEX__ where anchor_review_json is not null and id >= 'synthetic-track-000000000' order by id limit 25",
     ),
-    tracks_artist_credits_backfill_queue_idx: indexPlanStatement(
-      indexName,
-      "select id from perf_tracks indexed by __INDEX__ where artist_credits_backfilled_at is null and artist_edges_backfilled_at is not null and id >= 'synthetic-track-000000000' order by id limit 25",
-    ),
-    tracks_artist_edges_backfill_queue_idx: indexPlanStatement(
-      indexName,
-      "select id from perf_tracks indexed by __INDEX__ where artist_edges_backfilled_at is null and id >= 'synthetic-track-000000000' order by id limit 25",
-    ),
     tracks_bpm_idx: statement(
       `select tracks.id as track_id, tracks.title, tracks.artists_json, tracks.album,
               tracks.album_image_url, tracks.bpm, tracks.key, tracks.label, tracks.release_date,
@@ -327,11 +318,6 @@ function genericTrackPlan(indexName: string): IndexPlanSpec {
     tracks_mb_recording_id_idx: indexPlanStatement(
       indexName,
       "select mb_recording_id from perf_tracks indexed by __INDEX__ where mb_recording_id = 'synthetic-recording-000000000' limit 25",
-    ),
-    tracks_mb_recording_id_queue_idx: indexPlanStatement(
-      indexName,
-      "select id from perf_tracks indexed by __INDEX__ where mb_recording_id is null and mb_recording_id_attempted_at is null and id >= 'synthetic-track-000000000' order by id limit 25",
-      "production-lock",
     ),
     tracks_nearest_finding_score_idx: indexPlanStatement(
       "tracks_catalogue_ear_idx",
@@ -1220,33 +1206,6 @@ function planSpecFor(
           /perf_track_artists/i,
           /perf_projection_repairs/i,
         ],
-      },
-      { maxRows: INDEX_EVIDENCE_LIMIT, minRows: 1 },
-      { forbidTempSort: false },
-    );
-  }
-
-  if (entry.name === "tracks_mb_recording_id_queue_idx") {
-    const consumer = lockedTrackConsumerStatement(
-      entry.name,
-      `select id as track_id, isrc
-         from perf_tracks indexed by __INDEX__
-        where mb_recording_id is null
-          and mb_recording_id_attempted_at is null
-          and isrc is not null and isrc != ''
-          and substr(id, 1, 3) != 'mb_'
-          and id > ?
-        order by id asc
-        limit ?`,
-      ["synthetic-track-000000000", INDEX_EVIDENCE_LIMIT],
-    );
-    return lockedAndUnforcedConsumerComparison(
-      consumer.locked,
-      consumer.unforced,
-      {
-        forbidTempSort: true,
-        growingTables: ["perf_tracks"],
-        requiredDetails: [/perf_tracks_mb_recording_id_queue_idx/i],
       },
       { maxRows: INDEX_EVIDENCE_LIMIT, minRows: 1 },
       { forbidTempSort: false },

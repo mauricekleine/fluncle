@@ -213,8 +213,8 @@ export function validateIndexInventory(
   if (inventory.inventoryKind !== "final-index-inventory") {
     failures.push("inventory kind is not final-index-inventory");
   }
-  if (inventory.tracksIndexes.length !== 32) {
-    failures.push(`expected 32 tracks indexes, found ${inventory.tracksIndexes.length}`);
+  if (inventory.tracksIndexes.length !== 29) {
+    failures.push(`expected 29 tracks indexes, found ${inventory.tracksIndexes.length}`);
   }
   if (inventory.databaseScaleIndexes.length !== 32) {
     failures.push(
@@ -229,7 +229,7 @@ export function validateIndexInventory(
     validateInventoryEntry(entry, { approvedDrops, contractIds, decisions, failures, names });
   }
 
-  if (decisions.keep !== 58 || decisions.drop !== 6 || decisions.add !== 0) {
+  if (decisions.keep !== 55 || decisions.drop !== 6 || decisions.add !== 0) {
     failures.push(
       `final decisions are keep=${decisions.keep}, drop=${decisions.drop}, add=${decisions.add}`,
     );
@@ -258,17 +258,17 @@ export function validateIndexInventory(
   if (inventory.summary.missingConsumers !== 0 || inventory.summary.missingProfileEvidence !== 0) {
     failures.push("inventory summary reports missing consumer or profile evidence");
   }
-  if (inventory.productionInventory.currentFinalSchemaBeforeContraction.indexes !== 180) {
-    failures.push("current final schema inventory count must be 180 indexes");
+  if (inventory.productionInventory.currentFinalSchemaBeforeContraction.indexes !== 177) {
+    failures.push("current final schema inventory count must be 177 indexes");
   }
-  if (inventory.productionInventory.currentFinalSchemaBeforeContraction.tracksIndexes !== 32) {
-    failures.push("current final schema track index count must be 32");
+  if (inventory.productionInventory.currentFinalSchemaBeforeContraction.tracksIndexes !== 29) {
+    failures.push("current final schema track index count must be 29");
   }
-  if (inventory.productionInventory.finalSchemaAfterContraction.indexes !== 174) {
-    failures.push("final contracted schema inventory count must be 174 indexes");
+  if (inventory.productionInventory.finalSchemaAfterContraction.indexes !== 171) {
+    failures.push("final contracted schema inventory count must be 171 indexes");
   }
-  if (inventory.productionInventory.finalSchemaAfterContraction.tracksIndexes !== 30) {
-    failures.push("final contracted schema track index count must be 30");
+  if (inventory.productionInventory.finalSchemaAfterContraction.tracksIndexes !== 27) {
+    failures.push("final contracted schema track index count must be 27");
   }
 
   return failures;

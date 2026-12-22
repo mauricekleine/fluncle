@@ -506,18 +506,11 @@ export const PERFORMANCE_FIXTURE_SCHEMA = [
   `create index if not exists perf_tracks_isrc_idx on perf_tracks(isrc)`,
   `create index if not exists perf_tracks_anchor_queue_idx
     on perf_tracks(isrc) where spotify_uri is null and isrc is not null`,
-  `create index if not exists perf_tracks_mb_recording_id_queue_idx
-    on perf_tracks(id) where mb_recording_id is null and mb_recording_id_attempted_at is null`,
   `create index if not exists perf_tracks_mb_recording_id_idx on perf_tracks(mb_recording_id)`,
   `create index if not exists perf_tracks_discogs_release_idx
     on perf_tracks(in_release_id) where in_release_id is not null`,
   `create index if not exists perf_tracks_spotify_uri_idx on perf_tracks(spotify_uri)`,
   `create index if not exists perf_tracks_deezer_track_id_idx on perf_tracks(deezer_track_id)`,
-  `create index if not exists perf_tracks_artist_edges_backfill_queue_idx
-    on perf_tracks(id) where artist_edges_backfilled_at is null`,
-  `create index if not exists perf_tracks_artist_credits_backfill_queue_idx
-    on perf_tracks(id)
-    where artist_credits_backfilled_at is null and artist_edges_backfilled_at is not null`,
   `create index if not exists perf_tracks_embed_queue_idx
     on perf_tracks(id) where source_audio_key is not null and has_embedding = 0`,
   `create index if not exists perf_tracks_anchor_review_idx
