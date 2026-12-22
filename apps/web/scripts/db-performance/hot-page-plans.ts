@@ -19,6 +19,7 @@ import {
   listCatalogueTracksByArtist,
   listCatalogueTracksByAlbum,
   listRelatedFindings,
+  listTracks,
   type RelatedFindingsScope,
 } from "../../src/lib/server/tracks";
 import { type ExplainPlanPolicy, path, type PlanAccess, type PlanRead, seek } from "./plan";
@@ -96,6 +97,11 @@ const relatedScopes: RelatedFindingsScope[] = [
 ];
 
 export const hotPageReads: readonly PlanRead[] = [
+  {
+    id: "home.findings",
+    policy: { ...policy(trackPk), ...findingsDriver },
+    read: () => listTracks({ lean: true, limit: 7, releaseThrough: TODAY }),
+  },
   {
     id: "track.destination",
     policy: policy(

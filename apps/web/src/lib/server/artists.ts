@@ -6,10 +6,10 @@ import { publicTrackOk, publicTrackWhere } from "../../db/public-track-visibilit
 import { type ArtistSocialPlatform, ARTIST_SOCIAL_PLATFORMS } from "../artist-socials";
 import { SIMILAR_ARTISTS_LIMIT, listSimilarArtistNeighbours } from "./artist-dossier";
 import { validateSocialUrlForPlatform } from "./artist-resolution";
-import { listedArtistWhere } from "../artist-visibility";
+import { listedArtistWhere, unlistedArtistSlugsSql } from "../artist-visibility";
 import { bioBypassColumns } from "./bio-review";
 import { restaleCatalogueRankStatements } from "./catalogue-rank-restale";
-import { getDb, typedRows } from "./db";
+import { getDb, typedRow, typedRows } from "./db";
 import { entityPlayableSql } from "./entity-queue";
 import { readPromotedDueWorkPage } from "./due-work-cutover";
 import {
@@ -34,7 +34,6 @@ import {
   type CatalogueHubQuery,
   type HubOrder,
   type CatalogueListPage,
-  countIndexableHubEntities,
   type EntitySitemapLight,
   type EntitySitemapRow,
   entitySitemapLight,
@@ -443,8 +442,16 @@ export const ARTISTS_HUB_QUERY: CatalogueHubQuery<ArtistHubEntry> = {
   visibilityWhere: listedArtistWhere("a"),
 };
 
-export function countIndexableArtists(): Promise<number> {
-  return countIndexableHubEntities(ARTISTS_HUB_QUERY);
+export async function countIndexableArtists(): Promise<number> {
+  const db = await getDb();
+  const result = await db.execute({
+    args: [ARTISTS_HUB_QUERY.floor, ARTISTS_HUB_QUERY.floor],
+    sql: `select (select count(*) from artists where renderable_track_count >= ?)
+               - (select count(*) from artists
+                  where slug in (${unlistedArtistSlugsSql()}) and renderable_track_count >= ?) as n`,
+  });
+
+  return Number(typedRow<{ n: number }>(result.rows)?.n ?? 0);
 }
 
 export function listArtistsHubPage(
