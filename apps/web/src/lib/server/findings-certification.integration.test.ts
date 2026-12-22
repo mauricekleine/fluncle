@@ -59,7 +59,9 @@ vi.mock("./telegram", async (importOriginal) => {
   };
 });
 
-vi.mock("./lastfm", () => ({ lastfmLove: vi.fn(async () => undefined) }));
+let loveOutcome: { error?: string; ok: boolean; rateLimited?: boolean } = { ok: true };
+
+vi.mock("./lastfm", () => ({ lastfmLove: vi.fn(async () => loveOutcome) }));
 vi.mock("./push", () => ({ notifyNewFinding: vi.fn(() => undefined) }));
 vi.mock("./bluesky", () => ({
   postToBluesky: vi.fn(async (track: { trackId: string }) => {
@@ -92,6 +94,7 @@ beforeEach(async () => {
   blueskyPosts.length = 0;
   isrcLookup = { rateLimited: false };
   recoveredIsrc = undefined;
+  loveOutcome = { ok: true };
 });
 
 afterEach(async () => {
@@ -472,6 +475,26 @@ describe("a CRAWLED track never reaches a public surface", () => {
 });
 
 describe("certify in place — logging an existing catalogue track without creating a new one", () => {
+  it.each([
+    { done: 1, failures: 0, outcome: { ok: true } },
+    { done: 0, failures: 1, outcome: { error: "rejected", ok: false, rateLimited: false } },
+  ])("records the Last.fm love outcome on the finding: $outcome", async (scenario) => {
+    loveOutcome = scenario.outcome;
+    const { certifyExistingTrack } = await import("./publish");
+    await certifyExistingTrack(CATALOGUE_ID);
+    const result = await db.execute({
+      args: [CATALOGUE_ID],
+      sql: `select backfill_lastfm_attempted_at is not null as attempted,
+              backfill_lastfm_done_at is not null as done, backfill_lastfm_failures as failures
+            from findings where track_id = ?`,
+    });
+    expect(result.rows[0]).toMatchObject({
+      attempted: 1,
+      done: scenario.done,
+      failures: scenario.failures,
+    });
+  });
+
   it("mints the finding for the existing row, and creates NO new track", async () => {
     const { certifyExistingTrack } = await import("./publish");
 

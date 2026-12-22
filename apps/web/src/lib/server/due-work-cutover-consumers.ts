@@ -261,8 +261,9 @@ export const DUE_WORK_CUTOVER_CONSUMERS = {
   },
   "lastfm-track": {
     consumerId: "backfill.backfillLastfmLoves",
-    mode: "recurring",
-    triggerOperationId: "backfill.lastfm",
+    mode: "on-demand",
+    rationale:
+      "Publishing loves each new finding and records the outcome; an operator retries a failed love with `fluncle admin backfills lastfm`.",
     workKind: "lastfm-track",
   },
   "mbid-isrc-lookup": {

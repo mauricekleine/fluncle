@@ -8,6 +8,7 @@ import { logPageUrl } from "../fluncle-links";
 import { formatDuration } from "../format";
 import { recoverIsrcViaDeezer, verifySearchCandidate } from "./anchor";
 import { parseArtistsJson, stampRemixerRoles, upsertTrackArtists } from "./artists";
+import { lovePublishedFinding } from "./backfill";
 import { postToBluesky } from "./bluesky";
 import { getDb, typedRow } from "./db";
 import { type DeezerIsrcCandidate, enrichFromDeezer, lookupIsrcFromDeezer } from "./deezer";
@@ -23,7 +24,6 @@ import { submitFindingToIndexNow } from "./indexnow";
 import { hasIsrc } from "./isrc";
 import { linkTrackToAlbum, storeAlbumDiscogsFactsForTrack } from "./albums";
 import { linkTrackToLabel } from "./labels";
-import { lastfmLove } from "./lastfm";
 import { logEvent } from "./log";
 import { resolveLogId } from "./log-id";
 import { notifyNewFinding } from "./push";
@@ -443,7 +443,7 @@ export async function publishTrack(
 
   purgeLogCache(logId);
   purgeTrackEntityPages(track.trackId);
-  await lastfmLove(track.artists[0] ?? track.artists.join(", "), track.title);
+  await lovePublishedFinding(track.trackId, track.artists, track.title);
   notifyNewFinding(track, logId);
   try {
     await postToBluesky(track, options.note, logId);
@@ -718,7 +718,7 @@ async function certifyExistingTrackWithOptions(
       );
     }
 
-    await lastfmLove(artists[0] ?? artists.join(", "), row.title);
+    await lovePublishedFinding(trackId, artists, row.title);
     notifyNewFinding(metadata, logId);
 
     if (spotifyUrl) {

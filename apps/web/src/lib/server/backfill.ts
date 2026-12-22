@@ -42,6 +42,7 @@ import {
 } from "./discogs";
 import { readOptionalEnv } from "./env";
 import { lastfmLove } from "./lastfm";
+import { logEvent } from "./log";
 import { decodeTrackCursor, encodeTrackCursor, getTracksByIds, type TrackListItem } from "./tracks";
 
 const PAGE_SIZE = 48;
@@ -213,6 +214,20 @@ async function recordAttempt(
     [{ subjectId: trackId, subjectType: "track" }],
     { producer: "backfill-attempt" },
   );
+}
+
+export async function lovePublishedFinding(
+  trackId: string,
+  artists: string[],
+  title: string,
+): Promise<void> {
+  const outcome = await lastfmLove(artists[0] ?? artists.join(", "), title);
+
+  try {
+    await recordAttempt(trackId, "lastfm", outcome.ok ? "done" : "failure");
+  } catch (error) {
+    logEvent("warn", "lastfm.love-record-failed", { error, trackId });
+  }
 }
 
 export async function recordNoteAttempt(trackId: string, filled: boolean): Promise<void> {

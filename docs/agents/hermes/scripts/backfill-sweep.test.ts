@@ -33,7 +33,6 @@ case "$1" in
     fi
     case "$3" in
       discogs) printf '{"ok":true,"resolvedCount":1,"unresolvedCount":2,"skippedCount":3,"rateLimited":true,"rateLimitedBy":"musicbrainz"}\\n' ;;
-      lastfm) printf '{"ok":true,"lovedCount":4,"failedCount":0,"skippedCount":5,"rateLimited":false}\\n' ;;
       apple-music) printf '{"ok":true,"configured":true,"resolvedCount":6,"unresolvedCount":7,"failedCount":0,"skippedCount":8,"rateLimited":false}\\n' ;;
       apple-catalogue)
         mode="ok"
@@ -328,7 +327,6 @@ describe("the tick's legs", () => {
 
     expect(sources).toEqual([
       "discogs",
-      "lastfm",
       "apple-music",
       "apple-catalogue",
       "beatport",
@@ -360,7 +358,7 @@ describe("the tick's legs", () => {
     });
   });
 
-  test("the new leg does not disturb the three that were already there", async () => {
+  test("the new leg does not disturb the two that were already there", async () => {
     const summary = await runBackfillSweep();
 
     expect(summary.discogs).toEqual({
@@ -371,13 +369,6 @@ describe("the tick's legs", () => {
       unresolved: 2,
     });
     expect(summary.musicbrainz).toEqual({ throttled: true });
-    expect(summary.lastfm).toEqual({
-      error: null,
-      failed: 0,
-      loved: 4,
-      skipped: 5,
-      throttled: false,
-    });
     expect(summary["apple-music"]).toEqual({
       configured: true,
       error: null,
@@ -461,8 +452,8 @@ describe("the tick's legs", () => {
   test("canonical counters use handled rows, exclude reliability skips, and omit queue depth", async () => {
     const summary = await runBackfillSweep();
 
-    expect(summary.checked).toBe(263);
-    expect(summary.produced).toBe(93);
+    expect(summary.checked).toBe(259);
+    expect(summary.produced).toBe(89);
     expect(summary.failed).toBe(74);
     expect(summary.errors).toBe(0);
     expect(summary.ok).toBe(true);
@@ -476,8 +467,8 @@ describe("the tick's legs", () => {
 
     const summary = await runBackfillSweep();
 
-    expect(summary.checked).toBe(128);
-    expect(summary.produced).toBe(51);
+    expect(summary.checked).toBe(124);
+    expect(summary.produced).toBe(47);
     expect(summary.errors).toBe(0);
   });
 
@@ -573,8 +564,8 @@ describe("the tick's legs", () => {
       resolved: 3,
       throttled: false,
     });
-    expect(summary.checked).toBe(240);
-    expect(summary.produced).toBe(79);
+    expect(summary.checked).toBe(236);
+    expect(summary.produced).toBe(75);
     expect(summary.failed).toBe(79);
     expect(summary.errors).toBe(0);
     expect(summary.ok).toBe(false);
@@ -594,8 +585,8 @@ describe("the tick's legs", () => {
       resolved: 3,
       throttled: false,
     });
-    expect(summary.checked).toBe(240);
-    expect(summary.produced).toBe(79);
+    expect(summary.checked).toBe(236);
+    expect(summary.produced).toBe(75);
     expect(summary.failed).toBe(79);
     expect(summary.errors).toBe(0);
     expect(summary.ok).toBe(false);
@@ -712,9 +703,9 @@ describe("the tick's legs", () => {
 
     expect(summary.repairPendingLegs).toEqual(["deezer"]);
     expect(normalizeRunSummary(JSON.stringify(summary))).toMatchObject({
-      checked: 190,
+      checked: 186,
       gateState: "paused",
-      produced: 70,
+      produced: 66,
     });
     expect(summary).toMatchObject({
       errors: 0,
@@ -790,13 +781,6 @@ describe("phase-scoped database admission", () => {
       resolvedCount: 23,
       unresolvedCount: 24,
       unvouchableCount: 25,
-    },
-    lastfm: {
-      failedCount: 0,
-      lovedCount: 4,
-      nextCursor: null,
-      rateLimited: false,
-      skippedCount: 5,
     },
   };
 
@@ -899,7 +883,7 @@ exit "$status"
           `worker:${operation}:limit=${url.searchParams.get("limit")}${cursor === null ? "" : `:cursor=${cursor}`}:${lease()}\n`,
         );
 
-        if (operation === "lastfm" && existsSync(hangFile)) {
+        if (operation === "apple-music" && existsSync(hangFile)) {
           await Bun.sleep(5_000);
         }
 
@@ -1008,14 +992,7 @@ exit "$status"
     });
   }
 
-  const laterLegs = [
-    "lastfm",
-    "apple-music",
-    "apple-catalogue",
-    "beatport",
-    "discogs-facts",
-    "deezer",
-  ];
+  const laterLegs = ["apple-music", "apple-catalogue", "beatport", "discogs-facts", "deezer"];
 
   function assertEveryRequestHasItsOwnLease(events: string[]): void {
     let held = false;
@@ -1040,15 +1017,14 @@ exit "$status"
     expect(held).toBe(false);
   }
 
-  test("under the direct unit every Worker request takes its own admitted phase, nine in all", async () => {
+  test("under the direct unit every Worker request takes its own admitted phase, eight in all", async () => {
     const summary = await sweep();
     const events = timeline();
 
-    expect(events.filter((event) => event === "acquire:fluncle-backfill")).toHaveLength(9);
+    expect(events.filter((event) => event === "acquire:fluncle-backfill")).toHaveLength(8);
     expect(readFileSync(phaseNamesFile, "utf8").trim().split("\n")).toEqual([
       "discogs",
       "discogs",
-      "lastfm",
       "apple-music",
       "apple-catalogue",
       "beatport",
@@ -1059,7 +1035,6 @@ exit "$status"
     expect(events.filter((event) => event.startsWith("worker:"))).toEqual([
       "worker:discogs:prepare:held",
       "worker:discogs:decide:held",
-      "worker:lastfm:limit=3:held",
       "worker:apple-music:limit=3:held",
       "worker:apple-catalogue:limit=100:held",
       "worker:beatport:limit=10:held",
@@ -1071,7 +1046,6 @@ exit "$status"
     assertEveryRequestHasItsOwnLease(events);
     expect(summary).toMatchObject({ admissionMode: "phased", errors: 0 });
     expect(summary.discogs).toMatchObject({ resolved: 1, skipped: 3, unresolved: 2 });
-    expect(summary.lastfm).toMatchObject({ loved: 4, skipped: 5 });
     expect(summary["apple-music"]).toMatchObject({ resolved: 6, skipped: 8, unresolved: 7 });
     expect(summary["apple-catalogue"]).toMatchObject({
       albumFacts: 12,
@@ -1131,7 +1105,6 @@ exit "$status"
       "worker:discogs:prepare:inherited",
       "discogs-fetch:discogs:inherited",
       "worker:discogs:decide:inherited",
-      "cli:lastfm:inherited",
       "cli:apple-music:inherited",
       "cli:apple-catalogue:inherited",
       "cli:beatport:inherited",
@@ -1151,7 +1124,7 @@ exit "$status"
     const summary = await sweep();
 
     expect(timeline()).toContain("yield:fluncle-backfill");
-    expect(timeline().some((event) => event.startsWith("worker:lastfm"))).toBe(false);
+    expect(timeline().some((event) => event.startsWith("worker:apple-music"))).toBe(false);
     expect(summary).toMatchObject({
       admissionMode: "phased",
       admissionOutcome: "phase-yielded",
@@ -1207,7 +1180,7 @@ exit "$status"
 
   test("a yield mid-pagination keeps the pages already written and defers the rest", async () => {
     writeFileSync(beatportPagesFile, "1");
-    writeFileSync(join(phaseDir, "yield-at"), "8");
+    writeFileSync(join(phaseDir, "yield-at"), "7");
 
     const summary = await sweep();
 
@@ -1306,13 +1279,12 @@ describe("the admission phase child allowlist", () => {
     });
   }
 
-  test("each of the sweep's seven legs is allowed, with only its own query keys", async () => {
+  test("each of the sweep's six legs is allowed, with only its own query keys", async () => {
     const base = childServer.url.origin;
 
     for (const leg of [
       "discogs",
       "discogs-facts",
-      "lastfm",
       "apple-music",
       "apple-catalogue",
       "beatport",
@@ -1333,12 +1305,13 @@ describe("the admission phase child allowlist", () => {
 
     for (const state of [
       { url: `${base}/api/v1/admin/backfill/label-images` },
-      { url: `${base}/api/v1/admin/backfill/lastfm/extra` },
+      { url: `${base}/api/v1/admin/backfill/lastfm` },
+      { url: `${base}/api/v1/admin/backfill/apple-music/extra` },
       { url: `${base}/api/v1/admin/tracks/work` },
-      { url: "https://elsewhere.example/api/v1/admin/backfill/lastfm" },
-      { url: `${base}/api/v1/admin/backfill/lastfm?dryRun=false&force=true` },
-      { body: "{}", url: `${base}/api/v1/admin/backfill/lastfm` },
-      { args: ["admin", "backfills", "lastfm"], kind: "cli" },
+      { url: "https://elsewhere.example/api/v1/admin/backfill/apple-music" },
+      { url: `${base}/api/v1/admin/backfill/apple-music?dryRun=false&force=true` },
+      { body: "{}", url: `${base}/api/v1/admin/backfill/apple-music` },
+      { args: ["admin", "backfills", "apple-music"], kind: "cli" },
     ]) {
       expect(await child(state)).toEqual({
         error: "invalid backfill admission phase request",

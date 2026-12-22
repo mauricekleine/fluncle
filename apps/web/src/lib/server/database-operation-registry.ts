@@ -358,8 +358,7 @@ export const DATABASE_MUTATION_POLICIES = {
   "backfill.vendor-sweep": {
     evidenceSource: "apps/web/src/lib/server/backfill.ts",
     kind: "replay-safe-idempotent",
-    rationale:
-      "Vendor facts use existing-null guards or stable upserts; provider love is idempotent.",
+    rationale: "Vendor facts use existing-null guards or stable upserts.",
     reconciliation: "Read the bounded track's vendor fields before replaying that item.",
   },
   "bio.album": {
@@ -667,7 +666,6 @@ export const TRIGGER_MUTATION_POLICY_IDS = {
   "backfill.discogs-facts": "backfill.vendor-sweep",
   "backfill.label-images": "backfill.label-images",
   "backfill.label-lineage": "backfill.label-lineage",
-  "backfill.lastfm": "backfill.vendor-sweep",
   "backfill.recording-mbids": "backfill.recording-mbids",
   "bio.album.describe": "bio.album",
   "bio.album.queue": "due-work.queue-maintenance",
@@ -1473,14 +1471,6 @@ export const DATABASE_OPERATION_REGISTRY: readonly RecurringDatabaseOperation[] 
         "write",
         "POST",
         "/api/v1/admin/backfill/discogs",
-        `${SCRIPTS}/backfill-sweep.ts`,
-        { mutationTarget: "primary" },
-      ),
-      cli(
-        "backfill.lastfm",
-        "write",
-        ["admin", "backfills", "lastfm"],
-        "fluncle admin backfills lastfm --limit <bounded-limit> --json",
         `${SCRIPTS}/backfill-sweep.ts`,
         { mutationTarget: "primary" },
       ),
