@@ -423,7 +423,7 @@ describe("observed page versions date the published sitemap set", () => {
     expect(stats.findings.lastmod).toBe("2026-09-01T00:00:00.000Z");
   });
 
-  it("combines observed and finding dates while leaving unobserved catalogue pages undated", async () => {
+  it("combines observed and finding dates while leaving out unobserved track pages", async () => {
     const initial = await readAllBags();
     const artistSlug = initial.artists[0]?.slug;
     const albumSlug = initial.albums[0]?.slug;
@@ -460,7 +460,7 @@ describe("observed page versions date the published sitemap set", () => {
     expect(bags.tracks.find((row) => row.trackId === "track-3")?.lastmod).toBe(
       "2026-09-01T00:00:00.000Z",
     );
-    expect(bags.tracks.find((row) => row.trackId === "track-4")?.lastmod).toBeUndefined();
+    expect(bags.tracks.map((row) => row.trackId)).not.toContain("track-4");
     expect(bags.logs.find((row) => row.logId === "004.7.2I")?.lastmod).toBe(
       "2026-09-01T00:00:00.000Z",
     );

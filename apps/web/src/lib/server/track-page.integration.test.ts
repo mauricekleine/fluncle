@@ -2,7 +2,7 @@ import { type Client } from "@libsql/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { collectSitemapBag } from "./sitemap-data";
-import { collectTrackSitemapRows } from "./sitemap-test-kit";
+import { collectTrackSitemapRows, observeTrackPages } from "./sitemap-test-kit";
 import { SITEMAP_TRACK_SHARDS } from "../sitemap";
 import {
   createIntegrationDb,
@@ -18,7 +18,7 @@ import {
   listSonicNeighbours as listSonicNeighboursLive,
   readTrackDestination,
   sonicNeighbourScanStatement,
-  trackSitemapShardStatement,
+  trackSitemapShardStatements,
 } from "./track-page";
 import { catalogueTracksByArtistStatement, listCatalogueTracksByArtist } from "./tracks";
 import { sameAsUrls } from "../track-page";
@@ -65,6 +65,12 @@ const DUPLICATE = "mb_duplicate-twin-1";
 const NON_EMBEDDED_EARLY = "aa-non-embedded-neighbour";
 const EMBEDDED_EARLY = "bb-embedded-neighbour";
 const EMBEDDED_NEXT = "cc-embedded-neighbour";
+
+async function submittedAfterWalk() {
+  await observeTrackPages();
+
+  return collectTrackSitemapRows();
+}
 
 async function makeEvidenceRich(trackId: string): Promise<void> {
   await db.execute(`insert or ignore into artists
@@ -164,7 +170,7 @@ describe("the certified track (shape 1)", () => {
   });
 
   it("is excluded from the tracks sitemap child, however much evidence it carries", async () => {
-    const submitted = await collectTrackSitemapRows();
+    const submitted = await submittedAfterWalk();
 
     expect(submitted.map((row) => row.trackId)).not.toContain(CERTIFIED);
   });
@@ -177,17 +183,14 @@ describe("the evidence-rich uncertified track (shape 2)", () => {
       sql: `update tracks set duration_ms = ? where track_id = ?`,
     });
 
-    const [data, submitted] = await Promise.all([
-      resolveTrackPageData(RICH),
-      collectTrackSitemapRows(),
-    ]);
+    const [data, submitted] = await Promise.all([resolveTrackPageData(RICH), submittedAfterWalk()]);
 
     expect(data).toStrictEqual({ status: "missing" });
     expect(submitted.map((entry) => entry.trackId)).not.toContain(RICH);
   });
 
   it("hides a spoken-word catalogue row from its destination and the track sitemap", async () => {
-    const before = await collectTrackSitemapRows();
+    const before = await submittedAfterWalk();
     expect(before.map((entry) => entry.trackId)).toContain(RICH);
 
     await db.execute({
@@ -195,10 +198,7 @@ describe("the evidence-rich uncertified track (shape 2)", () => {
       sql: `update tracks set title = title || ' (Commentary)' where track_id = ?`,
     });
 
-    const [data, submitted] = await Promise.all([
-      resolveTrackPageData(RICH),
-      collectTrackSitemapRows(),
-    ]);
+    const [data, submitted] = await Promise.all([resolveTrackPageData(RICH), submittedAfterWalk()]);
 
     expect(data).toStrictEqual({ status: "missing" });
     expect(submitted.map((entry) => entry.trackId)).not.toContain(RICH);
@@ -239,7 +239,7 @@ describe("the evidence-rich uncertified track (shape 2)", () => {
 
   it("submits an indexable track credited to an established listed artist", async () => {
     const row = await readTrackDestination(RICH);
-    const submitted = await collectTrackSitemapRows();
+    const submitted = await submittedAfterWalk();
 
     expect(row.kind === "found" && row.track.indexable).toBe(true);
     expect(submitted.map((entry) => entry.trackId)).toContain(RICH);
@@ -256,7 +256,7 @@ describe("the evidence-rich uncertified track (shape 2)", () => {
         sql: "update artists set renderable_track_count = ? where id = 'sitemap-artist'",
       });
       const row = await readTrackDestination(RICH);
-      const submitted = await collectTrackSitemapRows();
+      const submitted = await submittedAfterWalk();
       expect(row.kind === "found" && row.track.indexable).toBe(true);
       expect(submitted.some((entry) => entry.trackId === RICH)).toBe(expected);
     }
@@ -265,7 +265,7 @@ describe("the evidence-rich uncertified track (shape 2)", () => {
   it("requires a listed established credit and counts multiple qualifying credits once", async () => {
     await db.execute("delete from track_artists where track_id = 'mb_rich-uncertified-1'");
     expect((await readTrackDestination(RICH)).kind).toBe("found");
-    expect(await collectTrackSitemapRows()).toEqual([]);
+    expect(await submittedAfterWalk()).toEqual([]);
     await db.execute(`update artists set mbid = '11111111-1111-4111-8111-111111111111'
       where id = 'sitemap-artist'`);
     await db.execute(`insert into artist_rules
@@ -273,7 +273,7 @@ describe("the evidence-rich uncertified track (shape 2)", () => {
       values ('unlisted', '11111111-1111-4111-8111-111111111111', 'Ashen Relay', 'unlisted', 'operator', '2026-01-01', '2026-01-01')`);
     await db.execute(`insert into track_artists (track_id, artist_id, position)
       values ('mb_rich-uncertified-1', 'sitemap-artist', 0)`);
-    expect(await collectTrackSitemapRows()).toEqual([]);
+    expect(await submittedAfterWalk()).toEqual([]);
     for (const id of ["listed-one", "listed-two"]) {
       await db.execute({
         args: [id, id],
@@ -287,7 +287,7 @@ describe("the evidence-rich uncertified track (shape 2)", () => {
     }
     await db.execute(`update tracks set bpm = null, key = null, isrc = null,
       preview_url = null, analyzed_at = null where track_id = 'mb_rich-uncertified-1'`);
-    const submitted = await collectTrackSitemapRows();
+    const submitted = await submittedAfterWalk();
     expect(submitted.map((entry) => entry.trackId)).toEqual([RICH]);
   });
 
@@ -316,7 +316,7 @@ describe("the evidence-rich uncertified track (shape 2)", () => {
              where track_id in (?, ?)`,
     });
 
-    const submitted = await collectTrackSitemapRows();
+    const submitted = await submittedAfterWalk();
     const expected = [RICH, spotifyOnly, appleOnly];
     const ids = submitted.map((entry) => entry.trackId);
     for (const trackId of expected) {
@@ -336,7 +336,7 @@ describe("the thin uncertified track (shape 3)", () => {
 
   it("is NOT indexable and is NOT in the sitemap", async () => {
     const row = await readTrackDestination(THIN);
-    const submitted = await collectTrackSitemapRows();
+    const submitted = await submittedAfterWalk();
 
     expect(row.kind === "found" && row.track.indexable).toBe(false);
     expect(submitted.map((entry) => entry.trackId)).not.toContain(THIN);
@@ -458,7 +458,7 @@ describe("the operator stamps", () => {
       args: [RICH, DUPLICATE],
       sql: `update tracks set duplicate_of_track_id = ? where track_id = ?`,
     });
-    const submitted = await collectTrackSitemapRows();
+    const submitted = await submittedAfterWalk();
 
     expect(submitted.map((entry) => entry.trackId)).not.toContain(DUPLICATE);
   });
@@ -674,12 +674,22 @@ describe("the track sitemap shards", () => {
   it("places each track in exactly one shard, whatever its ID starts with", async () => {
     const placements: [string, number][] = [
       ["0spotify-id", 1],
+      ["mb_0000", 1],
+      ["mb_0400", 1],
       ["mb_0fff", 1],
       ["mb_1000", 2],
+      ["mb_13ff", 2],
+      ["mb_1400", 2],
+      ["mb_17ff", 2],
+      ["mb_1800", 2],
+      ["mb_1bff", 2],
+      ["mb_1c00", 2],
+      ["mb_1fff", 2],
       ["mb_9fff", 10],
       ["mb_a000", 11],
       ["mb_efff", 15],
       ["mb_f000", 16],
+      ["mb_ffff", 16],
       ["zz-late", 16],
     ];
 
@@ -687,6 +697,7 @@ describe("the track sitemap shards", () => {
       await seedCatalogueTrack(db, { artists: ["Shard Placement"], title: trackId, trackId });
       await makeEvidenceRich(trackId);
     }
+    await observeTrackPages();
 
     const shards = await Promise.all(
       Array.from({ length: SITEMAP_TRACK_SHARDS }, async (_unused, index) =>
@@ -701,6 +712,19 @@ describe("the track sitemap shards", () => {
       ).toStrictEqual([page]);
     }
     expect(shards.flat()).toContain(RICH);
+    for (const ids of shards) {
+      expect(ids).toStrictEqual([...ids].sort());
+    }
+  });
+
+  it("submits a track once the daily walk has observed its page", async () => {
+    expect(await collectTrackSitemapRows()).toStrictEqual([]);
+
+    await observeTrackPages();
+
+    expect(await collectTrackSitemapRows()).toMatchObject([
+      { lastmod: "2026-06-01T00:00:00.000Z", trackId: RICH },
+    ]);
   });
 
   it("reads nothing outside the fixed shards", async () => {
@@ -712,21 +736,29 @@ describe("the track sitemap shards", () => {
     execute.mockRestore();
   });
 
-  it("seeks every shard by track ID without scanning the catalogue or sorting", async () => {
+  it("drives every shard part from the observed pages and seeks each track by its key", async () => {
     for (let page = 1; page <= SITEMAP_TRACK_SHARDS; page += 1) {
-      const statement = trackSitemapShardStatement(page);
-      const plan = await db.execute({
-        args: statement.args,
-        sql: `explain query plan ${statement.sql}`,
-      });
-      const details = plan.rows
-        .map((row) => (typeof row.detail === "string" ? row.detail : ""))
-        .join("\n");
+      const statements = trackSitemapShardStatements(page);
 
-      expect(details, details).toMatch(
-        /SEARCH tracks USING (?:COVERING )?INDEX tracks_catalogue_active_track_id_idx \([^)]*track_id>/i,
-      );
-      expect(details, details).not.toMatch(/SCAN tracks|USE TEMP B-TREE/i);
+      expect(statements).toHaveLength(4);
+
+      for (const statement of statements) {
+        const plan = await db.execute({
+          args: statement.args,
+          sql: `explain query plan ${statement.sql}`,
+        });
+        const details = plan.rows
+          .map((row) => (typeof row.detail === "string" ? row.detail : ""))
+          .join("\n");
+
+        expect(details, details).toMatch(
+          /SEARCH version USING INDEX sqlite_autoindex_search_page_versions_1 \(kind=\? AND subject_id>/i,
+        );
+        expect(details, details).toMatch(
+          /SEARCH tracks USING INDEX sqlite_autoindex_tracks_1 \(track_id=\?\)/i,
+        );
+        expect(details, details).not.toMatch(/SCAN (?:tracks|version)|USE TEMP B-TREE/i);
+      }
     }
   });
 });
