@@ -28,15 +28,14 @@ Only the row and backlog cardinalities in the table multiply. The audited produc
 
 ### Production index locks
 
-An `INDEXED BY` clause fails at prepare time when its index is missing or cannot serve the statement, so any integration test that executes the function covers the lock. Three locks also correct a planner choice, and removing one changes the plan:
+An `INDEXED BY` clause fails at prepare time when its index is missing or cannot serve the statement, so any integration test that executes the function covers the lock. Two locks also correct a planner choice, and removing one changes the plan:
 
-| Index                                | Consumer                               | Plan without the lock                                 |
-| ------------------------------------ | -------------------------------------- | ----------------------------------------------------- |
-| `tracks_anchor_order_idx`            | anchor `listTrackWork` selector        | chooses `tracks_spotify_uri_idx` and sorts            |
-| `tracks_anchor_queue_idx`            | `getCrawlStatus` unanchored ISRC count | chooses `tracks_spotify_uri_idx`                      |
-| `tracks_sitemap_indexable_cover_idx` | `countTrackSitemapPages`               | chooses a broader capture index, even after `ANALYZE` |
+| Index                     | Consumer                               | Plan without the lock                      |
+| ------------------------- | -------------------------------------- | ------------------------------------------ |
+| `tracks_anchor_order_idx` | anchor `listTrackWork` selector        | chooses `tracks_spotify_uri_idx` and sorts |
+| `tracks_anchor_queue_idx` | `getCrawlStatus` unanchored ISRC count | chooses `tracks_spotify_uri_idx`           |
 
-`tracks_sitemap_indexable_cover_idx` is partial on `is_catalogue = 1`, and its keys cover every remaining track evidence field, duration, title and track ID, so the count never reads wide track rows. Disjoint Spotify and Apple-only branches evaluate the [track submission tier](./track-destination.md#the-submission-tier), including the listed artist's catalogue-depth floor, through indexed credit and artist lookups. `tracks_funnel_scan_idx` carries `title` as its last key because `REC_ELIGIBLE_WHERE` includes the spoken-word rule and the `/admin/funnel` scan must stay covering.
+`tracks_funnel_scan_idx` carries `title` as its last key because `REC_ELIGIBLE_WHERE` includes the spoken-word rule and the `/admin/funnel` scan must stay covering.
 
 Adding, removing or unlocking an index is a hosted-plan claim: verify it on hosted Turso before shipping it.
 
@@ -68,7 +67,7 @@ Reconciliation counts artist edges only when their track still exists, since out
 
 A plan contract explains the statement production issues and fails on a growing-table `SCAN`, a forbidden `USE TEMP B-TREE`, or an access path outside its policy. Behavior tests assert the returned rows separately, because a correct plan can serve a wrong result. A revision maximum spanning live event bodies and durable receipts must aggregate each indexed subject-prefix branch before `UNION ALL`, so the outer aggregate consumes bounded branch results. Timing is evidence, never the only regression oracle.
 
-Artist linking probes the track primary key plus the MBID and NOCASE-name artist indexes. Sitemap finding rows, counts, and entity lastmods drive from `findings` and probe outward by indexed keys. Sitemap children derive exact current boundaries through fixed-size indexed keyset windows, then read one capped window in their stable slug, sector, or track-ID order, with no offset. Findings and galaxies are the exceptions, because no index serves their established orders. Track and Log-ID resolvers probe the track primary key and the unique Log-ID index separately; no consumer may restore the cross-table `OR` shape.
+Artist linking probes the track primary key plus the MBID and NOCASE-name artist indexes. Sitemap finding rows, counts, and entity lastmods drive from `findings` and probe outward by indexed keys. Artist, label, album and logbook sitemap children derive exact current boundaries through fixed-size indexed keyset windows, then read one capped window in their stable slug or sector order, with no offset. Track children read one of [16 fixed track-ID ranges](./track-destination.md#the-sitemap-at-catalogue-scale), so they need neither a count nor a boundary. Findings and galaxies are the exceptions, because no index serves their established orders. Track and Log-ID resolvers probe the track primary key and the unique Log-ID index separately; no consumer may restore the cross-table `OR` shape.
 
 ## Mutation laws
 

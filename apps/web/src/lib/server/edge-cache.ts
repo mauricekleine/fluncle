@@ -68,10 +68,18 @@ export const HUB_CACHE_POLICY = policy(HUB_FRESH_SECONDS, HUB_SWR_SECONDS, "text
 
 export const SITEMAP_FRESH_SECONDS = 3_600;
 
+export const TRACK_SITEMAP_FRESH_SECONDS = 86_400;
+
 export const SITEMAP_SWR_SECONDS = 86_400;
 
 export const SITEMAP_CACHE_POLICY = policy(
   SITEMAP_FRESH_SECONDS,
+  SITEMAP_SWR_SECONDS,
+  "application/xml",
+);
+
+export const TRACK_SITEMAP_CACHE_POLICY = policy(
+  TRACK_SITEMAP_FRESH_SECONDS,
   SITEMAP_SWR_SECONDS,
   "application/xml",
 );
@@ -175,6 +183,8 @@ export function isCacheableHubRequest(pathname: string, search: string): boolean
 
 const SITEMAP_PATH = /^\/sitemap(?:\.xml|\/[A-Za-z0-9._-]+)$/;
 
+const TRACK_SITEMAP_PATH = /^\/sitemap\/tracks-\d+\.xml$/;
+
 function isCacheableSitemapRequest(pathname: string, search: string): boolean {
   return search === "" && SITEMAP_PATH.test(pathname);
 }
@@ -234,7 +244,7 @@ export function edgeCachePolicyFor(
   }
 
   if (isCacheableSitemapRequest(pathname, search)) {
-    return SITEMAP_CACHE_POLICY;
+    return TRACK_SITEMAP_PATH.test(pathname) ? TRACK_SITEMAP_CACHE_POLICY : SITEMAP_CACHE_POLICY;
   }
 
   return isCacheableHubRequest(pathname, search)

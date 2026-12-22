@@ -192,14 +192,14 @@ The consumer half shipped in ONE PR because the rewrite alone is plan-neutral (a
 - impact: MEDIUM — gated behind operator opening catalogue capture.
 - fix: Keep the default-shut brake. For open-budget: drive the findings arm from `findings` (PK join) and the catalogue arm from tracks_capture_priority_track_id_idx (partial, walking capture_priority desc), filter capture_status/duration/dismissed as residuals, and INTERLEAVE the two ordered streams (findings first) in TS instead of one ORDER BY the planner must sort. This is now the ONLY live path for that shape: the denormalize alternative it used to be weighed against (a maintained `capturable` flag, the old Wave-2 item 6) was dropped on 2026-07-27, so the decision has collapsed from flag-vs-merge to build-or-don't — and it is still gated on the operator opening catalogue capture.
 
-**5. Archive-track sitemap child: evidence count and keyset windows** · **watch item**
+**5. Archive-track sitemap child: shard build time** · **watch item**
 `tier=design · tracks · T1`
-**STATUS: WATCH — row serving is bounded; re-measure the remaining count when the crawl passes ~500k rows or sitemap origin timings expose it.**
+**STATUS: WATCH — re-measure when the crawl passes ~250k rows, or when `/sitemap/tracks-<n>.xml` stays `x-edge-cache: stale` across requests.**
 
-- loc: apps/web/src/lib/server/track-page.ts (`TRACK_PAGE_INDEXABLE_WHERE`, `countIndexableTrackPages`, `listTrackSitemapRows`)
-- shape: The `/track/<trackId>` sitemap child's membership predicate is a conjunction led by `is_catalogue = 1`; its count drives from the partial catalogue index and applies the remaining evidence terms as residuals. Row serving is an exact `track_id` keyset seek capped at `SITEMAP_TRACKS_MAX_URLS`. A numbered child derives its boundary from the current corpus through fixed-size indexed seeks that return one boundary key per preceding window; no child query carries a deepening offset or trusts a stale boundary after a membership change. Artists, labels, albums, and logbook use the same contract on their existing slug or sector indexes. Findings retain their concatenated finding/mixtape order and galaxies retain their derived member-count order in memory because neither order has an existing serving index and this work adds no migration.
-- impact: LOW today — the remaining count examines the catalogue slice and returns one row; the sitemap index pays it once, and a numbered child pays it once before resolving its exact current boundary. Every row-producing child read is capped and index-seeking.
-- fix (when it matters): a partial btree on `(track_id)` `where <the evidence predicate>` would make the count and seek index-only. It is not worth a migration on the populated track table until measurements show the residual count matters.
+- loc: apps/web/src/lib/server/track-page.ts (`trackSitemapShardStatement`, `listTrackSitemapRows`)
+- shape: The `/track/<trackId>` sitemap child reads one of 16 fixed `track_id` ranges through `tracks_catalogue_active_track_id_idx` and applies the submission membership predicate as residuals, with no count, boundary read or offset. Artists, labels, albums, and logbook derive a numbered child's boundary from the current corpus through fixed-size indexed seeks on their existing slug or sector indexes. Findings retain their concatenated finding/mixtape order and galaxies retain their derived member-count order in memory because neither order has an existing serving index and this work adds no migration.
+- impact: LOW today — one shard examines a sixteenth of the active catalogue in about 8 s on hosted Turso, against the 30 s in which an edge refresh must finish.
+- fix (when it matters): raise `SITEMAP_TRACK_SHARDS` and split each range on a second hex digit.
 
 **6. Artist-rule admin reads: the leading-wildcard typeahead + the whole-table rule fold** · **watch item, no change recommended yet**
 `tier=design · artists, artist_rules · T2`

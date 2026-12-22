@@ -22,6 +22,7 @@ import {
   SITEMAP_CACHE_POLICY,
   SITEMAP_FRESH_SECONDS,
   SITEMAP_SWR_SECONDS,
+  TRACK_SITEMAP_CACHE_POLICY,
   STALE_IF_ERROR_SECONDS,
   SWR_SECONDS,
   withEdgeCache,
@@ -88,6 +89,16 @@ describe("the sitemap policy", () => {
       "public, max-age=0, s-maxage=3600, stale-while-revalidate=86400",
     );
     expect(SITEMAP_CACHE_POLICY.retainSeconds).toBe(SITEMAP_FRESH_SECONDS + SITEMAP_SWR_SECONDS);
+  });
+
+  it("holds a track shard fresh for a day, since only the daily walk changes it", () => {
+    expect(TRACK_SITEMAP_CACHE_POLICY.cacheControl).toBe(
+      "public, max-age=0, s-maxage=86400, stale-while-revalidate=86400",
+    );
+    expect(TRACK_SITEMAP_CACHE_POLICY.contentType).toBe("application/xml");
+    expect(edgeCachePolicyFor("/sitemap/tracks-1.xml", "")).toBe(TRACK_SITEMAP_CACHE_POLICY);
+    expect(edgeCachePolicyFor("/sitemap/tracks-16.xml", "")).toBe(TRACK_SITEMAP_CACHE_POLICY);
+    expect(edgeCachePolicyFor("/sitemap/tracks-1.xml", "?page=2")).toBeUndefined();
   });
 
   it("is the one XML tier — the HTML tiers stay HTML", () => {

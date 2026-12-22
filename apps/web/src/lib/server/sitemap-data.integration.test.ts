@@ -41,6 +41,7 @@ import {
   linkTrackToLabel,
   listLabelSitemapRows,
 } from "./labels";
+import { collectTrackSitemapRows } from "./sitemap-test-kit";
 import {
   collectSitemapBag,
   collectSitemapIndexStats,
@@ -181,7 +182,7 @@ async function readRowBags(): Promise<SitemapRowBags> {
     collectSitemapBag("labels"),
     collectSitemapBag("logbook"),
     collectSitemapBag("findings"),
-    collectSitemapBag("tracks"),
+    collectTrackSitemapRows(),
   ]);
 
   return {
@@ -192,7 +193,7 @@ async function readRowBags(): Promise<SitemapRowBags> {
     labels: labels.labels,
     logbook: logbook.logbook,
     logs: logs.logs,
-    tracks: tracks.tracks,
+    tracks,
   };
 }
 
@@ -496,14 +497,12 @@ describe("observed page versions date the published sitemap set", () => {
       ],
       "write",
     );
-    const [stats, bag, pastEnd] = await Promise.all([
+    const [stats, submitted] = await Promise.all([
       collectSitemapIndexStats(),
-      collectSitemapBag("tracks", 1, 1),
-      collectSitemapBag("tracks", 2, 1),
+      collectTrackSitemapRows(),
     ]);
-    expect(bag.tracks.map((entry) => entry.trackId)).toEqual(["track-3"]);
-    expect(pastEnd.tracks).toEqual([]);
-    expect(stats.tracks).toEqual({ count: 1, lastmod: "2026-09-01" });
+    expect(submitted.map((entry) => entry.trackId)).toEqual(["track-3"]);
+    expect(stats.tracks).toEqual({ lastmod: "2026-09-01" });
   });
 
   it("seeks the newest submitted observed version through the kind date index", async () => {
@@ -679,7 +678,7 @@ describe("a child sitemap fetches only its own bag", () => {
   it("uses bounded row statements for every SQL-windowed child", async () => {
     const execute = vi.spyOn(db, "execute");
 
-    for (const kind of ["albums", "artists", "labels", "logbook", "tracks"] as const) {
+    for (const kind of ["albums", "artists", "labels", "logbook"] as const) {
       execute.mockClear();
       const bag = await collectSitemapBag(kind, 1, 1);
       const rows = kind === "logbook" ? bag.logbook : bag[kind];
@@ -692,16 +691,6 @@ describe("a child sitemap fetches only its own bag", () => {
       expect(sql.some((statement) => /order by[\s\S]+limit \?/i.test(statement))).toBe(true);
       expect(sql.some((statement) => /\boffset\b/i.test(statement))).toBe(false);
     }
-
-    execute.mockClear();
-    expect((await collectSitemapBag("tracks", 2, 1)).tracks).toHaveLength(1);
-    expect(
-      execute.mock.calls.some(([statement]) => {
-        const input = statement as InStatement;
-        const sql = typeof input === "string" ? input : input.sql;
-        return /\boffset\b/i.test(sql);
-      }),
-    ).toBe(false);
   });
 
   it("serves every keyset window as an index search without a temporary sort", async () => {
@@ -710,7 +699,6 @@ describe("a child sitemap fetches only its own bag", () => {
       artists: "(?:artists|a)",
       labels: "labels",
       logbook: "logbook_entries",
-      tracks: "tracks",
     };
 
     for (const kind of Object.keys(tables) as SitemapSqlWindowedKind[]) {
@@ -741,27 +729,6 @@ describe("a child sitemap fetches only its own bag", () => {
   });
 
   it("preserves each unwindowed set and order across the union of its children", async () => {
-    const trackReference = (
-      await db.execute({
-        sql: `select track_id from tracks
-              where is_catalogue = 1
-                and duplicate_of_track_id is null
-                and trim(title) <> ''
-                and artists_json is not null and trim(artists_json) not in ('', '[]')
-                and dismissed_at is null
-                and album_id is not null
-                and release_date is not null
-                and album_image_url is not null
-                and (spotify_url is not null or apple_music_url is not null)
-                and exists (select 1 from track_artists ta join artists a on a.id = ta.artist_id
-                  where ta.track_id = tracks.track_id and a.renderable_track_count >= 200
-                    and a.slug not in (select a2.slug from artist_rules r
-                      join artists a2 on a2.mbid = r.artist_mbid
-                      where r.label_id is null and r.verdict = 'unlisted'))
-              order by track_id`,
-      })
-    ).rows;
-    const trackIds = typedRows<{ track_id: string }>(trackReference).map((row) => row.track_id);
     const references: Record<SitemapSqlWindowedKind, string[]> = {
       albums: (await listAlbumSitemapRows(ALBUM_INDEX_MIN_TRACKS)).map((row) => row.slug),
       artists: (await listArtistSitemapRows(ARTIST_INDEX_MIN_FINDINGS)).map((row) => row.slug),
@@ -769,7 +736,6 @@ describe("a child sitemap fetches only its own bag", () => {
       logbook: typedRows<{ sector: number }>(
         (await db.execute(`select sector from logbook_entries order by sector desc`)).rows,
       ).map((row) => String(row.sector).padStart(3, "0")),
-      tracks: trackIds,
     };
 
     for (const kind of Object.keys(references) as SitemapSqlWindowedKind[]) {
@@ -784,11 +750,7 @@ describe("a child sitemap fetches only its own bag", () => {
           break;
         }
 
-        actual.push(
-          ...rows.map((row) =>
-            "trackId" in row ? row.trackId : "sector" in row ? String(row.sector) : row.slug,
-          ),
-        );
+        actual.push(...rows.map((row) => ("sector" in row ? String(row.sector) : row.slug)));
       }
 
       expect(actual, kind).toEqual(reference);
@@ -796,7 +758,7 @@ describe("a child sitemap fetches only its own bag", () => {
   });
 
   it("returns an empty SQL-windowed bag past the maintained count", async () => {
-    for (const kind of ["albums", "artists", "labels", "logbook", "tracks"] as const) {
+    for (const kind of ["albums", "artists", "labels", "logbook"] as const) {
       const bag = await collectSitemapBag(kind, 2);
       const rows = kind === "logbook" ? bag.logbook : bag[kind];
 
@@ -853,14 +815,14 @@ describe("a child sitemap fetches only its own bag", () => {
 
     execute.mockClear();
     const stats = await collectSitemapIndexStats();
-    expect(catalogueCounts()).toHaveLength(4);
+    expect(catalogueCounts()).toHaveLength(3);
     expect(stats.pages.lastmod).toBe(pages.latest);
   });
 
   it("serves the identical document it would from the merged all-bags world", async () => {
     const bags = await readAllBags();
 
-    for (const kind of SITEMAP_KINDS) {
+    for (const kind of SITEMAP_KINDS.filter((candidate) => candidate !== "tracks")) {
       const own = await collectSitemapBag(kind);
 
       expect(
