@@ -27,7 +27,11 @@ Web integration suites use the production public-auth options with sign-up verif
 
 The package graph is read from workspace manifests and selection walks reverse dependencies. The comparison uses full history and explicit base/head SHAs, including the pull request base rather than the synthetic merge ref. Scheduled and operator-dispatched Quality Checks are full backstops. Playwright's changed-test heuristic may be used for early local feedback, but it is never the CI authority.
 
-`docs/agents/hermes/scripts/pipeline-watch-evaluate.ts` also selects the web closure because the web pipeline-read integration test imports the evaluator; its box-script lane remains selected.
+Some checks read files outside their own package, so three path groups select more than the package graph does:
+
+- Changes under `apps/web`, `apps/cli`, `packages/contracts`, `packages/registry`, or `packages/media` also select the scripts lane, because the box scripts and their tests import or call them.
+- Host automation, meaning every non-Markdown file under `docs/agents/hermes`, `apps/ssh/deploy`, `apps/ssh/watchdog`, or `apps/sonar/deploy`, selects the scripts lane and the web package checks without browser E2E. The Hermes modules in `WEB_HERMES_MODULES` select the whole web closure with E2E.
+- `docs/surfaces-doctrine.md` selects `packages/registry` and `docs/naming-conventions.md` selects `apps/cli`, whose parity tests read them.
 
 The `python` lane runs `bun run test:python`. It collects tracked `test_*.py` files from `packages/skills`, `packages/live`, and `scripts/discovery`. The lane uses uv with Python 3.11.15, pytest 8.4.2, and NumPy 2.4.4 for discovery. CI installs uv 0.13.5 through an immutable setup-action pin with caching disabled. Installed skill copies select the lane on Python changes, and collection runs only the canonical sources. Full, empty-change, scheduled and manual backstops include the lane, and the root `check` includes the same command. It stays outside `deploy:gate` because the Worker consumes none of these Python helpers.
 

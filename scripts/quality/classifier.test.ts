@@ -186,9 +186,52 @@ describe("dependency-closure classifier", () => {
       expect(plan.lanes.e2e, name).toBe(true);
       expect(plan.packages, name).toContain("@fluncle/web");
     }
-    expect(classifyPaths(["docs/agents/hermes/scripts/crawl-sweep.ts"]).packages).not.toContain(
-      "@fluncle/web",
-    );
+  });
+
+  test("host automation selects its script and web contracts without E2E", () => {
+    for (const path of [
+      "docs/agents/hermes/capture-timer/fluncle-capture.timer",
+      "docs/agents/hermes/scripts/capture-sweep.ts",
+      "apps/ssh/deploy/fluncle-ssh-freshen.sh",
+      "apps/ssh/watchdog/fluncle-rave-watchdog.sh",
+      "apps/sonar/deploy/fluncle-sonar-freshen.timer",
+    ]) {
+      const plan = classifyPaths([path]);
+      expect(plan.full, path).toBe(false);
+      expect(plan.lanes.scripts, path).toBe(true);
+      expect(plan.lanes.e2e, path).toBe(false);
+      expect(plan.packages, path).toContain("@fluncle/web");
+    }
+
+    const prose = classifyPaths(["docs/agents/hermes/cron/README.md"]);
+    expect(prose.lanes.scripts).toBe(false);
+    expect(prose.packages).toEqual([]);
+  });
+
+  test("sources the box scripts consume select the scripts lane", () => {
+    for (const path of [
+      "apps/web/src/lib/server/track-match.ts",
+      "apps/cli/src/cli.ts",
+      "packages/contracts/src/orpc/tracks.ts",
+      "packages/registry/src/index.ts",
+      "packages/media/src/index.ts",
+    ]) {
+      expect(classifyPaths([path]).lanes.scripts, path).toBe(true);
+    }
+    for (const path of ["apps/mobile/app/index.tsx", "apps/ssh/main.go", "docs/search.md"]) {
+      expect(classifyPaths([path]).lanes.scripts, path).toBe(false);
+    }
+  });
+
+  test("documents with parity tests select the package that owns the test", () => {
+    for (const [path, packageName] of [
+      ["docs/naming-conventions.md", "@fluncle/cli"],
+      ["docs/surfaces-doctrine.md", "@fluncle/registry"],
+    ]) {
+      const plan = classifyPaths([path]);
+      expect(plan.packages, path).toEqual([packageName]);
+      expect(plan.lanes.e2e, path).toBe(false);
+    }
   });
 
   test("discovery capture selects scripts without public-web E2E", () => {
