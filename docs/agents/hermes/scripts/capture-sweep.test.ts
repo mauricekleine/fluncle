@@ -3,11 +3,13 @@ import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +19,7 @@ import {
   commitTrackCapture,
 } from "../../../../packages/contracts/src/orpc/admin-tracks";
 import {
+  AMBIGUOUS_PROVIDER_EXPIRY_MS,
   bpmIsMissing,
   buildCaptureConfigFailureSummary,
   buildCaptureDownloadUrl,
@@ -93,6 +96,7 @@ import {
   isCaptureAdmissionAction,
   isPinnedDurationRefusal,
 } from "./capture-sweep";
+import { DatabaseAdmissionPhaseError } from "./database-admission-phase";
 import { mutualWindowMatch } from "./fingerprint-match";
 
 import { countDistressLines, countSummaryStrain } from "./fluncle-healthcheck";
@@ -1383,6 +1387,389 @@ describe("capture reconciliation durability and admission boundaries", () => {
           { title: "Open", trackId: "open-track" },
         ]);
       }
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  const completedAudio = "completed provider bytes";
+  const completedDigest = createHash("sha256").update(completedAudio).digest("hex");
+
+  function seedAttempt(
+    directory: string,
+    completed: boolean,
+    pin?: Pick<CaptureFinding, "captureSourcePin" | "captureSourcePinAllowDuration">,
+  ): string {
+    const path = progressFile(directory);
+    const workDirectory = `${path}.work`;
+    mkdirSync(workDirectory, { recursive: true });
+    if (completed) {
+      writeFileSync(join(workDirectory, "audio.webm"), completedAudio);
+    }
+    writeJsonAtomic(path, {
+      attempt: {
+        attemptedAt: "2026-01-01T00:00:00.000Z",
+        ...(completed
+          ? {
+              completion: {
+                completedAt: "2026-01-01T00:01:00.000Z",
+                digest: completedDigest,
+                ext: "webm",
+                fileName: "audio.webm",
+                outcome: "accepted",
+                source: "youtube",
+                verdict: pin ? "operator" : "match",
+                videoId: "video-1",
+              },
+            }
+          : {}),
+        finding: { title: "Stuck", trackId: "track-1", ...pin },
+        kind: "capture",
+        state: completed ? "provider-completed" : "provider-ambiguous",
+        workDirectory,
+      },
+      snapshotToken: "retired-token",
+      trackId: "track-1",
+    } satisfies CaptureProgress);
+    return path;
+  }
+
+  function rejectedToken(): DatabaseAdmissionPhaseError {
+    return new DatabaseAdmissionPhaseError(
+      1,
+      '[capture-sweep] capture sweep failed: /prepare failed (400): {"code":"invalid_capture_token","ok":false}\n',
+    );
+  }
+
+  const openTrack = { artists: [], certified: false, title: "Stuck", trackId: "track-1" };
+
+  async function runTick(
+    directory: string,
+    prepare: () => Response,
+  ): Promise<{ stderr: string; summary: Record<string, unknown> }> {
+    const server = Bun.serve({
+      fetch: (request) =>
+        new URL(request.url).pathname.endsWith("/capture/prepare")
+          ? prepare()
+          : Response.json({ ok: true, tracks: [] }),
+      port: 0,
+    });
+    const runner = join(directory, "runner");
+    writeFileSync(
+      runner,
+      '#!/usr/bin/env bash\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n',
+    );
+    try {
+      const child = Bun.spawn(
+        [process.execPath, new URL("./capture-sweep.ts", import.meta.url).pathname],
+        {
+          env: {
+            BUN_BIN: process.execPath,
+            DATABASE_ADMISSION_RUNNER: runner,
+            FLUNCLE_API_BASE_URL: server.url.origin,
+            FLUNCLE_API_TOKEN: "fixture-token",
+            FLUNCLE_CAPTURE_PROGRESS_DIR: join(directory, "progress"),
+            FLUNCLE_SOURCE_AUDIO_R2_ACCESS_KEY_ID: "fixture",
+            FLUNCLE_SOURCE_AUDIO_R2_SECRET_ACCESS_KEY: "fixture",
+            FLUNCLE_YTDLP_PROXY_HOST: "127.0.0.1",
+            FLUNCLE_YTDLP_PROXY_PASSWORD: "fixture",
+            FLUNCLE_YTDLP_PROXY_PORT: "9",
+            FLUNCLE_YTDLP_PROXY_USERNAME: "fixture",
+            HOME: directory,
+            PATH: process.env.PATH ?? "/usr/bin:/bin",
+            R2_ACCOUNT_ID: "fixture",
+          },
+          stderr: "pipe",
+          stdout: "pipe",
+        },
+      );
+      const [stdout, stderr] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      return { stderr, summary: JSON.parse(stdout) as Record<string, unknown> };
+    } finally {
+      await server.stop(true);
+    }
+  }
+
+  test("a tick ends an attempt whose token the Worker rejects with a 400", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "capture-tick-"));
+    try {
+      seedAttempt(join(directory, "progress"), false);
+      const { summary } = await runTick(directory, () =>
+        Response.json(
+          { code: "invalid_capture_token", message: "The capture token is invalid.", ok: false },
+          { status: 400 },
+        ),
+      );
+
+      expect(summary).toMatchObject({ capturePending: 0, captureRejected: 1, ok: true });
+      expect(readdirSync(join(directory, "progress"))).toEqual([]);
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  test.each([
+    [401, "unauthorized"],
+    [403, "forbidden"],
+    [408, "request_timeout"],
+    [429, "rate_limited"],
+    [500, "error"],
+    [503, "service_unavailable"],
+    [503, "invalid_capture_token"],
+    [400, "invalid_request"],
+  ])("a tick keeps an attempt pending on a %i %s", async (status, code) => {
+    const directory = mkdtempSync(join(tmpdir(), "capture-tick-"));
+    try {
+      const path = seedAttempt(join(directory, "progress"), false);
+      const { summary } = await runTick(directory, () =>
+        Response.json({ code, message: "Not now", ok: false }, { status }),
+      );
+
+      expect(summary).toMatchObject({ capturePending: 1, captureRejected: 0 });
+      expect(existsSync(path)).toBe(true);
+      expect(existsSync(`${path}.work`)).toBe(true);
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  test("a rejected token does not lose a completed download", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "capture-progress-"));
+    seedAttempt(directory, true);
+    try {
+      const recovered = await recoverCaptureProgress(
+        directory,
+        ports(directory, {
+          admittedPhase: (_action, statePath) => {
+            writePhaseResult(statePath, committedResolution("capture", "done"));
+            return "completed";
+          },
+          authorizeProgress: async (progress) => {
+            expect(progress.snapshotToken).toBe("reissued-token");
+            expect(progress.result).toMatchObject({
+              outcome: "done",
+              sourceAudioKey: `catalogue/track-1/${completedDigest}.webm`,
+            });
+            return { ...progress, receipt };
+          },
+          prepareCurrentSnapshot: (_trackId, _kind, priorSnapshotToken) => {
+            if (priorSnapshotToken !== undefined) {
+              throw rejectedToken();
+            }
+            return { prepared: true, snapshotToken: "reissued-token", track: openTrack };
+          },
+        }),
+      );
+
+      expect(recovered).toMatchObject([{ disposition: "committed" }]);
+      expect(readdirSync(directory)).toEqual([]);
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  test.each([
+    ["the operator pinned another source", { captureSourcePin: "video-2" }],
+    ["the track was certified", { certified: true, logId: "001.1.1A" }],
+    [
+      "the audio is now remembered as wrong",
+      {
+        sourceAudioRejected: JSON.stringify([
+          { at: "2026-01-02T00:00:00.000Z", sha256: completedDigest },
+        ]),
+      },
+    ],
+  ])("a completed download is dropped when %s", async (_name, change) => {
+    const directory = mkdtempSync(join(tmpdir(), "capture-progress-"));
+    seedAttempt(directory, true);
+    try {
+      const recovered = await recoverCaptureProgress(
+        directory,
+        ports(directory, {
+          prepareCurrentSnapshot: (_trackId, _kind, priorSnapshotToken) => {
+            if (priorSnapshotToken !== undefined) {
+              throw rejectedToken();
+            }
+            return {
+              prepared: true,
+              snapshotToken: "reissued-token",
+              track: { ...openTrack, ...change },
+            };
+          },
+        }),
+      );
+
+      expect(recovered).toMatchObject([{ disposition: "rejected" }]);
+      expect(readdirSync(directory)).toEqual([]);
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  const pin = { captureSourcePin: "video-1", captureSourcePinAllowDuration: true };
+
+  test.each([
+    ["is kept when the pin is unchanged", pin, "committed"],
+    ["is dropped when the pin was replaced", { ...pin, captureSourcePin: "video-2" }, "rejected"],
+    [
+      "is dropped when the duration waiver was withdrawn",
+      { ...pin, captureSourcePinAllowDuration: false },
+      "rejected",
+    ],
+    ["is dropped when the pin was removed", {}, "rejected"],
+  ] as const)("a completed pinned download %s", async (_name, currentPin, disposition) => {
+    const directory = mkdtempSync(join(tmpdir(), "capture-progress-"));
+    seedAttempt(directory, true, pin);
+    try {
+      const recovered = await recoverCaptureProgress(
+        directory,
+        ports(directory, {
+          admittedPhase: (_action, statePath) => {
+            writePhaseResult(statePath, committedResolution("capture", "done"));
+            return "completed";
+          },
+          authorizeProgress: async (progress) => ({ ...progress, receipt }),
+          prepareCurrentSnapshot: (_trackId, _kind, priorSnapshotToken) => {
+            if (priorSnapshotToken !== undefined) {
+              throw rejectedToken();
+            }
+            return {
+              prepared: true,
+              snapshotToken: "reissued-token",
+              track: { ...openTrack, ...currentPin },
+            };
+          },
+        }),
+      );
+
+      expect(recovered).toMatchObject([{ disposition }]);
+      expect(readdirSync(directory)).toEqual([]);
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  test("a journaled pinned result is dropped, because its original pin is unknown", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "capture-progress-"));
+    const path = progressFile(directory);
+    const authorized: string[] = [];
+    try {
+      writeJsonAtomic(path, {
+        result: {
+          attemptedAt: "2026-01-01T00:01:00.000Z",
+          bodyBase64: Buffer.from(completedAudio).toString("base64"),
+          bytes: completedAudio.length,
+          captureVerification: "operator-verified",
+          capturedAt: "2026-01-01T00:01:00.000Z",
+          contentType: "audio/webm",
+          kind: "capture",
+          outcome: "done",
+          sourceAudioKey: `catalogue/track-1/${completedDigest}.webm`,
+          verifiedAt: "2026-01-01T00:01:00.000Z",
+        },
+        snapshotToken: "retired-token",
+        trackId: "track-1",
+      } satisfies CaptureProgress);
+      const testPorts = ports(directory, {
+        authorizeProgress: async (progress) => {
+          authorized.push(progress.snapshotToken);
+          throw rejectedToken();
+        },
+        prepareCurrentSnapshot: () => ({
+          prepared: true,
+          snapshotToken: "reissued-token",
+          track: { ...openTrack, ...pin },
+        }),
+      });
+
+      expect(await finishProgress(path, testPorts)).toBe("rejected");
+      expect(authorized).toEqual(["retired-token"]);
+      expect(readdirSync(directory)).toEqual([]);
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  test("a completed download outlives a closed budget for 48 hours, then ends", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "capture-progress-"));
+    const path = seedAttempt(directory, true);
+    const closed = ports(directory, {
+      prepareCurrentSnapshot: (_trackId, _kind, priorSnapshotToken) => {
+        if (priorSnapshotToken !== undefined) {
+          throw rejectedToken();
+        }
+        return { prepared: false, reason: "ineligible" };
+      },
+    });
+    try {
+      expect(await finishProgress(path, closed)).toBe("pending");
+      expect(existsSync(join(`${path}.work`, "audio.webm"))).toBe(true);
+
+      const expired = new Date(Date.now() - AMBIGUOUS_PROVIDER_EXPIRY_MS - 1_000);
+      utimesSync(path, expired, expired);
+      expect(await finishProgress(path, closed)).toBe("rejected");
+      expect(readdirSync(directory)).toEqual([]);
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  test("a journaled result whose token is rejected at authorization commits under a new one", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "capture-progress-"));
+    const path = progressFile(directory);
+    try {
+      writeJsonAtomic(path, {
+        result: { kind: "youtube-provenance", outcome: "none", verification: "no-match" },
+        snapshotToken: "retired-token",
+        trackId: "track-1",
+      } satisfies CaptureProgress);
+      const testPorts = ports(directory, {
+        admittedPhase: (_action, statePath) => {
+          writePhaseResult(statePath, committedResolution("youtube-provenance", "none"));
+          return "completed";
+        },
+        authorizeProgress: async (progress) => {
+          if (progress.snapshotToken === "retired-token") {
+            throw new Error('/authorize failed (400): {"code":"invalid_capture_token","ok":false}');
+          }
+          return { ...progress, receipt };
+        },
+        prepareCurrentSnapshot: (_trackId, _kind, priorSnapshotToken) => {
+          expect(priorSnapshotToken).toBeUndefined();
+          return { prepared: true, snapshotToken: "reissued-token", track: openTrack };
+        },
+      });
+
+      expect(await finishProgress(path, testPorts)).toBe("committed");
+      expect(readdirSync(directory)).toEqual([]);
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  test("a rejected token never overrides a committed receipt", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "capture-progress-"));
+    const path = progressFile(directory);
+    try {
+      writeJsonAtomic(path, {
+        receipt,
+        result: { kind: "youtube-provenance", outcome: "none", verification: "no-match" },
+        snapshotToken: "retired-token",
+        trackId: "track-1",
+      } satisfies CaptureProgress);
+      const testPorts = ports(directory, {
+        admittedPhase: (action, statePath) => {
+          expect(action).toBe("reconcile");
+          writePhaseResult(statePath, receiptResolution("committed"));
+          return "completed";
+        },
+      });
+
+      expect(await finishProgress(path, testPorts)).toBe("committed");
     } finally {
       rmSync(directory, { force: true, recursive: true });
     }
@@ -3258,6 +3645,73 @@ describe("the batched capture commit", () => {
     settleCollectedCommits(rows, 6, phase as never);
 
     expect(calls).toEqual(["commit-batch", "commit-batch"]);
+  });
+
+  test("a failed chunk keeps the chunks already settled and stops sending more", () => {
+    const rows = ["a", "b", "c"].map((id) => collected(`track-${id}`, "done"));
+    for (const row of rows) {
+      writeFileSync(row.path, "journal");
+    }
+    let calls = 0;
+    const failures: unknown[] = [];
+    const phase = (_action: string, statePath: string): "completed" => {
+      calls += 1;
+      if (calls === 2) {
+        throw new Error("database admission phase exited 1: The operation timed out.");
+      }
+      const body = JSON.parse(readFileSync(statePath, "utf8")) as { items: { trackId: string }[] };
+      writeFileSync(
+        `${statePath}.result`,
+        JSON.stringify({
+          ok: true,
+          receipts: body.items.map((item) => ({
+            outcome: "committed",
+            replayed: false,
+            result: { applied: true, kind: "capture", outcome: "done" },
+            trackId: item.trackId,
+          })),
+        }),
+      );
+      return "completed";
+    };
+
+    const dispositions = settleCollectedCommits(rows, 1, phase as never, undefined, (error) =>
+      failures.push(error),
+    );
+
+    expect(calls).toBe(2);
+    expect(failures).toHaveLength(1);
+    expect(
+      rows.map((row) =>
+        resolveDeferredOutcome("deferred:done", dispositions.get(row.request.trackId)),
+      ),
+    ).toEqual(["done", "pending", "pending"]);
+    expect(rows.map((row) => existsSync(row.path))).toEqual([false, true, true]);
+    expect(readdirSync(batchDirectory).filter((name) => name.includes("commit-batch"))).toEqual([]);
+  });
+
+  test("a failed chunk is a failed run that still reports its counters", () => {
+    expect(
+      buildCaptureSummary({
+        batch: 3,
+        botChallenges: 0,
+        botChallengesUncleared: 0,
+        commitFailure: "database admission phase exited 1: The operation timed out.",
+        counts: { done: 1, failed: 0, pending: 2, skipped: 0, unmatched: 0 },
+        elapsedMs: 1,
+        provenance: { failed: 0, found: 0, none: 0 },
+        reverdict: { asked: 0, failed: 0 },
+        writes: { confirmed: 1, failed: 0, pending: 2 },
+      }),
+    ).toMatchObject({
+      capturePending: 2,
+      checked: 3,
+      error: "database admission phase exited 1: The operation timed out.",
+      errors: 1,
+      ok: false,
+      produced: 1,
+      reason: "capture_commit_failed",
+    });
   });
 
   test("reads a yielded phase as pending for every row it held", () => {

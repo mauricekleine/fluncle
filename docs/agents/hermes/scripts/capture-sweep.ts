@@ -24,7 +24,9 @@ import {
   splitTitle,
 } from "../../../../apps/web/src/lib/server/track-match";
 import {
+  DatabaseAdmissionPhaseError,
   databaseAdmissionYieldSummary,
+  parseApiFailure,
   runDatabaseAdmissionPhase,
 } from "./database-admission-phase";
 import { scrubProxyUserinfo, withYtDlpProxyConfig } from "./yt-dlp-proxy";
@@ -1554,20 +1556,22 @@ function prepareCurrentSnapshot(
   const path = progressPath(trackId, `${kind}` as CaptureReconciliationKind) + ".prepare";
   writeJsonAtomic(path, { kind, priorSnapshotToken, trackId });
   rmSync(`${path}.result`, { force: true });
-  const phase = admittedPhase("prepare", path);
-  if (phase === "yielded") {
-    return "yielded";
+  try {
+    if (admittedPhase("prepare", path) === "yielded") {
+      return "yielded";
+    }
+    const response = parsedPreparedSnapshot(
+      JSON.parse(readFileSync(`${path}.result`, "utf8")),
+      trackId,
+    );
+    if (!response) {
+      throw new Error(`capture prepare returned an invalid response for ${trackId}`);
+    }
+    return response;
+  } finally {
+    rmSync(path, { force: true });
+    rmSync(`${path}.result`, { force: true });
   }
-  const response = parsedPreparedSnapshot(
-    JSON.parse(readFileSync(`${path}.result`, "utf8")),
-    trackId,
-  );
-  rmSync(path, { force: true });
-  rmSync(`${path}.result`, { force: true });
-  if (!response) {
-    throw new Error(`capture prepare returned an invalid response for ${trackId}`);
-  }
-  return response;
 }
 
 export type CapturePrepareBatchPage = {
@@ -2148,16 +2152,151 @@ function resultFromProviderCompletion(
   };
 }
 
+function isRejectedCaptureToken(error: unknown): boolean {
+  const failure =
+    error instanceof DatabaseAdmissionPhaseError
+      ? error.apiFailure
+      : parseApiFailure(error instanceof Error ? error.message : String(error));
+  return failure?.status === 400 && failure.code === "invalid_capture_token";
+}
+
+function samePin(track: CaptureFinding, origin: CaptureFinding | undefined): boolean {
+  return (
+    track.captureSourcePin === origin?.captureSourcePin &&
+    (track.captureSourcePinAllowDuration === true) ===
+      (origin?.captureSourcePinAllowDuration === true)
+  );
+}
+
+function resultFitsTrack(
+  result: CaptureExternalResult,
+  track: CaptureFinding,
+  origin: CaptureFinding | undefined,
+): boolean {
+  if (result.kind !== "capture") {
+    return true;
+  }
+  const pinned = track.captureSourcePin !== undefined;
+  if (result.outcome !== "done") {
+    return !pinned;
+  }
+  const keyRoot = track.certified ? track.logId : `catalogue/${track.trackId}`;
+  const digest = extractSourceAudioSha256(result.sourceAudioKey);
+  return (
+    keyRoot !== undefined &&
+    result.sourceAudioKey.startsWith(`${keyRoot}/`) &&
+    pinned === (result.captureVerification === "operator-verified") &&
+    (!pinned || samePin(track, origin)) &&
+    (digest === null || !rejectedShas(parseRejectedSources(track.sourceAudioRejected)).has(digest))
+  );
+}
+
+type SnapshotRenewal = { disposition: "pending" | "rejected" } | { snapshotToken: string };
+
+function reissueResultSnapshot(
+  path: string,
+  trackId: string,
+  result: CaptureExternalResult,
+  ports: CaptureProgressPorts,
+  origin?: CaptureFinding,
+): SnapshotRenewal {
+  const reissued = ports.prepareCurrentSnapshot(trackId, result.kind);
+  if (reissued === "yielded" || !validPreparedSnapshotValue(reissued, trackId)) {
+    return { disposition: "pending" };
+  }
+  if (reissued.prepared) {
+    return resultFitsTrack(result, reissued.track, origin)
+      ? { snapshotToken: reissued.snapshotToken }
+      : { disposition: "rejected" };
+  }
+  const waiting =
+    reissued.reason === "ineligible" &&
+    Date.now() - statSync(path).mtimeMs < AMBIGUOUS_PROVIDER_EXPIRY_MS;
+  return { disposition: waiting ? "pending" : "rejected" };
+}
+
+function renewResultSnapshot(
+  path: string,
+  progress: CaptureResultProgress,
+  error: unknown,
+  ports: CaptureProgressPorts,
+): SnapshotRenewal {
+  const { result, snapshotToken, trackId } = progress;
+  if (!isRejectedCaptureToken(error)) {
+    if (!String(error).includes("expired_capture_token")) {
+      throw error;
+    }
+    try {
+      const refreshed = ports.prepareCurrentSnapshot(trackId, result.kind, snapshotToken);
+      if (refreshed === "yielded") {
+        return { disposition: "pending" };
+      }
+      return refreshed.prepared
+        ? { snapshotToken: refreshed.snapshotToken }
+        : { disposition: "rejected" };
+    } catch (refreshError) {
+      if (!isRejectedCaptureToken(refreshError)) {
+        throw refreshError;
+      }
+    }
+  }
+  return reissueResultSnapshot(path, trackId, result, ports);
+}
+
+async function settleAttemptResult(
+  path: string,
+  progress: CaptureAttemptProgress,
+  result: CaptureExternalResult,
+  snapshotToken: string,
+  ports: CaptureProgressPorts,
+): Promise<ProgressDisposition> {
+  writeJsonAtomic(path, {
+    result,
+    snapshotToken,
+    trackId: progress.trackId,
+  } satisfies CaptureResultProgress);
+  rmSync(progress.attempt.workDirectory, { force: true, recursive: true });
+  return finishProgress(path, ports);
+}
+
+async function finishRejectedAttempt(
+  path: string,
+  progress: CaptureAttemptProgress,
+  ports: CaptureProgressPorts,
+): Promise<ProgressDisposition> {
+  const result = resultFromProviderCompletion(path, progress);
+  const renewal: SnapshotRenewal = result
+    ? reissueResultSnapshot(path, progress.trackId, result, ports, progress.attempt.finding)
+    : { disposition: "rejected" };
+  if (result && "snapshotToken" in renewal) {
+    return settleAttemptResult(path, progress, result, renewal.snapshotToken, ports);
+  }
+  if ("disposition" in renewal && renewal.disposition === "pending") {
+    return "pending";
+  }
+  log(`capture attempt ended for ${progress.trackId}: its snapshot token was rejected`);
+  removeCaptureAttempt(path, progress);
+  return "rejected";
+}
+
 async function finishCaptureAttempt(
   path: string,
   progress: CaptureAttemptProgress,
   ports: CaptureProgressPorts,
 ): Promise<ProgressDisposition> {
-  const prepared = ports.prepareCurrentSnapshot(
-    progress.trackId,
-    progress.attempt.kind,
-    progress.snapshotToken,
-  );
+  let prepared: PreparedSnapshot | "yielded";
+  try {
+    prepared = ports.prepareCurrentSnapshot(
+      progress.trackId,
+      progress.attempt.kind,
+      progress.snapshotToken,
+    );
+  } catch (error) {
+    if (!isRejectedCaptureToken(error)) {
+      throw error;
+    }
+    return finishRejectedAttempt(path, progress, ports);
+  }
   if (prepared === "yielded") {
     return "pending";
   }
@@ -2170,13 +2309,7 @@ async function finishCaptureAttempt(
   }
   const result = resultFromProviderCompletion(path, progress);
   if (result) {
-    writeJsonAtomic(path, {
-      result,
-      snapshotToken: progress.snapshotToken,
-      trackId: progress.trackId,
-    } satisfies CaptureResultProgress);
-    rmSync(progress.attempt.workDirectory, { force: true, recursive: true });
-    return finishProgress(path, ports);
+    return settleAttemptResult(path, progress, result, progress.snapshotToken, ports);
   }
   const localDownload = completedLocalDownload(path, progress);
   const attemptedAt = Date.parse(progress.attempt.attemptedAt);
@@ -2190,13 +2323,7 @@ async function finishCaptureAttempt(
         ? { attemptedAt: new Date().toISOString(), kind: "capture", outcome: "failed" }
         : { kind: "youtube-provenance", outcome: "none", verification: "inconclusive" };
     log(`ambiguous provider attempt expired for ${progress.trackId} (${progress.attempt.kind})`);
-    writeJsonAtomic(path, {
-      result,
-      snapshotToken: progress.snapshotToken,
-      trackId: progress.trackId,
-    } satisfies CaptureResultProgress);
-    rmSync(progress.attempt.workDirectory, { force: true, recursive: true });
-    return finishProgress(path, ports);
+    return settleAttemptResult(path, progress, result, progress.snapshotToken, ports);
   }
   writeJsonAtomic(path, {
     ...progress,
@@ -2246,25 +2373,17 @@ export async function finishProgress(
   try {
     progress = await ports.authorizeProgress(progress);
   } catch (error) {
-    if (!String(error).includes("expired_capture_token")) {
-      throw error;
-    }
-    const refreshed = ports.prepareCurrentSnapshot(
-      progress.trackId,
-      progress.result.kind,
-      progress.snapshotToken,
-    );
-    if (refreshed === "yielded") {
-      return "pending";
-    }
-    if (!refreshed.prepared) {
-      rmSync(path, { force: true });
-      return "rejected";
+    const renewal = renewResultSnapshot(path, progress, error, ports);
+    if ("disposition" in renewal) {
+      if (renewal.disposition === "rejected") {
+        rmSync(path, { force: true });
+      }
+      return renewal.disposition;
     }
     progress = await ports.authorizeProgress({
       ...progress,
       receipt: undefined,
-      snapshotToken: refreshed.snapshotToken,
+      snapshotToken: renewal.snapshotToken,
     });
   }
 
@@ -2306,6 +2425,8 @@ export function settleCollectedCommits(
   phase: typeof admittedPhase = admittedPhase,
 
   timing?: number[],
+
+  onFailure?: (error: unknown) => void,
 ): Map<string, ProgressDisposition> {
   const dispositions = new Map<string, ProgressDisposition>();
 
@@ -2320,17 +2441,24 @@ export function settleCollectedCommits(
     rmSync(`${path}.result`, { force: true });
 
     let response: unknown;
-    if (phase("commit-batch", path) === "yielded") {
-      response = undefined;
-    } else {
-      try {
-        response = JSON.parse(readFileSync(`${path}.result`, "utf8"));
-      } catch {
-        response = undefined;
+    try {
+      if (phase("commit-batch", path) !== "yielded") {
+        try {
+          response = JSON.parse(readFileSync(`${path}.result`, "utf8"));
+        } catch {
+          response = undefined;
+        }
       }
+    } catch (error) {
+      if (onFailure === undefined) {
+        throw error;
+      }
+      onFailure(error);
+      break;
+    } finally {
+      rmSync(path, { force: true });
+      rmSync(`${path}.result`, { force: true });
     }
-    rmSync(path, { force: true });
-    rmSync(`${path}.result`, { force: true });
 
     const receipts =
       isRecord(response) && Array.isArray(response.receipts) ? response.receipts : undefined;
@@ -4078,12 +4206,15 @@ function captureRunVerdict(
   blind: CaptureBlindVerdict | null,
   wall?: ProxyWall,
   admission?: CatalogueCaptureAdmission,
+  commitFailure?: string,
 ): Record<string, unknown> {
-  const verdict = wall?.kind ?? blind;
+  const verdict =
+    wall?.kind ?? blind ?? (commitFailure === undefined ? null : "capture_commit_failed");
   const closedReason = admission?.closedReason;
   const reason = verdict ?? (closedReason ? "capture_budget_closed" : undefined);
   return {
     ...(closedReason ? { captureBudgetClosedReason: closedReason } : {}),
+    ...(commitFailure === undefined ? {} : { error: commitFailure }),
     errors: verdict === null ? 0 : 1,
     ok: verdict === null,
     ...(wall ? { proxyStatus: wall.proxyStatus } : {}),
@@ -4096,6 +4227,7 @@ export function buildCaptureSummary(options: {
   batch: number;
   botChallenges: number;
   botChallengesUncleared: number;
+  commitFailure?: string;
   counts: CaptureCounts;
 
   itemTiming?: readonly number[];
@@ -4138,7 +4270,7 @@ export function buildCaptureSummary(options: {
     done: counts.done,
     elapsedMs: options.elapsedMs,
 
-    ...captureRunVerdict(blind, options.proxyWall, options.catalogueCapture),
+    ...captureRunVerdict(blind, options.proxyWall, options.catalogueCapture, options.commitFailure),
     failed: counts.failed,
     failureRecordingFailures: failures.failureRecording,
     ...timing,
@@ -4482,8 +4614,18 @@ async function main(): Promise<void> {
     activeCommitCollector = undefined;
   }
 
+  let commitFailure: string | undefined;
   if (collected.length > 0 && commitWidth !== undefined) {
-    const dispositions = settleCollectedCommits(collected, commitWidth, admittedPhase, itemTiming);
+    const dispositions = settleCollectedCommits(
+      collected,
+      commitWidth,
+      admittedPhase,
+      itemTiming,
+      (error) => {
+        commitFailure = error instanceof Error ? error.message : String(error);
+        log(`capture commit batch failed: ${commitFailure}`);
+      },
+    );
     for (const row of deferredRows) {
       countOutcome(resolveDeferredOutcome(row.outcome, dispositions.get(row.trackId)), row.trackId);
     }
@@ -4541,6 +4683,7 @@ async function main(): Promise<void> {
     botChallenges: botChallenges.total,
     botChallengesUncleared: botChallenges.uncleared,
     catalogueCapture: catalogueCapture.value,
+    commitFailure,
     counts,
     elapsedMs: Date.now() - started,
     failures,

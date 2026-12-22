@@ -25,6 +25,10 @@ The summary distinguishes account walls from track failures. A single `TRAFFIC_E
 
 Other acquisition failures use the blind verdict: at least four fetcher attempts with a failure share of at least 90% produce `errors: 1`, `ok: false`, and the dominant `reason`: `ytdlp_failing`, `proxy_failing`, `bot_challenged`, or `capture_failing`. Generic proxy connection failures remain `proxy_failing` under that threshold rule.
 
+A commit batch that fails stops further batches in that tick. Rows already settled keep their counters, the remaining rows read pending and reconcile from their journals on the next tick, and the run exits non-zero with `ok: false`, `reason: capture_commit_failed` and the cause in `error`.
+
+A failed admission phase reports `database admission phase exited <status>: <cause>`. The cause is the Worker's API error code and HTTP status when the child printed one, otherwise its last meaningful stderr line, redacted and capped at 200 characters. `captureRejected` counts attempts ended by a stale state or a permanently rejected snapshot token ([track lifecycle](../../../track-lifecycle.md)).
+
 A closed catalogue budget produces `reason: capture_budget_closed` and `captureBudgetClosedReason: paused`, `bytes_spent`, or `tracks_spent`, including empty ticks. It remains `ok: true`, `errors: 0`; findings can still run. A proxy wall or blind verdict takes precedence while preserving `captureBudgetClosedReason`.
 
 Every yt-dlp invocation receives its sticky proxy through `--config-locations`: an exclusive 0600 config file in a private 0700 temporary directory, removed after the child returns or throws. The proxy URL stays off argv. The sweep scrubs URL userinfo from stderr before logging and preserves the provider status before truncating diagnostics. Verbose mode echoes configuration and is not used.
