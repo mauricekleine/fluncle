@@ -1,13 +1,20 @@
+import { type Client, type InStatement, type InValue, type ResultSet } from "@libsql/client";
+import {
+  getRequestScopedDatabaseClient,
+  runWithDatabaseRequestScope,
+} from "../../src/lib/server/database-request-scope";
+
+export type PlanAccess = {
+  minimumSearches?: number;
+  paths: readonly { equalityPrefix: readonly string[]; index: string }[];
+  table: string;
+};
+
 export type ExplainPlanPolicy = {
-  accessPaths?: readonly {
-    table: string;
-    minimumSearches?: number;
-    paths: readonly { index: string; equalityPrefix: readonly string[] }[];
-  }[];
+  accessPaths?: readonly PlanAccess[];
   allowFullScanOf?: readonly string[];
   forbidTempSort?: boolean;
   growingTables?: readonly string[];
-  requiredDetails?: readonly RegExp[];
 };
 
 export type ExplainPlanAnalysis = {
@@ -16,6 +23,14 @@ export type ExplainPlanAnalysis = {
   tempSorts: string[];
   violations: string[];
 };
+
+export const path = (index: string, ...equalityPrefix: string[]) => ({ equalityPrefix, index });
+
+export const seek = (
+  table: string,
+  paths: PlanAccess["paths"],
+  minimumSearches = 1,
+): PlanAccess => ({ minimumSearches, paths, table });
 
 function normalizeIdentifier(identifier: string): string {
   return identifier
@@ -59,12 +74,6 @@ export function analyzeExplainPlan(
     violations.push(...tempSorts.map((detail) => `forbidden temporary sort: ${detail}`));
   }
 
-  for (const pattern of policy.requiredDetails ?? []) {
-    if (!details.some((detail) => pattern.test(detail))) {
-      violations.push(`required plan detail was absent: ${pattern.source}`);
-    }
-  }
-
   for (const access of policy.accessPaths ?? []) {
     const searches = details.flatMap((detail) => {
       const table = /\bSEARCH\s+(?:TABLE\s+)?(\S+)/i.exec(detail)?.[1];
@@ -101,4 +110,88 @@ export function analyzeExplainPlan(
   }
 
   return { details: [...details], fullScans, tempSorts, violations };
+}
+
+export type PlanRead = {
+  id: string;
+  policy: ExplainPlanPolicy;
+  read: () => Promise<unknown>;
+};
+
+export type PlanContract = {
+  id: string;
+  policy: ExplainPlanPolicy;
+  statement: { args: InValue[]; sql: string };
+};
+
+async function captureStatements(read: PlanRead["read"]): Promise<PlanContract["statement"][]> {
+  const captured: PlanContract["statement"][] = [];
+  const execute = async (statement: InStatement): Promise<ResultSet> => {
+    if (typeof statement === "string" || !Array.isArray(statement.args)) {
+      throw new Error("plan capture requires positional bound SQL");
+    }
+    captured.push({ args: statement.args, sql: statement.sql });
+    return {
+      columnTypes: [],
+      columns: [],
+      lastInsertRowid: undefined,
+      rows: [],
+      rowsAffected: 0,
+      toJSON: () => ({}),
+    };
+  };
+  const client = {
+    batch: (statements: InStatement[]) => Promise.all(statements.map(execute)),
+    execute,
+  };
+
+  await runWithDatabaseRequestScope(async () => {
+    await getRequestScopedDatabaseClient("primary", async () => client as unknown as Client);
+    await read();
+  });
+
+  return captured;
+}
+
+export async function capturePlanContracts(reads: readonly PlanRead[]): Promise<PlanContract[]> {
+  const contracts: PlanContract[] = [];
+  for (const { id, policy, read } of reads) {
+    const statements = await captureStatements(read);
+    if (statements.length === 0) {
+      throw new Error(`plan read emitted no SQL: ${id}`);
+    }
+    contracts.push(
+      ...statements.map((statement, index) => ({ id: `${id}.${index + 1}`, policy, statement })),
+    );
+  }
+  return contracts;
+}
+
+export async function explainPlanContract(
+  client: Pick<Client, "execute">,
+  { policy, statement }: PlanContract,
+): Promise<ExplainPlanAnalysis> {
+  const result = await client.execute({
+    args: statement.args,
+    sql: `EXPLAIN QUERY PLAN ${statement.sql}`,
+  });
+  const details = result.rows.map((row) => {
+    if (typeof row.detail !== "string") {
+      throw new Error("EXPLAIN QUERY PLAN row has no string detail");
+    }
+    return row.detail;
+  });
+  return analyzeExplainPlan(details, policy);
+}
+
+export async function planViolations(
+  client: Pick<Client, "execute">,
+  contracts: readonly PlanContract[],
+): Promise<string[]> {
+  const violations: string[] = [];
+  for (const contract of contracts) {
+    const analysis = await explainPlanContract(client, contract);
+    violations.push(...analysis.violations.map((violation) => `${contract.id}: ${violation}`));
+  }
+  return violations;
 }

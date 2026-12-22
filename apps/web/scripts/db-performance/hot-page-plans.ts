@@ -21,8 +21,7 @@ import {
   listRelatedFindings,
   type RelatedFindingsScope,
 } from "../../src/lib/server/tracks";
-import { type ExplainPlanPolicy } from "./plan";
-import { PerformanceRegistry, type PerformanceStatement, sqlContract } from "./registry";
+import { type ExplainPlanPolicy, path, type PlanAccess, type PlanRead, seek } from "./plan";
 
 const TODAY = "2026-11-15";
 const TRACK = "synthetic-track";
@@ -30,13 +29,6 @@ const ARTIST = "synthetic-artist";
 const ALBUM = "synthetic-album";
 const LABEL = "synthetic-label";
 
-type Access = NonNullable<ExplainPlanPolicy["accessPaths"]>[number];
-const path = (index: string, ...equalityPrefix: string[]) => ({ equalityPrefix, index });
-const seek = (table: string, paths: Access["paths"], minimumSearches = 1): Access => ({
-  minimumSearches,
-  paths,
-  table,
-});
 const pk = (table: string, entity = table, key = "id") =>
   seek(table, [path(`sqlite_autoindex_${entity}_1`, key)]);
 const trackPk = seek("tracks", [
@@ -81,15 +73,9 @@ const growingTables = [
   "f",
 ];
 
-function policy(...accessPaths: Access[]): ExplainPlanPolicy {
+function policy(...accessPaths: PlanAccess[]): ExplainPlanPolicy {
   return { accessPaths, growingTables };
 }
-
-type HotPageRead = {
-  id: string;
-  policy: ExplainPlanPolicy;
-  read: () => Promise<unknown>;
-};
 
 const membership = [
   artistCredit("ta"),
@@ -109,7 +95,7 @@ const relatedScopes: RelatedFindingsScope[] = [
   { kind: "label", labelId: LABEL },
 ];
 
-export const hotPageReads: readonly HotPageRead[] = [
+export const hotPageReads: readonly PlanRead[] = [
   {
     id: "track.destination",
     policy: policy(
@@ -122,7 +108,7 @@ export const hotPageReads: readonly HotPageRead[] = [
     ),
     read: () => readTrackDestination(TRACK),
   },
-  ...[undefined, ALBUM].map((excludeAlbumId): HotPageRead => ({
+  ...[undefined, ALBUM].map((excludeAlbumId): PlanRead => ({
     id: `track.artist-band.${excludeAlbumId ? "exclude-record" : "all"}`,
     policy: policy({ ...trackPk, minimumSearches: 2 }, artistCredit("track_artists"), pk("albums")),
     read: () => listCatalogueTracksByArtist(ARTIST, { excludeAlbumId, limit: 48, today: TODAY }),
@@ -136,8 +122,8 @@ export const hotPageReads: readonly HotPageRead[] = [
     ),
     read: () => listCatalogueTracksByAlbum(ALBUM),
   },
-  ...relatedScopes.map((scope): HotPageRead => {
-    const scopeAccess: Access[] =
+  ...relatedScopes.map((scope): PlanRead => {
+    const scopeAccess: PlanAccess[] =
       scope.kind === "track"
         ? [pk("ct", "tracks", "track_id"), seek("ca", creditTrack)]
         : scope.kind === "artist"
@@ -171,7 +157,7 @@ export const hotPageReads: readonly HotPageRead[] = [
         }),
     };
   }),
-  ...(["name", "recent"] as const).flatMap((sort): HotPageRead[] => [
+  ...(["name", "recent"] as const).flatMap((sort): PlanRead[] => [
     {
       id: `artist.catalogue.${sort}`,
       policy: policy(trackPk, artistCredit("ta"), ...entityHydration),
@@ -253,29 +239,3 @@ export const hotPageReads: readonly HotPageRead[] = [
     read: () => getLabelBySlug(LABEL),
   },
 ];
-
-export async function hotPagePlanRegistry(
-  capture: (read: () => Promise<unknown>) => Promise<PerformanceStatement[]>,
-): Promise<PerformanceRegistry> {
-  const registry = new PerformanceRegistry();
-  for (const read of hotPageReads) {
-    const statements = await capture(read.read);
-    if (statements.length === 0) {
-      throw new Error(`hot page read emitted no SQL: ${read.id}`);
-    }
-    for (const [i, statement] of statements.entries()) {
-      registry.register(
-        sqlContract({
-          description: `Full-schema access paths for ${read.id}`,
-          id: `hot-page.${read.id}.${i + 1}`,
-          iterations: 1,
-          plan: { policy: read.policy, statement },
-          statement: { ...statement, sql: `EXPLAIN QUERY PLAN ${statement.sql}` },
-          warmupIterations: 0,
-          workClass: "route-db",
-        }),
-      );
-    }
-  }
-  return registry;
-}

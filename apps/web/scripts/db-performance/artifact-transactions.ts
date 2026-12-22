@@ -25,7 +25,6 @@ import {
   registerArtifactConsumer,
 } from "../../src/lib/server/artifact-changes";
 import { createIntegrationDb } from "../../src/lib/server/integration-db";
-import { indexFixtureCardinalities } from "./fixture";
 import {
   createCiFixtureCounts,
   type FixtureCounts,
@@ -409,7 +408,7 @@ async function seedSource(client: Client, counts: FixtureCounts): Promise<number
       (id, kind, state, source, external_id, hop, created_at, updated_at)
       values (?, 'release', 'done', 'musicbrainz', ?, 1, ?, ?)`,
   }));
-  const backgroundCount = indexFixtureCardinalities(counts).perf_artifact_changes;
+  const backgroundCount = Math.max(16, Math.round(counts.tracks * 0.12));
   await writeGenerated(client, backgroundCount, (index) =>
     buildArtifactChangeInsertStatement(backgroundChange(index)),
   );

@@ -26,14 +26,11 @@ export type ScaleManifest = {
     inventory: typeof rawManifest.inventory;
   };
   counts: FixtureCounts;
-  integrationBase: string;
   multiplier: 1 | 2 | 4;
   profile: ScaleProfile;
   schemaVersion: number;
   vector: typeof rawManifest.vector;
 };
-
-const EXPECTED_INTEGRATION_BASE = "f0b368203d42a3b92d5b5025c8064e27baa9f632";
 
 function assertPositiveInteger(value: number, label: string): void {
   if (!Number.isSafeInteger(value) || value < 0) {
@@ -42,10 +39,6 @@ function assertPositiveInteger(value: number, label: string): void {
 }
 
 function assertRawManifest(): void {
-  if (rawManifest.integrationBase !== EXPECTED_INTEGRATION_BASE) {
-    throw new Error("database performance manifest integration base changed unexpectedly");
-  }
-
   for (const [label, value] of Object.entries({
     ...rawManifest.tables,
     ...rawManifest.distributions,
@@ -124,7 +117,6 @@ export function getScaleManifest(profile: ScaleProfile): ScaleManifest {
         DATABASE_PERFORMANCE_MANIFEST.distributions.youtubeProvenanceBacklog,
       ),
     },
-    integrationBase: DATABASE_PERFORMANCE_MANIFEST.integrationBase,
     multiplier,
     profile,
     schemaVersion: DATABASE_PERFORMANCE_MANIFEST.schemaVersion,
@@ -158,19 +150,5 @@ export function createCiFixtureCounts(profile: ScaleProfile, tracks = 512): Fixt
     trackEmbeddings: ratio(source.trackEmbeddings),
     tracks,
     youtubeProvenanceBacklog: ratio(source.youtubeProvenanceBacklog),
-  };
-}
-
-export function relevantDistributions(manifest: ScaleManifest): Record<string, number> {
-  const { counts } = manifest;
-
-  return {
-    certifiedTrackSelectivity: counts.findings / counts.tracks,
-    embeddingNullRate: (counts.tracks - counts.trackEmbeddings) / counts.tracks,
-    enabledLabelSelectivity: counts.enabledLabelTracks / counts.tracks,
-    frontierPendingSelectivity: counts.pendingFrontier / counts.crawlFrontier,
-    meanTrackArtistFanout: counts.trackArtists / counts.tracks,
-    musicbrainzIsrcBacklogSelectivity: counts.musicbrainzIsrcBacklog / counts.tracks,
-    youtubeProvenanceBacklogSelectivity: counts.youtubeProvenanceBacklog / counts.tracks,
   };
 }
