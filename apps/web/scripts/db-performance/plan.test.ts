@@ -46,11 +46,11 @@ describe("indexed access-path contracts", () => {
   });
 
   it.each([
-    "SEARCH tracks USING COVERING INDEX tracks_sitemap_indexable_cover_idx (duplicate_of_track_id=? AND dismissed_at=?)",
+    "SEARCH tracks USING COVERING INDEX tracks_catalogue_ear_idx (is_catalogue=? AND dismissed_at=?)",
     "SEARCH tracks USING INDEX tracks_catalogue_active_track_id_idx (is_catalogue=? AND dismissed_at=?)",
     "SEARCH tracks USING INDEX sqlite_autoindex_tracks_1 (track_id>?)",
     "SEARCH tracks USING AUTOMATIC COVERING INDEX (dismissed_at=?)",
-    "SCAN tracks USING COVERING INDEX tracks_sitemap_indexable_cover_idx",
+    "SCAN tracks USING COVERING INDEX tracks_catalogue_ear_idx",
   ])("rejects broad access alongside a valid hydration seek: %s", (detail) => {
     expect(analyzeExplainPlan([detail, hydration], policy).violations.length).toBeGreaterThan(0);
   });
