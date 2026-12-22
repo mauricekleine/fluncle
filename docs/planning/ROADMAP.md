@@ -43,12 +43,6 @@ Monitoring, not work. Collapsed here so it stops occupying build sections.
 
 ## Next — reliability, hygiene, and the go-to-market prerequisites
 
-### Dependency vulnerability posture — two operator toggles left
-
-Both feeds are live and the policy that reads them is written down. The standing severity ladder (reachability first), the justified `--ignore` allowlist and its two entries, and the rule for each feed live in the `fluncle-maintenance` skill under "Dependency vulnerability posture"; the allowlist itself lives in the root `audit` script so a local run and CI report the same residual set. That residual is clean: `bun run audit` exits 0 at `--audit-level=high` against sharp (unforceable from this tree while miniflare pins it exact) and adm-zip (unreachable — it unpacks only onnxruntime's own archives at install). Dependabot reads the manifests it can parse (the Go modules, `apps/sonar/Cargo.lock` and the package manifests), drained by the maintenance pass like any other chain.
-
-What is left is exactly two operator toggles, both PR-gate contract changes rather than code. Dropping `continue-on-error` from `dependency-audit.yml` — the diff is open and held at [#1129](https://github.com/mauricekleine/fluncle/pull/1129), and after it an upstream advisory can redden a branch with no commit behind it. Then, optionally, marking "Audit bun.lock dependencies" a required check in branch protection, which is the toggle that actually makes it stop a merge.
-
 ### Housekeeping follow-ups — operator decisions pending (2026-07-26 sweep)
 
 Most of the sweep's queue is settled (git history + the ledgers hold the rulings). What is still open:
