@@ -104,6 +104,8 @@
     "@remotion/renderer>ws": "8.23.0",
     "@remotion/studio>zod": "catalog:",
     "compression": "1.8.2",
+    "hast-util-from-html": "2.1.0",
+    "hast-util-raw": "9.2.2",
     "miniflare>ws": "8.23.0",
     "node-forge": "1.4.4",
     "proxy-addr": "2.0.8",
