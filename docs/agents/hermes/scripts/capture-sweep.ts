@@ -2160,7 +2160,19 @@ function isRejectedCaptureToken(error: unknown): boolean {
   return failure?.status === 400 && failure.code === "invalid_capture_token";
 }
 
-function resultFitsTrack(result: CaptureExternalResult, track: CaptureFinding): boolean {
+function samePin(track: CaptureFinding, origin: CaptureFinding | undefined): boolean {
+  return (
+    track.captureSourcePin === origin?.captureSourcePin &&
+    (track.captureSourcePinAllowDuration === true) ===
+      (origin?.captureSourcePinAllowDuration === true)
+  );
+}
+
+function resultFitsTrack(
+  result: CaptureExternalResult,
+  track: CaptureFinding,
+  origin: CaptureFinding | undefined,
+): boolean {
   if (result.kind !== "capture") {
     return true;
   }
@@ -2168,9 +2180,13 @@ function resultFitsTrack(result: CaptureExternalResult, track: CaptureFinding): 
   if (result.outcome !== "done") {
     return !pinned;
   }
+  const keyRoot = track.certified ? track.logId : `catalogue/${track.trackId}`;
   const digest = extractSourceAudioSha256(result.sourceAudioKey);
   return (
+    keyRoot !== undefined &&
+    result.sourceAudioKey.startsWith(`${keyRoot}/`) &&
     pinned === (result.captureVerification === "operator-verified") &&
+    (!pinned || samePin(track, origin)) &&
     (digest === null || !rejectedShas(parseRejectedSources(track.sourceAudioRejected)).has(digest))
   );
 }
@@ -2182,13 +2198,14 @@ function reissueResultSnapshot(
   trackId: string,
   result: CaptureExternalResult,
   ports: CaptureProgressPorts,
+  origin?: CaptureFinding,
 ): SnapshotRenewal {
   const reissued = ports.prepareCurrentSnapshot(trackId, result.kind);
   if (reissued === "yielded" || !validPreparedSnapshotValue(reissued, trackId)) {
     return { disposition: "pending" };
   }
   if (reissued.prepared) {
-    return resultFitsTrack(result, reissued.track)
+    return resultFitsTrack(result, reissued.track, origin)
       ? { snapshotToken: reissued.snapshotToken }
       : { disposition: "rejected" };
   }
@@ -2249,7 +2266,7 @@ async function finishRejectedAttempt(
 ): Promise<ProgressDisposition> {
   const result = resultFromProviderCompletion(path, progress);
   const renewal: SnapshotRenewal = result
-    ? reissueResultSnapshot(path, progress.trackId, result, ports)
+    ? reissueResultSnapshot(path, progress.trackId, result, ports, progress.attempt.finding)
     : { disposition: "rejected" };
   if (result && "snapshotToken" in renewal) {
     return settleAttemptResult(path, progress, result, renewal.snapshotToken, ports);

@@ -1395,7 +1395,11 @@ describe("capture reconciliation durability and admission boundaries", () => {
   const completedAudio = "completed provider bytes";
   const completedDigest = createHash("sha256").update(completedAudio).digest("hex");
 
-  function seedAttempt(directory: string, completed: boolean): string {
+  function seedAttempt(
+    directory: string,
+    completed: boolean,
+    pin?: Pick<CaptureFinding, "captureSourcePin" | "captureSourcePinAllowDuration">,
+  ): string {
     const path = progressFile(directory);
     const workDirectory = `${path}.work`;
     mkdirSync(workDirectory, { recursive: true });
@@ -1414,12 +1418,12 @@ describe("capture reconciliation durability and admission boundaries", () => {
                 fileName: "audio.webm",
                 outcome: "accepted",
                 source: "youtube",
-                verdict: "match",
+                verdict: pin ? "operator" : "match",
                 videoId: "video-1",
               },
             }
           : {}),
-        finding: { title: "Stuck", trackId: "track-1" },
+        finding: { title: "Stuck", trackId: "track-1", ...pin },
         kind: "capture",
         state: completed ? "provider-completed" : "provider-ambiguous",
         workDirectory,
@@ -1570,6 +1574,7 @@ describe("capture reconciliation durability and admission boundaries", () => {
 
   test.each([
     ["the operator pinned another source", { captureSourcePin: "video-2" }],
+    ["the track was certified", { certified: true, logId: "001.1.1A" }],
     [
       "the audio is now remembered as wrong",
       {
@@ -1599,6 +1604,90 @@ describe("capture reconciliation durability and admission boundaries", () => {
       );
 
       expect(recovered).toMatchObject([{ disposition: "rejected" }]);
+      expect(readdirSync(directory)).toEqual([]);
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  const pin = { captureSourcePin: "video-1", captureSourcePinAllowDuration: true };
+
+  test.each([
+    ["is kept when the pin is unchanged", pin, "committed"],
+    ["is dropped when the pin was replaced", { ...pin, captureSourcePin: "video-2" }, "rejected"],
+    [
+      "is dropped when the duration waiver was withdrawn",
+      { ...pin, captureSourcePinAllowDuration: false },
+      "rejected",
+    ],
+    ["is dropped when the pin was removed", {}, "rejected"],
+  ] as const)("a completed pinned download %s", async (_name, currentPin, disposition) => {
+    const directory = mkdtempSync(join(tmpdir(), "capture-progress-"));
+    seedAttempt(directory, true, pin);
+    try {
+      const recovered = await recoverCaptureProgress(
+        directory,
+        ports(directory, {
+          admittedPhase: (_action, statePath) => {
+            writePhaseResult(statePath, committedResolution("capture", "done"));
+            return "completed";
+          },
+          authorizeProgress: async (progress) => ({ ...progress, receipt }),
+          prepareCurrentSnapshot: (_trackId, _kind, priorSnapshotToken) => {
+            if (priorSnapshotToken !== undefined) {
+              throw rejectedToken();
+            }
+            return {
+              prepared: true,
+              snapshotToken: "reissued-token",
+              track: { ...openTrack, ...currentPin },
+            };
+          },
+        }),
+      );
+
+      expect(recovered).toMatchObject([{ disposition }]);
+      expect(readdirSync(directory)).toEqual([]);
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  test("a journaled pinned result is dropped, because its original pin is unknown", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "capture-progress-"));
+    const path = progressFile(directory);
+    const authorized: string[] = [];
+    try {
+      writeJsonAtomic(path, {
+        result: {
+          attemptedAt: "2026-01-01T00:01:00.000Z",
+          bodyBase64: Buffer.from(completedAudio).toString("base64"),
+          bytes: completedAudio.length,
+          captureVerification: "operator-verified",
+          capturedAt: "2026-01-01T00:01:00.000Z",
+          contentType: "audio/webm",
+          kind: "capture",
+          outcome: "done",
+          sourceAudioKey: `catalogue/track-1/${completedDigest}.webm`,
+          verifiedAt: "2026-01-01T00:01:00.000Z",
+        },
+        snapshotToken: "retired-token",
+        trackId: "track-1",
+      } satisfies CaptureProgress);
+      const testPorts = ports(directory, {
+        authorizeProgress: async (progress) => {
+          authorized.push(progress.snapshotToken);
+          throw rejectedToken();
+        },
+        prepareCurrentSnapshot: () => ({
+          prepared: true,
+          snapshotToken: "reissued-token",
+          track: { ...openTrack, ...pin },
+        }),
+      });
+
+      expect(await finishProgress(path, testPorts)).toBe("rejected");
+      expect(authorized).toEqual(["retired-token"]);
       expect(readdirSync(directory)).toEqual([]);
     } finally {
       rmSync(directory, { force: true, recursive: true });
