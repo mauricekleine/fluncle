@@ -10,12 +10,6 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
-import {
-  TRACK_PAGE_INDEXABLE_COVER_COUNT_INDEX,
-  TRACK_PAGE_INDEXABLE_LEGACY_COUNT_INDEX,
-  trackPageIndexableCoverIndexWhere,
-  trackPageIndexableIndexWhere,
-} from "./track-page-indexability";
 
 const float32Vector = customType<{ data: Uint8Array; driverData: Uint8Array }>({
   dataType: () => "F32_BLOB(1024)",
@@ -241,26 +235,6 @@ export const tracks = sqliteTable(
     index("tracks_is_catalogue_idx")
       .on(table.isCatalogue)
       .where(sql`${table.isCatalogue} = 1`),
-
-    index(TRACK_PAGE_INDEXABLE_LEGACY_COUNT_INDEX)
-      .on(table.trackId)
-      .where(sql.raw(trackPageIndexableIndexWhere())),
-
-    index(TRACK_PAGE_INDEXABLE_COVER_COUNT_INDEX)
-      .on(
-        table.duplicateOfTrackId,
-        table.dismissedAt,
-        table.spotifyUrl,
-        table.appleMusicUrl,
-        table.albumId,
-        table.releaseDate,
-        table.albumImageUrl,
-        table.title,
-        table.artistsJson,
-        table.durationMs,
-        table.trackId,
-      )
-      .where(sql.raw(trackPageIndexableCoverIndexWhere())),
 
     index("tracks_fresh_catalogue_idx").on(table.isCatalogue, table.releaseDate, table.trackId),
 

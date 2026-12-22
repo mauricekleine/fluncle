@@ -52,34 +52,17 @@ for (const statistics of ["absent", "representative"] as const) {
     it("rejects the artist-band catalogue-range search under competing statistics", async () => {
       const analysis = await explainPlanContract(
         db,
-        withArtistBandIndex("indexed by tracks_sitemap_indexable_cover_idx"),
+        withArtistBandIndex("indexed by tracks_catalogue_ear_idx"),
       );
       expect(analysis.violations).toContainEqual(
         expect.stringContaining("forbidden access path for tracks:"),
       );
       expect(analysis.details).toContainEqual(
-        expect.stringMatching(
-          /SEARCH tracks USING COVERING INDEX tracks_sitemap_indexable_cover_idx \(duplicate_of_track_id=\? AND dismissed_at=\?\)/i,
-        ),
+        expect.stringMatching(/SEARCH tracks USING (?:COVERING )?INDEX tracks_catalogue_ear_idx/i),
       );
     });
   });
 }
-
-it("catches the unpinned artist band with the track-id-extended sitemap index", async () => {
-  const scratch = await createIntegrationDb();
-  try {
-    const { details, violations } = await explainPlanContract(scratch, withArtistBandIndex(""));
-    expect(violations).toContainEqual(expect.stringContaining("forbidden access path for tracks:"));
-    expect(details).toContainEqual(
-      expect.stringMatching(
-        /tracks_sitemap_indexable_cover_idx \(duplicate_of_track_id=\? AND dismissed_at=\?\)/i,
-      ),
-    );
-  } finally {
-    scratch.close();
-  }
-});
 
 it("selects the full web test lane for competing-index and migration changes", () => {
   const selections = JSON.parse(

@@ -1450,6 +1450,13 @@
       "when": 1797938495040,
       "tag": "0206_regular_blizzard",
       "breakpoints": true
+    },
+    {
+      "idx": 207,
+      "version": "6",
+      "when": 1797964336654,
+      "tag": "0207_puzzling_rocket_racer",
+      "breakpoints": true
     }
   ]
 }
