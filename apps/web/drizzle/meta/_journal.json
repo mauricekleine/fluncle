@@ -1436,6 +1436,13 @@
       "when": 1794748498874,
       "tag": "0204_fearless_nighthawk",
       "breakpoints": true
+    },
+    {
+      "idx": 205,
+      "version": "6",
+      "when": 1797917033355,
+      "tag": "0205_strong_the_captain",
+      "breakpoints": true
     }
   ]
 }

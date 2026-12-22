@@ -320,10 +320,6 @@ export const tracks = sqliteTable(
       .on(table.isrc)
       .where(sql`${table.spotifyUri} is null and ${table.isrc} is not null`),
 
-    index("tracks_mb_recording_id_queue_idx")
-      .on(table.trackId)
-      .where(sql`${table.mbRecordingId} is null and ${table.mbRecordingIdAttemptedAt} is null`),
-
     index("tracks_mb_recording_id_idx").on(table.mbRecordingId),
 
     index("tracks_discogs_release_idx")
@@ -332,16 +328,6 @@ export const tracks = sqliteTable(
 
     index("tracks_spotify_uri_idx").on(table.spotifyUri),
     index("tracks_deezer_track_id_idx").on(table.deezerTrackId),
-
-    index("tracks_artist_edges_backfill_queue_idx")
-      .on(table.trackId)
-      .where(sql`${table.artistEdgesBackfilledAt} is null`),
-
-    index("tracks_artist_credits_backfill_queue_idx")
-      .on(table.trackId)
-      .where(
-        sql`${table.artistCreditsBackfilledAt} is null and ${table.artistEdgesBackfilledAt} is not null`,
-      ),
 
     index("tracks_embed_queue_idx")
       .on(table.trackId)

@@ -598,12 +598,11 @@ describe("final index plan evidence", () => {
     expect(dataSql[2]).toMatch(/release_date is null and id < /i);
   });
 
-  it("mirrors the six reviewed locked consumers and records an unforced same-shape plan", () => {
+  it("mirrors the five reviewed locked consumers and records an unforced same-shape plan", () => {
     const contracts = new Map(indexEvidenceContracts().map((contract) => [contract.id, contract]));
     const reviewed = [
       ["index.tracks-anchor-queue", /count\(\*\)[\s\S]*not exists/i],
       ["index.tracks-label-id", /exists \(select 1 from perf_track_artists/i],
-      ["index.tracks-mb-recording-id-queue", /substr\(id, 1, 3\) != 'mb_'/i],
       ["index.artist-qualification-qualified", /perf_artist_qualification_state/i],
       ["index.tracks-anchor-order", /left join findings/i],
       ["index.projection-repairs-order", /source_version/i],
@@ -875,7 +874,7 @@ describe("final index plan evidence", () => {
 
     expect(audit).not.toBeNull();
     expect(audit?.missingConsumers).toEqual([]);
-    expect(audit?.missingPlanEvidence).toHaveLength(69);
+    expect(audit?.missingPlanEvidence).toHaveLength(66);
     expect(audit?.missingProfileEvidence).toEqual([]);
     expect(audit?.passed).toBe(false);
   });
@@ -883,7 +882,7 @@ describe("final index plan evidence", () => {
   it("runs all declared evidence at every local profile and retains the proven singleton", async () => {
     const contracts = indexEvidenceContracts();
 
-    expect(contracts).toHaveLength(69 + PRODUCTION_LOCK_CONTRACT_COUNT);
+    expect(contracts).toHaveLength(66 + PRODUCTION_LOCK_CONTRACT_COUNT);
     expect(
       contracts.every(
         (contract) =>
@@ -920,14 +919,14 @@ describe("final index plan evidence", () => {
         expect(audit.passed).toBe(true);
         expect(audit.totals).toEqual({
           databaseScaleIndexes: 32,
-          evidenceContracts: 69,
-          indexes: 64,
-          tracksIndexes: 32,
+          evidenceContracts: 66,
+          indexes: 61,
+          tracksIndexes: 29,
         });
-        expect(audit.decisions.counts).toEqual({ add: 0, drop: 6, keep: 58 });
+        expect(audit.decisions.counts).toEqual({ add: 0, drop: 6, keep: 55 });
         expect(audit.productionInventory).toEqual({
-          currentFinalSchemaBeforeContraction: { indexes: 180, tracksIndexes: 32 },
-          finalSchemaAfterContraction: { indexes: 174, tracksIndexes: 30 },
+          currentFinalSchemaBeforeContraction: { indexes: 177, tracksIndexes: 29 },
+          finalSchemaAfterContraction: { indexes: 171, tracksIndexes: 27 },
         });
         expect(audit.productionLocks.passed).toBe(true);
         expect(audit.productionLocks.totals).toEqual({ contracts: 7, indexes: 6 });
@@ -959,14 +958,14 @@ describe("final index plan evidence", () => {
         expect(audit.missingPlanEvidence).toEqual([]);
         expect(audit.missingProfileEvidence).toEqual([]);
         expect(audit.profileEvidence[profile]).toEqual({
-          declaredContracts: 69,
-          observedContracts: 69,
+          declaredContracts: 66,
+          observedContracts: 66,
         });
 
         const auditEntries = audit.entries;
         const evidence = auditEntries.flatMap((entry) => entry.contracts);
-        expect(auditEntries).toHaveLength(64);
-        expect(evidence).toHaveLength(69);
+        expect(auditEntries).toHaveLength(61);
+        expect(evidence).toHaveLength(66);
         expect(
           evidence.every(
             (contractEvidence) =>
