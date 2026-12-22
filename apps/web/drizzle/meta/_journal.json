@@ -1443,6 +1443,13 @@
       "when": 1797917033355,
       "tag": "0205_strong_the_captain",
       "breakpoints": true
+    },
+    {
+      "idx": 206,
+      "version": "6",
+      "when": 1797938495040,
+      "tag": "0206_regular_blizzard",
+      "breakpoints": true
     }
   ]
 }

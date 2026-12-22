@@ -30,7 +30,7 @@ The Wave-1 pure hoists (#847/#848), the cheap #858 index/rewrite batch, the four
 - **8 — findSeedTrack: split the cross-table OR into two indexed seeks** — #858.
 - **9 — Crawl status count via count(tracks) − count(findings)** — #858.
 - **10 — compileFilters: sargable year-range rewrite (substr → range)** — #858.
-- **13 — Catalogue Apple-URL worklist: drop coalesce() from ORDER BY** — #858. The ORDER BY rewrite shipped first. The later full `tracks_vendor_worklist_idx` (`is_catalogue`, `capture_priority`, `track_id`) carries the nullable-priority Apple and Deezer reads exactly, so the older capture-priority singleton is redundant without coupling metadata backfill to the ranking rail.
+- **13 — Catalogue Apple-URL worklist: drop coalesce() from ORDER BY** — #858. The Apple and Deezer worklists read from the due-work queue, so `tracks` carries no vendor-specific index.
 - **11 — artists.name NOCASE COVERING index** — #857. `artists_name_nocase_idx on artists (name collate nocase, slug)`. The `+slug` COVERING trailer is what flipped the plan: a bare `(name collate nocase)` index did NOT (the join still scanned all artists to fetch slug). Decouples every `/label/<slug>` render from total artist count.
 - **16 — rearmSeedLabels: label-node partial index** — #857. `crawl_frontier(state, done_at) where kind = 'label' and source = 'musicbrainz'`; measured 5.8× — the every-tick pick seeks the tens of label nodes instead of residual-scanning the ~90k done partition.
 - **18 — artist_socials candidate queue: partial index** — #857. `artist_socials(artist_id) where status = 'candidate'`; the distinct-artist read seeks the rare candidate slice instead of scanning most of the table.
@@ -150,7 +150,7 @@ The consumer half shipped in ONE PR because the rewrite alone is plan-neutral (a
 
 ### Index drop rulings
 
-- **CLOSED-DROP — `tracks_capture_priority_idx`.** The full `tracks_vendor_worklist_idx` supersedes it for both nullable-priority vendor worklists. The 1×/2×/4× contraction proof executes the unforced catalogue/order query, requires the vendor composite with no temporary sort, compares its output with the explicitly indexed replacement, and verifies migration `0171` removed the singleton.
+- **CLOSED-DROP — `tracks_capture_priority_idx`.** The vendor worklists that ordered by capture priority read from the due-work queue, and the Ear's capture lens uses `tracks_catalogue_capture_idx`.
 
 ## Wave 3 — design calls (need a decision / larger refactor; ranked by impact)
 
