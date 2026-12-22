@@ -283,8 +283,6 @@ export const tracks = sqliteTable(
       table.trackId,
     ),
 
-    index("tracks_vendor_worklist_idx").on(table.isCatalogue, table.capturePriority, table.trackId),
-
     index("tracks_funnel_scan_idx").on(
       table.isCatalogue,
       table.hasEmbedding,
@@ -993,7 +991,6 @@ export const artifactChanges = sqliteTable(
       table.subjectId,
       table.revision,
     ),
-    index("artifact_changes_stream_seq_idx").on(table.stream, table.streamVersion, table.seq),
   ],
 );
 
