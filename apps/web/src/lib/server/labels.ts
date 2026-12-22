@@ -1531,6 +1531,16 @@ function toLabelSeedItem(row: LabelRow): LabelSeedItem {
   return { ...item, mbLabelId: row.mb_label_id };
 }
 
+export async function listLabelNames(seedState?: LabelSeedState): Promise<string[]> {
+  const db = await getDb();
+  const result = await db.execute({
+    args: seedState ? [seedState] : [],
+    sql: `select name from labels ${seedState ? "where seed_state = ?" : ""} order by name collate nocase`,
+  });
+
+  return typedRows<{ name: string }>(result.rows).map((row) => row.name);
+}
+
 export async function listLabels(
   seedState?: LabelSeedState,
   client?: Pick<Client, "execute">,

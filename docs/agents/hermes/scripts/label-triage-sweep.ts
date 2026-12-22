@@ -827,31 +827,64 @@ async function fluncleJson<T>(args: string[]): Promise<T> {
   return JSON.parse(result.stdout) as T;
 }
 
-async function readCalibration(): Promise<Calibration> {
-  const list = async (seedState: string) => {
-    const result = await capture(
-      FLUNCLE_BIN,
-      ["admin", "labels", "list", "--seed-state", seedState, "--json"],
-      { timeoutMs: 120_000 },
-    );
+async function readCalibrationJson<T>(path: string): Promise<T> {
+  const baseUrl = process.env.FLUNCLE_API_BASE_URL ?? "https://www.fluncle.com";
+  const token = process.env.FLUNCLE_API_TOKEN;
+  const url = new URL(`/api/v1/admin/${path}`, baseUrl);
+  const headers = { Authorization: `Bearer ${token ?? ""}`, "User-Agent": "Fluncle-Label-Triage" };
 
-    return parseLabelList(
-      result.stdout,
-      result.code,
-      `admin labels list --seed-state ${seedState}`,
-    );
+  for (const attempt of [1, 2]) {
+    const signal = AbortSignal.timeout(120_000);
+    try {
+      const response = await fetch(url, { headers, signal });
+      if (response.ok) {
+        return (await response.json()) as T;
+      }
+      await response.body?.cancel();
+      if (response.status < 500 || attempt === 2) {
+        throw new Error(`calibration GET ${path} returned HTTP ${response.status}`);
+      }
+    } catch (error) {
+      const timedOut =
+        signal.aborted || (error instanceof DOMException && error.name === "TimeoutError");
+      if (attempt === 2 || !timedOut) {
+        throw error;
+      }
+    }
+  }
+
+  throw new Error(`calibration GET ${path} exhausted its attempts`);
+}
+
+async function readCalibration(): Promise<Calibration> {
+  const list = async (seedState: "disabled" | "enabled") => {
+    const result = await readCalibrationJson<{
+      labels?: Array<{ name?: string }>;
+      names?: string[];
+      ok?: boolean;
+    }>(`labels?seedState=${seedState}&view=names`);
+    const names = result.names === undefined ? result.labels?.map((row) => row.name) : result.names;
+    if (
+      result.ok !== true ||
+      !Array.isArray(names) ||
+      !names.every((name) => typeof name === "string")
+    ) {
+      throw new Error(`calibration returned no valid ${seedState} label names`);
+    }
+
+    return names;
   };
   const [enabled, disabled, rules] = await Promise.all([
     list("enabled"),
     list("disabled"),
-    fluncleJson<{
+    readCalibrationJson<{
       rules?: Array<{
         artistMbid?: string;
         artistName?: string;
         resolvedName?: string | null;
         verdict?: string;
       }>;
-    }>(["admin", "artists", "rules"]),
+    }>("artist-rules"),
   ]);
 
   if (enabled.length === 0 || !Array.isArray(rules.rules)) {
@@ -859,8 +892,8 @@ async function readCalibration(): Promise<Calibration> {
   }
 
   return {
-    disabled: disabled.map((label) => label.name),
-    enabled: enabled.map((label) => label.name),
+    disabled,
+    enabled,
     globalRules: rules.rules.map(
       (rule) =>
         `${rule.verdict ?? "?"} | GLOBAL | ${rule.resolvedName ?? rule.artistName ?? "?"} (${rule.artistMbid ?? "?"})`,

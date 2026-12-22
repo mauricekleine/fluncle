@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import {
   buildResearchPrompt,
   claudeArgs,
   decide,
+  LIVE_DEPS,
   parseResearchReply,
   planBatches,
   postDiscordAlert,
@@ -467,6 +468,73 @@ describe("a round that fired", () => {
     expect(h.researched).toHaveLength(1);
     expect(finalSummary(h)).toMatchObject({ ok: false, reason: "claude_auth" });
   });
+
+  test.each([
+    { failures: [], legacy: false, ok: true, requests: 1 },
+    { failures: [503], legacy: false, ok: true, requests: 2 },
+    { failures: ["timeout"], legacy: false, ok: true, requests: 2 },
+    { failures: [503, 503], legacy: false, ok: false, requests: 2 },
+    { failures: [403], legacy: false, ok: false, requests: 1 },
+    { failures: [], legacy: true, ok: true, requests: 1 },
+  ])(
+    "calibration responses $failures (legacy Worker: $legacy)",
+    async ({ failures, legacy, ok, requests }) => {
+      const h = harness((slugs) => slugs.map((slug) => verdictFor(slug)));
+      h.deps.calibration = LIVE_DEPS.calibration;
+      const research = spyOn(h.deps, "research");
+      const reads: string[] = [];
+      let disabledReads = 0;
+      const fetchCalibration = async (input: Parameters<typeof fetch>[0]) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        reads.push(url.pathname + url.search);
+        if (url.pathname === "/api/v1/admin/artist-rules") {
+          return Response.json({ ok: true, rules: [] });
+        }
+        const enabled = url.searchParams.get("seedState") === "enabled";
+        const failure = enabled ? undefined : failures[disabledReads++];
+        if (failure === "timeout") {
+          throw new DOMException("request timed out", "TimeoutError");
+        }
+        if (failure !== undefined) {
+          return new Response(null, { status: failure });
+        }
+        const name = enabled ? "Hospital" : "Atlantic";
+        return Response.json({
+          labels: legacy ? [{ name, slug: name.toLowerCase() }] : [],
+          ...(legacy ? {} : { names: [name] }),
+          ok: true,
+        });
+      };
+      const api = spyOn(globalThis, "fetch").mockImplementation(
+        Object.assign(fetchCalibration, { preconnect: fetch.preconnect }),
+      );
+
+      try {
+        expect(await sweep(h)).toBe(ok ? 0 : 1);
+        expect(reads.toSorted()).toEqual([
+          "/api/v1/admin/artist-rules",
+          ...Array<string>(requests).fill("/api/v1/admin/labels?seedState=disabled&view=names"),
+          "/api/v1/admin/labels?seedState=enabled&view=names",
+        ]);
+        if (ok) {
+          expect(research.mock.calls[0]?.[1].calibration).toEqual({
+            disabled: ["Atlantic"],
+            enabled: ["Hospital"],
+            globalRules: [],
+          });
+        } else {
+          expect(h.researched).toEqual([]);
+          expect(finalSummary(h)).toMatchObject({
+            checked: 0,
+            ok: false,
+            reason: "calibration_unreadable",
+          });
+        }
+      } finally {
+        api.mockRestore();
+      }
+    },
+  );
 
   test("an unreadable calibration fails the run before any model call", async () => {
     const h = harness(() => []);
