@@ -2437,7 +2437,11 @@ export const labels = sqliteTable(
     index("labels_triage_queue_idx")
       .on(table.triageCheckedAt)
       .where(sql`${table.seedState} = 'undecided'`),
-    index("labels_seed_state_name_idx").on(table.seedState, sql`${table.name} collate nocase`),
+    index("labels_seed_state_name_idx").on(
+      table.seedState,
+      sql`${table.name} collate nocase`,
+      table.slug,
+    ),
 
     index("labels_renderable_count_idx").on(table.renderableTrackCount),
 
