@@ -69,6 +69,7 @@ const APIFY_START_CLOCK_SKEW_MS = 20 * 60 * 1000;
 const APIFY_START_LOOKUP_PAGE_SIZE = 25;
 const APIFY_START_LOOKUP_MAX_RUNS = 50;
 
+const ANCHOR_DATABASE_REQUEST_TIMEOUT_MS = 120_000;
 const APIFY_CREDENTIAL_PROBE_TIMEOUT_MS = 10_000;
 const APIFY_CREDENTIAL_REJECTED = "apify_credential_rejected";
 
@@ -99,7 +100,7 @@ function directAnchorRequest(input: AnchorPhaseRequest): Promise<Response> {
       "Content-Type": "application/json",
     },
     method: input.method,
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(ANCHOR_DATABASE_REQUEST_TIMEOUT_MS),
   });
 }
 

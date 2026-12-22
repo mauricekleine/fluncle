@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   type AnchorDeps,
   AnchorAdmissionYieldError,
@@ -2486,6 +2486,41 @@ describe("runAnchorSweep — the firing preflight", () => {
     const failure = await readAnchorIsrcDue(missing).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(Error);
     expect((failure as Error).message).toContain("invalid worklist");
+  });
+
+  test("a database request the Worker answers after 76 seconds is still read", async () => {
+    const scale = 100;
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const previousRunner = process.env.FLUNCLE_ADMISSION_RUNNER_PID;
+    process.env.FLUNCLE_ADMISSION_RUNNER_PID = "1";
+    const timeout = spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      realTimeout(ms / scale),
+    );
+    const request = spyOn(globalThis, "fetch").mockImplementation(
+      ((_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          const answer = setTimeout(
+            () => resolve(Response.json({ tracks: [{ trackId: "slow" }] })),
+            76_000 / scale,
+          );
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(answer);
+            reject(new Error("the client gave up first"));
+          });
+        })) as typeof fetch,
+    );
+    try {
+      expect(await readAnchorIsrcDue()).toBe(1);
+      expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+      request.mockRestore();
+      timeout.mockRestore();
+      if (previousRunner === undefined) {
+        delete process.env.FLUNCLE_ADMISSION_RUNNER_PID;
+      } else {
+        process.env.FLUNCLE_ADMISSION_RUNNER_PID = previousRunner;
+      }
+    }
   });
 
   test("no ISRC ask slots leaves no work for the tap gate without a database probe", async () => {
