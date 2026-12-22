@@ -147,7 +147,7 @@ async function eligibleSiblingIds(recordingIds: string[]): Promise<string[]> {
           args: [...chunk, ...eligibility.args],
           sql: `select t.track_id from tracks t left join findings f on f.track_id = t.track_id
         where t.mb_recording_id in (${chunk.map(() => "?").join(",")})
-        and t.spotify_uri is null and t.is_catalogue = 1 and f.track_id is null
+        and +t.spotify_uri is null and +t.is_catalogue = 1 and f.track_id is null
         and ${ANCHOR_RULED_OUT_LABEL_CLAUSE} and ${eligibility.sql}`,
         })
       ).rows,
