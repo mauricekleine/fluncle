@@ -136,6 +136,7 @@ function mostCommon(values: string[]): string | null {
 const NAMED_CAUSE: Record<string, string> = {
   anchor_tick_busy: "anchor_tick_busy",
   apify_budget_spent: "apify_budget_spent",
+  apify_credential_rejected: "apify_credential_rejected",
   awaiting_paid_result: "awaiting_paid_result",
   breaker_quota: "breaker_quota",
   breaker_throttle: "breaker_throttle",
@@ -159,6 +160,13 @@ const isLaneClosed = (summary: Record<string, unknown>): boolean =>
   (typeof summary.reason === "string" && summary.reason.includes("admission")) ||
   summary.gateState === "paused" ||
   summary.gateState === "admission-skipped";
+
+function blockedPaidCause(summary: Record<string, unknown> | undefined): string | null {
+  if (summary?.reason === "apify_credential_rejected") {
+    return "apify_credential_rejected";
+  }
+  return summary?.blockedReason === "paid_result_recovery" ? "paid_result_recovery" : null;
+}
 
 function attributedCause(markers: Marker[]): string {
   const summaries = markers.map((marker) => marker.summary);
@@ -464,6 +472,20 @@ function evaluateStage(snapshot: PipelineSnapshot, stage: Stage, now: Date): Sta
         backlog,
         windowMs,
         "Anchoring resumes when free lookups reopen or the paid budget resets at 00:00 UTC.",
+      );
+    }
+    const paidBlock = blockedPaidCause(expected[0]?.summary);
+    if (paidBlock !== null && (anchorOutput ?? 0) < PIPELINE_SLOS.anchor.minOutput) {
+      return result(
+        stage,
+        "stalled",
+        paidBlock,
+        anchorOutput,
+        backlog,
+        windowMs,
+        paidBlock === "apify_credential_rejected"
+          ? "Replace the Apify token; saved paid checkpoints settle on the next tick."
+          : "Read the anchor log for the paid checkpoint that cannot settle.",
       );
     }
     if (

@@ -69,6 +69,9 @@ const APIFY_START_CLOCK_SKEW_MS = 20 * 60 * 1000;
 const APIFY_START_LOOKUP_PAGE_SIZE = 25;
 const APIFY_START_LOOKUP_MAX_RUNS = 50;
 
+const APIFY_CREDENTIAL_PROBE_TIMEOUT_MS = 10_000;
+const APIFY_CREDENTIAL_REJECTED = "apify_credential_rejected";
+
 const ANCHOR_EXPECTED_INTERVAL_MS = 60 * 60 * 1000;
 const ANCHOR_EXPECTED_SWEEP_MS = 15 * 60 * 1000;
 const ANCHOR_CONTRACT_FAULT_ROWS = 2;
@@ -380,6 +383,7 @@ export type AnchorSummary = {
 
   reason:
     | "database_admission"
+    | typeof APIFY_CREDENTIAL_REJECTED
     | "apify_disabled"
     | "apify_budget_spent"
     | "free_rungs_only"
@@ -482,7 +486,18 @@ function recordRunError(summary: AnchorSummary, message?: string): void {
   }
 }
 
+function recordApifyCredentialRejection(summary: AnchorSummary, error: unknown): void {
+  if (!isApifyCredentialRejection(error) || summary.reason === APIFY_CREDENTIAL_REJECTED) {
+    return;
+  }
+  summary.ok = false;
+  summary.reason = APIFY_CREDENTIAL_REJECTED;
+  summary.blockedReason ??= APIFY_CREDENTIAL_REJECTED;
+  recordRunError(summary, error.message);
+}
+
 function pauseAnchorAdmission(summary: AnchorSummary, yieldReason: string | null): void {
+  const credentialRejected = summary.reason === APIFY_CREDENTIAL_REJECTED;
   const blockedReason = summary.blockedReason ?? "database_admission";
   Object.assign(
     summary,
@@ -498,6 +513,9 @@ function pauseAnchorAdmission(summary: AnchorSummary, yieldReason: string | null
       queueDepth: summary.queueDepth,
     }),
   );
+  if (credentialRejected) {
+    summary.reason = APIFY_CREDENTIAL_REJECTED;
+  }
 }
 
 function settleQueueRow(summary: AnchorSummary): void {
@@ -950,6 +968,7 @@ async function runApifyFallback(
       );
     } catch (error) {
       deps.log(`actor run failed: ${error instanceof Error ? error.message : String(error)}`);
+      recordApifyCredentialRejection(summary, error);
       if (error instanceof ApifyStartError || error instanceof ApifyTerminalRunError) {
         try {
           if (error instanceof ApifyStartError) {
@@ -1167,6 +1186,8 @@ function tallyApifyDeferral(summary: AnchorSummary, verdict: AnchorVerdict): voi
     summary.apifyBudgetSkipped += 1;
   } else if (verdict.apifyIneligibleReason === "awaiting_paid_result") {
     summary.apifySkippedAwaitingPaidResult += 1;
+  } else if (verdict.stamped) {
+    settleQueueRow(summary);
   } else {
     summary.apifySkippedAwaitingSpotify += 1;
   }
@@ -1755,8 +1776,41 @@ export async function readAnchorIsrcDue(
   return body.tracks.length;
 }
 
-export class ApifyStartError extends Error {}
+class ApifyHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+export class ApifyStartError extends ApifyHttpError {}
 export class ApifyTerminalRunError extends Error {}
+
+function isApifyCredentialRejection(error: unknown): error is ApifyHttpError {
+  return error instanceof ApifyHttpError && (error.status === 401 || error.status === 403);
+}
+
+async function probeApifyCredential(): Promise<ApifyHttpError | null> {
+  try {
+    const response = await fetch(
+      `${APIFY_API_BASE_URL}/v2/actors/${APIFY_ACTOR}/runs?desc=1&limit=1`,
+      {
+        headers: { Authorization: `Bearer ${APIFY_API_TOKEN}` },
+        signal: AbortSignal.timeout(APIFY_CREDENTIAL_PROBE_TIMEOUT_MS),
+      },
+    );
+    await response.body?.cancel();
+    const error = new ApifyHttpError(
+      `apify rejected the credential (${response.status})`,
+      response.status,
+    );
+    return isApifyCredentialRejection(error) ? error : null;
+  } catch (error) {
+    log(`apify credential check failed: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  }
+}
 
 export async function runApifyActor(
   queries: string[],
@@ -1779,9 +1833,9 @@ export async function runApifyActor(
   if (!res.ok) {
     const message = `apify actor start failed (${res.status}): ${(await res.text()).slice(0, 200)}`;
     if (definiteApifyStartRejection(res.status)) {
-      throw new ApifyStartError(message);
+      throw new ApifyStartError(message, res.status);
     }
-    throw new Error(message);
+    throw new ApifyHttpError(message, res.status);
   }
 
   const body = (await res.json()) as { data?: { id?: unknown } };
@@ -1805,7 +1859,10 @@ async function readApifyActorOnce(runId: string): Promise<ApifyResultItem[] | nu
     },
   );
   if (!statusResponse.ok) {
-    throw new Error(`apify run ${runId} read failed (${statusResponse.status})`);
+    throw new ApifyHttpError(
+      `apify run ${runId} read failed (${statusResponse.status})`,
+      statusResponse.status,
+    );
   }
   const statusBody = (await statusResponse.json()) as { data?: { status?: unknown } };
   const status = statusBody.data?.status;
@@ -1832,7 +1889,10 @@ async function readApifyActorOnce(runId: string): Promise<ApifyResultItem[] | nu
     },
   );
   if (!datasetResponse.ok) {
-    throw new Error(`apify run ${runId} dataset read failed (${datasetResponse.status})`);
+    throw new ApifyHttpError(
+      `apify run ${runId} dataset read failed (${datasetResponse.status})`,
+      datasetResponse.status,
+    );
   }
 
   const items = (await datasetResponse.json()) as unknown;
@@ -2989,6 +3049,9 @@ export async function runAnchorSweep(
     if (page.reason === "no_capable_rung") {
       noCapableRung = true;
     }
+    if (page.reason === APIFY_CREDENTIAL_REJECTED) {
+      merged.reason = page.reason;
+    }
 
     merged.spotifyDeferredBudget += page.spotifyDeferredBudget;
     merged.spotifyDeferredWindow += page.spotifyDeferredWindow;
@@ -3064,7 +3127,10 @@ async function resolveAmbiguousApifyStart(
       },
     );
     if (!response.ok) {
-      throw new Error(`apify recent runs read failed (${response.status})`);
+      throw new ApifyHttpError(
+        `apify recent runs read failed (${response.status})`,
+        response.status,
+      );
     }
     const body = (await response.json()) as {
       data?: { items?: { id?: unknown; startedAt?: unknown }[] };
@@ -3105,6 +3171,7 @@ async function resolveAmbiguousApifyStart(
       break;
     }
   }
+  let rejectedInput: ApifyHttpError | null = null;
   const matches = await Promise.all(
     runs.map(async (run): Promise<{ id: string; startedAt: number } | "unreadable" | null> => {
       try {
@@ -3116,6 +3183,13 @@ async function resolveAmbiguousApifyStart(
           },
         );
         if (!inputResponse.ok) {
+          const error = new ApifyHttpError(
+            `apify run ${run.id} input read failed (${inputResponse.status})`,
+            inputResponse.status,
+          );
+          if (isApifyCredentialRejection(error)) {
+            rejectedInput = error;
+          }
           return "unreadable";
         }
         const input = (await inputResponse.json()) as { tracks?: unknown };
@@ -3133,6 +3207,9 @@ async function resolveAmbiguousApifyStart(
   const earliest = matched[0];
   if (earliest) {
     return { runId: earliest.id };
+  }
+  if (rejectedInput) {
+    throw rejectedInput;
   }
   if (matches.includes("unreadable")) {
     throw new Error(`anchor ${checkpoint.trackId} actor run input is unreadable`);
@@ -3246,6 +3323,7 @@ async function replayAnchorPaidCheckpoint(
         saveAnchorActorCheckpoint(checkpoint);
       });
     } catch (error) {
+      recordApifyCredentialRejection(summary, error);
       if (error instanceof ApifyStartError) {
         await cancelPaidActorStart([checkpoint]);
         summary.apifyActorErrors += 1;
@@ -3305,6 +3383,7 @@ async function recoverAnchorPaidWork(
   summary: AnchorSweepSummary,
   blockedTrackIds: Set<string>,
   apifyEnabled: boolean,
+  paidAllowed: boolean,
 ): Promise<boolean> {
   let checkpoints: AnchorPaidCheckpoint[];
   let readErrors: { file: string; message: string }[];
@@ -3330,7 +3409,7 @@ async function recoverAnchorPaidWork(
   const strikes: AnchorStrikeBuffer = { fault: false, reported: 0, rows: new Map() };
   const runResults = new Map<string, Promise<ApifyResultItem[] | null>>();
   const startResults = new Map<string, Promise<ApifyStartResolution>>();
-  let blockedPaid = recoveryFailed;
+  let blockedPaid = recoveryFailed || !paidAllowed;
   for (const checkpoint of checkpoints) {
     summary.checked += 1;
     try {
@@ -3354,6 +3433,7 @@ async function recoverAnchorPaidWork(
         return false;
       }
       recoveryFailed = true;
+      recordApifyCredentialRejection(summary, error);
       log(
         `paid checkpoint ${checkpoint.trackId} blocked: ${error instanceof Error ? error.message : String(error)}`,
       );
@@ -3492,11 +3572,18 @@ async function main(): Promise<void> {
       `paid recovery preflight failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  const recoveredAll = await recoverAnchorPaidWork(
+  const credentialRejection = apifyEnabledForRecovery ? await probeApifyCredential() : null;
+  if (credentialRejection) {
+    log(credentialRejection.message);
+    recordApifyCredentialRejection(recovered, credentialRejection);
+  }
+  const checkpointsRecovered = await recoverAnchorPaidWork(
     recovered,
     blockedTrackIds,
-    apifyEnabledForRecovery,
+    apifyEnabledForRecovery && credentialRejection === null,
+    credentialRejection === null,
   );
+  const recoveredAll = checkpointsRecovered && recovered.reason !== APIFY_CREDENTIAL_REJECTED;
   if (!recoveredAll && recovered.gateState === "paused") {
     console.log(JSON.stringify({ ...recovered, elapsedMs: Date.now() - started }));
     if (!recovered.ok) {
@@ -3570,7 +3657,12 @@ async function main(): Promise<void> {
   summary.failed += recovered.failed;
   summary.skipped += recovered.skipped;
   summary.blockedReason = recovered.blockedReason ?? summary.blockedReason;
-  summary.reason ??= recovered.reason;
+  if (recovered.reason === APIFY_CREDENTIAL_REJECTED) {
+    summary.reason = recovered.reason;
+    summary.error = recovered.error ?? summary.error;
+  } else {
+    summary.reason ??= recovered.reason;
+  }
   if (!recoveredAll && !summary.rungsSkipped.includes("apify")) {
     summary.rungsSkipped.push("apify");
   }

@@ -585,10 +585,149 @@ describe("anchor phases", () => {
       (
         await db.execute({
           args: ["free-only-commit"],
-          sql: "select spotify_anchor_paid_state as paid_state from tracks where track_id = ?",
+          sql: "select spotify_anchor_paid_admitted_at as receipt from tracks where track_id = ?",
         })
-      ).rows[0]?.paid_state,
+      ).rows[0]?.receipt,
     ).toBeNull();
+  });
+
+  async function blockedPaidCommit(trackId: string, spotifySearch = true) {
+    const { commitAnchorFreePhase, prepareAnchorFreePhase, probeAnchorFreePhase } =
+      await import("./anchor");
+    const prepared = await prepareAnchorFreePhase(trackId);
+    const evidence = await probeAnchorFreePhase(prepared, spotifySearch);
+    return {
+      evidence,
+      prepared,
+      verdict: await commitAnchorFreePhase(prepared, evidence, false),
+    };
+  }
+
+  async function anchorQueueHead(limit = 1): Promise<string[]> {
+    const { listTrackWork } = await import("./track-work");
+    return (await listTrackWork({ kind: "anchor", limit })).map((row) => row.trackId);
+  }
+
+  async function seedAskable(trackId: string, isrc: string): Promise<void> {
+    const { setAnchorSpotifySearchEnabled } = await import("./anchor-spotify-search");
+    await setAnchorSpotifySearchEnabled(true);
+    await seedTrack(trackId, isrc);
+    await writeTrackFixture(db, {
+      args: [trackId],
+      sql: "update tracks set has_isrc = 1 where track_id = ?",
+    });
+  }
+
+  async function anchorLedger(trackId: string) {
+    const result = await db.execute({
+      args: [trackId],
+      sql: `select spotify_anchor_attempts as attempts,
+                   spotify_anchor_paid_admitted_at as receipt,
+                   spotify_isrc_asked_at as asked_at
+            from tracks where track_id = ?`,
+    });
+    return result.rows[0];
+  }
+
+  it("moves blocked-paid ticks past rows whose free ask is answered without charging them", async () => {
+    const { getAnchorApifyBudget } = await import("./anchor-apify");
+    for (let index = 0; index < 4; index += 1) {
+      await seedAskable(`blocked-tick-${index}`, `ROWISRC000${index}`);
+    }
+    const first = await anchorQueueHead(2);
+    for (const trackId of first) {
+      await blockedPaidCommit(trackId);
+    }
+    const second = await anchorQueueHead(2);
+    expect(second).toHaveLength(2);
+    expect(second.filter((trackId) => first.includes(trackId))).toEqual([]);
+    for (const trackId of first) {
+      const row = await anchorLedger(trackId);
+      expect(row).toMatchObject({ attempts: null, receipt: null });
+      expect(row?.asked_at).toBeTypeOf("string");
+    }
+    expect((await getAnchorApifyBudget()).rowsSent).toBe(0);
+  });
+
+  it("returns held rows to the queue as soon as a paid charge lands", async () => {
+    const { getAnchorApifyBudget } = await import("./anchor-apify");
+    await seedAskable("held-one", "ROWISRC0001");
+    await seedAskable("held-two", "ROWISRC0002");
+    await blockedPaidCommit("held-one");
+    await blockedPaidCommit("held-two");
+    expect(await anchorQueueHead(10)).toEqual([]);
+    await seedAskable("paid-reopens", "ROWISRC0003");
+    expect((await phasedResolve("paid-reopens")).apifyEligible).toBe(true);
+    expect((await anchorQueueHead(10)).sort()).toEqual(["held-one", "held-two", "paid-reopens"]);
+    const { prepareAnchorFreePhase, probeAnchorFreePhase, commitAnchorFreePhase } =
+      await import("./anchor");
+    const prepared = await prepareAnchorFreePhase("held-one");
+    const evidence = await probeAnchorFreePhase(prepared, false);
+    expect((await commitAnchorFreePhase(prepared, evidence)).apifyEligible).toBe(true);
+    expect((await getAnchorApifyBudget()).rowsSent).toBe(2);
+  });
+
+  it("releases a large hold in bounded steps, one per paid charge", async () => {
+    for (let index = 0; index < 30; index += 1) {
+      const trackId = `bulk-held-${index}`;
+      await seedAskable(trackId, `HOLDISRC${String(index).padStart(4, "0")}`);
+      await blockedPaidCommit(trackId);
+    }
+    const heldInQueue = async () =>
+      (await anchorQueueHead(100)).filter((trackId) => trackId.startsWith("bulk-held-")).length;
+    expect(await heldInQueue()).toBe(0);
+    await seedAskable("charge-one", "ROWISRC0001");
+    await phasedResolve("charge-one");
+    expect(await heldInQueue()).toBe(25);
+    await seedAskable("charge-two", "ROWISRC0002");
+    await phasedResolve("charge-two");
+    expect(await heldInQueue()).toBe(30);
+  });
+
+  it("keeps a row parked after a paid miss when later charges release held rows", async () => {
+    const { anchorTrack } = await import("./anchor");
+    await seedAskable("held-then-missed", "ROWISRC0001");
+    await blockedPaidCommit("held-then-missed");
+    await seedAskable("release-first", "ROWISRC0002");
+    await phasedResolve("release-first");
+    const admitted = await phasedResolve("held-then-missed");
+    expect(admitted.paidResultToken).toBeTypeOf("string");
+    await anchorTrack("held-then-missed", [], { paidResultToken: admitted.paidResultToken });
+    await seedAskable("held-later", "ROWISRC0003");
+    await blockedPaidCommit("held-later");
+    await seedAskable("release-second", "ROWISRC0004");
+    await phasedResolve("release-second");
+    const queue = await anchorQueueHead(10);
+    expect(queue).toContain("held-later");
+    expect(queue).not.toContain("held-then-missed");
+  });
+
+  it("keeps a blocked row's turn when no free Spotify ask answered it", async () => {
+    await seedAskable("never-asked", "ROWISRC0001");
+    const { verdict } = await blockedPaidCommit("never-asked", false);
+    expect(verdict.stamped).toBe(false);
+    findSpotifyTrackByIsrc.mockResolvedValue({ rateLimited: true });
+    await blockedPaidCommit("never-asked");
+    expect(await anchorQueueHead(10)).toEqual(["never-asked"]);
+  });
+
+  it("keeps a blocked row's turn once the paid cap is spent", async () => {
+    const { setAnchorApifyDailyRows } = await import("./anchor-apify");
+    await setAnchorApifyDailyRows(0);
+    await seedAskable("spent-cap", "ROWISRC0001");
+    await blockedPaidCommit("spent-cap");
+    expect(await anchorQueueHead(10)).toEqual(["spent-cap"]);
+  });
+
+  it("replays a held commit without a paid receipt or a second write", async () => {
+    const { commitAnchorFreePhase } = await import("./anchor");
+    const { getAnchorApifyBudget } = await import("./anchor-apify");
+    await seedAskable("held-replay", "ROWISRC0001");
+    const { evidence, prepared, verdict } = await blockedPaidCommit("held-replay");
+    expect(verdict.stamped).toBe(true);
+    expect(await commitAnchorFreePhase(prepared, evidence, false)).toEqual(verdict);
+    expect((await getAnchorApifyBudget()).rowsSent).toBe(0);
+    expect(await anchorQueueHead(10)).toEqual([]);
   });
 
   it("returns 409 for commit row drift before any paid charge or receipt", async () => {

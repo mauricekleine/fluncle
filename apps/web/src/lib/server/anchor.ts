@@ -10,6 +10,7 @@ import {
   getAnchorApifyBudget,
   hasUnsettledAnchorPaidReceipt,
   isAnchorApifyEnabled,
+  recordAnchorPaidHold,
 } from "./anchor-apify";
 import {
   ANCHOR_QUOTA_EXCEPTION_START_HOUR_UTC,
@@ -1159,9 +1160,36 @@ async function stampAnchorAttempt(
 
         sql: `update tracks
               set spotify_anchor_attempted_at = ?,
-                  spotify_isrc_asked_at = null
+                  spotify_isrc_asked_at = null,
+                  spotify_anchor_paid_state = case spotify_anchor_paid_state
+                    when 'held' then 'settled' else spotify_anchor_paid_state end
                   ${options.chargeAttempt ? ", spotify_anchor_attempts = coalesce(spotify_anchor_attempts, 0) + 1" : ""}
               where track_id = ?`,
+      },
+    ],
+    [{ subjectId: trackId, subjectType: "track" }],
+    { producer: "anchor-stamp" },
+  );
+}
+
+async function holdAnchorForPaidRung(
+  db: Awaited<ReturnType<typeof getDb>>,
+  trackId: string,
+  receiptAt: string,
+): Promise<void> {
+  await recordAnchorPaidHold(receiptAt);
+
+  await batchDueWorkSourceMutation(
+    db,
+    [
+      {
+        args: [receiptAt, trackId],
+        sql: `update tracks
+              set spotify_anchor_attempted_at = ?,
+                  spotify_anchor_paid_state = 'held'
+              where track_id = ?
+                and spotify_uri is null
+                and spotify_anchor_paid_state is not 'pending'`,
       },
     ],
     [{ subjectId: trackId, subjectType: "track" }],
@@ -2403,7 +2431,9 @@ function inspectAnchorCommitRow(
       anchoredByProbe) &&
     (row.spotify_anchor_paid_admitted_at === plan.row.spotify_anchor_paid_admitted_at ||
       paidReplay) &&
-    (row.spotify_anchor_paid_state === plan.row.spotify_anchor_paid_state || paidReplay);
+    (row.spotify_anchor_paid_state === plan.row.spotify_anchor_paid_state ||
+      paidReplay ||
+      stampedReplay);
   if (!immutableMatches || !mutableMatches || (alreadyAnchored && !anchoredByProbe)) {
     throw new AnchorTrackError("already_anchored", "Anchor row changed after prepare");
   }
@@ -2473,6 +2503,38 @@ async function applyAnchorPhaseResult(
     }
   }
   return { anchored: false, isrcRecoveredByDeezer, source: null, verifiedBy: null };
+}
+
+async function holdWhenOnlyPaidQuestionRemains(
+  plan: AnchorPreparedPhase,
+  proof: AnchorProbeEvidence,
+  row: AnchorPhaseRow,
+  now: Date,
+  rungs: { fridayWindow: boolean; paidRungOpen: boolean; spotifySearchEnabled: boolean },
+): Promise<boolean> {
+  if (
+    !rungs.paidRungOpen ||
+    rungs.fridayWindow ||
+    row.spotify_anchor_attempted_at === plan.receiptAt ||
+    hasUnsettledAnchorPaidReceipt(
+      row.spotify_anchor_paid_admitted_at,
+      row.spotify_anchor_paid_state,
+      now,
+    )
+  ) {
+    return false;
+  }
+  const searchAnswered = plan.effectiveIsrc
+    ? Boolean(plan.row.spotify_isrc_asked_at) || proof.spotifyIsrcCleanMiss
+    : proof.spotifySearchDone && !proof.spotifyThrottled;
+  const freeAskAnswered = rungs.spotifySearchEnabled
+    ? searchAnswered
+    : proof.listenbrainzOutcome !== "yielded-on-breaker";
+  if (!freeAskAnswered) {
+    return false;
+  }
+  await holdAnchorForPaidRung(await getDb(), plan.trackId, plan.receiptAt);
+  return true;
 }
 
 async function missingAnchorPhaseResult(): Promise<AnchorResolveResult> {
@@ -2551,6 +2613,14 @@ export async function commitAnchorFreePhase(
     spotifySearchEnabled,
     spotifySearchSettled: proof.spotifySearchDone && !spotifyThrottled,
   });
+  const heldNow =
+    !allowPaid &&
+    !anchored &&
+    (await holdWhenOnlyPaidQuestionRemains(plan, proof, row, now, {
+      fridayWindow: gateReason === "friday_window",
+      paidRungOpen: apifyEnabled && admission.apifyBudgetRemaining > 0,
+      spotifySearchEnabled,
+    }));
   const paidResultToken =
     admission.apifyEligible && (apifyEnabled || state.paidReplay) && !anchored
       ? await signAnchorPhase({
@@ -2576,7 +2646,7 @@ export async function commitAnchorFreePhase(
     spotifySearchDone: proof.spotifySearchDone,
     spotifySearchEnabled,
     spotifyThrottled,
-    stamped: settled || park || state.stampedReplay,
+    stamped: settled || park || heldNow || state.stampedReplay,
     verifiedBy,
   };
 }

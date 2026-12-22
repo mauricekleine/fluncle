@@ -12,6 +12,10 @@ export async function isAnchorApifyEnabled(): Promise<boolean> {
   return (await getSetting(ANCHOR_APIFY_ENABLED_KEY)) !== "false";
 }
 
+const ANCHOR_PAID_HELD_SINCE_KEY = "anchor_paid_held_since";
+
+const ANCHOR_PAID_HOLD_RELEASE_ROWS = 25;
+
 export const ANCHOR_APIFY_DAILY_ROWS_KEY = "anchor_apify_daily_rows";
 
 export const ANCHOR_APIFY_SPEND_ACTION = "anchor_apify_rows";
@@ -37,7 +41,7 @@ export function hasUnsettledAnchorPaidReceipt(
   if (state === "pending") {
     return true;
   }
-  if (state === "settled") {
+  if (state === "settled" || state === "held") {
     return false;
   }
   if (state !== null && state !== undefined) {
@@ -210,6 +214,9 @@ export async function chargeAnchorApifyRowForTrack(
       return { budget: await getAnchorApifyBudget(now), charged: false, priorReceiptLive: false };
     }
     await transaction.commit();
+    await releaseHeldAnchorRows().catch((error: unknown) => {
+      logEvent("warn", "anchor.held-release-failed", { error, trackId });
+    });
     return { budget: budgetOf(dailyRows, count, now), charged: true, priorReceiptLive: false };
   } catch (error) {
     await transaction.rollback();
@@ -257,6 +264,51 @@ async function requeueOffWindowDeferrals(): Promise<number> {
   );
 
   return results.at(-1)?.rowsAffected ?? 0;
+}
+
+export async function recordAnchorPaidHold(heldAt: string): Promise<void> {
+  if (!(await getSetting(ANCHOR_PAID_HELD_SINCE_KEY))) {
+    await setSetting(ANCHOR_PAID_HELD_SINCE_KEY, heldAt);
+  }
+}
+
+async function releaseHeldAnchorRows(): Promise<number> {
+  if (!(await getSetting(ANCHOR_PAID_HELD_SINCE_KEY))) {
+    return 0;
+  }
+
+  const db = await getDb();
+  const held = `select track_id as subject_id
+          from tracks indexed by tracks_anchor_order_idx
+          where spotify_uri is null
+            and spotify_anchor_paid_state = 'held'
+            and spotify_anchor_attempted_at is not null
+            and spotify_anchor_terminal_error is null
+          order by has_isrc desc, has_embedding desc, nearest_finding_score desc, track_id desc
+          limit ?`;
+  const selection = { args: [ANCHOR_PAID_HOLD_RELEASE_ROWS], sql: held };
+  const results = await db.batch(
+    [
+      ...markDueWorkSourceMaintenanceFromSelectStatements("track", selection, {
+        producer: "anchor-apify-requeue",
+      }),
+      {
+        args: selection.args,
+        sql: `update tracks
+              set spotify_anchor_attempted_at = null,
+                  spotify_anchor_paid_state = 'settled'
+              where track_id in (select subject_id from (${held}))`,
+      },
+    ],
+    "write",
+  );
+  const released = results.at(-1)?.rowsAffected ?? 0;
+
+  if (released < ANCHOR_PAID_HOLD_RELEASE_ROWS) {
+    await deleteSetting(ANCHOR_PAID_HELD_SINCE_KEY);
+  }
+
+  return released;
 }
 
 export async function setAnchorApifyEnabled(enabled: boolean): Promise<number> {
