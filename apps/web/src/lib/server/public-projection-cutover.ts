@@ -10,6 +10,7 @@ import {
   parseHubAnchorLeafMeta,
 } from "./hub-page-anchors";
 import { getRequestScopedValue } from "./database-request-scope";
+import { logEvent } from "./log";
 import { upcomingAfterTodaySql } from "./release-day";
 import { publicTrackWhere } from "../../db/public-track-visibility";
 
@@ -417,7 +418,8 @@ export async function readQualifiedArtistIds(
       }
       return artistIds;
     }
-  } catch {
+  } catch (error) {
+    logEvent("warn", "artist-qualification.projection-read-failed", { error });
     sourceEpoch = await readArtistQualificationSourceEpoch(client);
   }
   return readLiveQualifiedArtistIds(client, liveQualifiedArtistsSql, sourceEpoch);

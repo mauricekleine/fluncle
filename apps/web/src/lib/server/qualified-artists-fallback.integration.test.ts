@@ -122,4 +122,28 @@ describe("the legacy qualified-artist fallback", () => {
     });
     expect(legacyScans).toBe(1);
   });
+
+  it("reports a failed projection read and still answers from the live union", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const qualified = await runWithDatabaseRequestScope(async () => {
+      const client = await getDb();
+      return readQualifiedArtistIds(
+        {
+          execute: async (statement) => {
+            const sql = typeof statement === "string" ? statement : statement.sql;
+            if (sql.includes("artist_qualification_qualified_idx")) {
+              throw new Error("projection unavailable");
+            }
+            return client.execute(statement);
+          },
+        },
+        QUALIFIED_ARTISTS_SQL,
+      );
+    });
+    const logged = JSON.stringify(warn.mock.calls);
+    warn.mockRestore();
+
+    expect(qualified).toEqual(["weighted"]);
+    expect(logged).toContain("artist-qualification.projection-read-failed");
+  });
 });
