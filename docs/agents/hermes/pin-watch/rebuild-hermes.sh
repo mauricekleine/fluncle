@@ -21,7 +21,7 @@ LOCK="${PINWATCH_LOCK:-/run/lock/fluncle-pin-watch.lock}"
 LAST_BUILD_FILE="${PINWATCH_LAST_BUILD_FILE:-/opt/fluncle-pin-watch/last-build-at}"
 REBUILD_INTERVAL_SECS=7200
 KEEP_IMAGES="${PINWATCH_KEEP_IMAGES:-2}"
-SWEEP_DRAIN_TIMEOUT="${PINWATCH_SWEEP_DRAIN_TIMEOUT:-300}"
+SWEEP_DRAIN_TIMEOUT="${PINWATCH_SWEEP_DRAIN_TIMEOUT:-1500}"
 
 RELEASE_STAGGER_SECS="${PINWATCH_RELEASE_STAGGER_SECS:-}"
 RELEASE_STAGGER_PER_TIMER_SECS=9
@@ -344,15 +344,20 @@ cleanup_runtime_smoke() {
 
 REBAKE_LOCK=""
 
+service_is_running() {
+	case "$(systemctl show "$1" -p ActiveState --value 2>/dev/null)" in
+	active | activating | reloading | deactivating) return 0 ;;
+	esac
+	return 1
+}
+
 # shellcheck disable=SC2329  # invoked indirectly from the EXIT trap set in quiesce_sweeps
 rearm_stalled_timer() {
 	local timer="$1" service="${1%.timer}.service" mono real
 	mono="$(systemctl show "$timer" -p NextElapseUSecMonotonic --value 2>/dev/null)"
 	real="$(systemctl show "$timer" -p NextElapseUSecRealtime --value 2>/dev/null)"
 	[ "$mono" = "infinity" ] && [ -z "$real" ] || return 1
-	case "$(systemctl show "$service" -p ActiveState --value 2>/dev/null)" in
-	active | activating | reloading | deactivating) return 1 ;;
-	esac
+	if service_is_running "$service"; then return 1; fi
 	systemctl start --no-block "$service" >/dev/null 2>&1 || return 1
 	log "re-armed ${timer} (restored with no next elapse; kicked ${service} once)"
 }
@@ -458,7 +463,7 @@ restore_sweep_timers() {
 }
 
 quiesce_sweeps() {
-	local t svc waited
+	local t svc waited=0
 
 	STOPPED_TIMERS=()
 	while IFS= read -r t; do
@@ -493,8 +498,7 @@ quiesce_sweeps() {
 
 	for t in "${STOPPED_TIMERS[@]}"; do
 		svc="${t%.timer}.service"
-		waited=0
-		while systemctl is-active --quiet "$svc"; do
+		while service_is_running "$svc"; do
 			if [ "$waited" -ge "$SWEEP_DRAIN_TIMEOUT" ]; then
 				log "drain timeout (${SWEEP_DRAIN_TIMEOUT}s): $svc still active — proceeding with the rebuild"
 				break
