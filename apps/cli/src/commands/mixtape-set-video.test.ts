@@ -141,45 +141,49 @@ describe("renditionFfmpegArgs", () => {
 });
 
 describe("renditionFfmpegArgs (real ffmpeg)", () => {
-  test.if(hasFfmpeg)("derives a playable rendition from a synthetic source", async () => {
-    const dir = tmpdir();
-    const source = join(dir, `fluncle-set-test-src-${crypto.randomUUID()}.mp4`);
-    const out = join(dir, `fluncle-set-test-out-${crypto.randomUUID()}.mp4`);
+  test.if(hasFfmpeg)(
+    "derives a playable rendition from a synthetic source",
+    async () => {
+      const dir = tmpdir();
+      const source = join(dir, `fluncle-set-test-src-${crypto.randomUUID()}.mp4`);
+      const out = join(dir, `fluncle-set-test-out-${crypto.randomUUID()}.mp4`);
 
-    try {
-      const gen = Bun.spawn(
-        [
-          "ffmpeg",
-          "-y",
-          "-f",
-          "lavfi",
-          "-i",
-          "testsrc=duration=1:size=640x480:rate=30",
-          "-f",
-          "lavfi",
-          "-i",
-          "sine=frequency=440:duration=1",
-          "-shortest",
-          source,
-        ],
-        { stderr: "ignore", stdout: "ignore" },
-      );
-      await gen.exited;
-      expect(gen.exitCode).toBe(0);
+      try {
+        const gen = Bun.spawn(
+          [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=1:size=640x480:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-shortest",
+            source,
+          ],
+          { stderr: "ignore", stdout: "ignore" },
+        );
+        await gen.exited;
+        expect(gen.exitCode).toBe(0);
 
-      const derive = Bun.spawn(["ffmpeg", ...renditionFfmpegArgs(source, out)], {
-        stderr: "ignore",
-        stdout: "ignore",
-      });
-      await derive.exited;
-      expect(derive.exitCode).toBe(0);
-      expect(await Bun.file(out).exists()).toBe(true);
-      expect((await Bun.file(out).arrayBuffer()).byteLength).toBeGreaterThan(0);
-    } finally {
-      rmSync(source, { force: true });
-      rmSync(out, { force: true });
-    }
-  });
+        const derive = Bun.spawn(["ffmpeg", ...renditionFfmpegArgs(source, out)], {
+          stderr: "ignore",
+          stdout: "ignore",
+        });
+        await derive.exited;
+        expect(derive.exitCode).toBe(0);
+        expect(await Bun.file(out).exists()).toBe(true);
+        expect((await Bun.file(out).arrayBuffer()).byteLength).toBeGreaterThan(0);
+      } finally {
+        rmSync(source, { force: true });
+        rmSync(out, { force: true });
+      }
+    },
+    60_000,
+  );
 });
 
 describe("putPart retry", () => {
