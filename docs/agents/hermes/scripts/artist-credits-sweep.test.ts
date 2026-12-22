@@ -118,7 +118,7 @@ describe("artist-credits-sweep's fluncleJson", () => {
 });
 
 describe("artist-credits-sweep's run outcome", () => {
-  function tick(): { exitCode: number; summary: Record<string, unknown> } {
+  function tick(): { exitCode: number | null; summary: Record<string, unknown> } {
     const result = Bun.spawnSync(
       [process.execPath, join(import.meta.dir, "artist-credits-sweep.ts")],
       {
