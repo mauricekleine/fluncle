@@ -13,7 +13,7 @@ export const subscribeNewsletter = oc
     method: "POST",
     operationId: "subscribeNewsletter",
     path: "/newsletter",
-    summary: "Board the newsletter",
+    summary: "Subscribe to the newsletter",
     tags: ["Newsletter"],
   })
   .input(NewsletterBodySchema)

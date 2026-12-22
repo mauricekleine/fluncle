@@ -24,7 +24,7 @@ export const submitTrack = oc
     method: "POST",
     operationId: "submitTrack",
     path: "/submissions",
-    summary: "Submit a finding for review",
+    summary: "Submit a track for review",
     tags: ["Submissions"],
   })
   .input(SubmissionBodySchema)
