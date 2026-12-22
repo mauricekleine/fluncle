@@ -8,6 +8,14 @@ export type RenderedSitemap = {
   xml: string;
 };
 
+export async function observeTrackPages(): Promise<void> {
+  const { getDb } = await import("./db");
+  const db = await getDb();
+
+  await db.execute(`insert or ignore into search_page_versions (kind, subject_id, fingerprint, changed_at)
+    select 'track', track_id, 'observed', '2026-06-01T00:00:00.000Z' from tracks`);
+}
+
 export async function collectTrackSitemapRows(): Promise<SitemapTrack[]> {
   const { collectSitemapBag } = await import("./sitemap-data");
   const bags = await Promise.all(
@@ -31,6 +39,7 @@ export async function renderSitemap(): Promise<RenderedSitemap> {
     throw new Error("the sitemap routes have no GET handler");
   }
 
+  await observeTrackPages();
   const indexXml = await (await indexHandlers.GET({})).text();
   const shards = [...indexXml.matchAll(/\/sitemap\/([a-z]+-\d+\.xml)</g)].map(
     (match) => match[1] ?? "",

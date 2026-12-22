@@ -194,11 +194,11 @@ The consumer half shipped in ONE PR because the rewrite alone is plan-neutral (a
 
 **5. Archive-track sitemap child: shard build time** · **watch item**
 `tier=design · tracks · T1`
-**STATUS: WATCH — re-measure when the crawl passes ~250k rows, or when `/sitemap/tracks-<n>.xml` stays `x-edge-cache: stale` across requests.**
+**STATUS: WATCH — re-measure when the submitted set passes ~100k tracks, or when `/sitemap/tracks-<n>.xml` stays `x-edge-cache: stale` across requests.**
 
-- loc: apps/web/src/lib/server/track-page.ts (`trackSitemapShardStatement`, `listTrackSitemapRows`)
-- shape: The `/track/<trackId>` sitemap child reads one of 16 fixed `track_id` ranges through `tracks_catalogue_active_track_id_idx` and applies the submission membership predicate as residuals, with no count, boundary read or offset. Artists, labels, albums, and logbook derive a numbered child's boundary from the current corpus through fixed-size indexed seeks on their existing slug or sector indexes. Findings retain their concatenated finding/mixtape order and galaxies retain their derived member-count order in memory because neither order has an existing serving index and this work adds no migration.
-- impact: LOW today — one shard examines a sixteenth of the active catalogue in about 8 s on hosted Turso, against the 30 s in which an edge refresh must finish.
+- loc: apps/web/src/lib/server/track-page.ts (`trackSitemapShardStatements`, `listTrackSitemapRows`)
+- shape: The `/track/<trackId>` sitemap child reads one of 16 fixed `track_id` ranges of `search_page_versions` as four parallel parts, looks each track up by primary key and applies the submission membership predicate, with no count, boundary read or offset. Artists, labels, albums, and logbook derive a numbered child's boundary from the current corpus through fixed-size indexed seeks on their existing slug or sector indexes. Findings retain their concatenated finding/mixtape order and galaxies retain their derived member-count order in memory because neither order has an existing serving index and this work adds no migration.
+- impact: LOW today — one shard looks up about 1,000 submitted tracks in 2.5 to 5 s when hosted Turso has none of the pages cached, against the 30 s in which an edge refresh must finish.
 - fix (when it matters): raise `SITEMAP_TRACK_SHARDS` and split each range on a second hex digit.
 
 **6. Artist-rule admin reads: the leading-wildcard typeahead + the whole-table rule fold** · **watch item, no change recommended yet**

@@ -506,48 +506,54 @@ export type TrackSitemapRow = {
   trackId: string;
 };
 
-type TrackSitemapSeek = { args: string[]; sql: string };
+export function trackSitemapWindowStatement(limit: number, afterTrackId?: string) {
+  const seek =
+    afterTrackId === undefined
+      ? { args: [""], sql: "tracks.track_id >= ?" }
+      : { args: [afterTrackId], sql: "tracks.track_id > ?" };
 
-function trackSitemapStatement(seek: TrackSitemapSeek, limit: number) {
   return {
     args: [...seek.args, limit],
-    sql: `select tracks.track_id, tracks.album_image_url, version.changed_at as lastmod,
-                 (select image_key from albums where albums.id = tracks.album_id) as album_image_key,
-                 (select image_state from albums where albums.id = tracks.album_id) as album_image_state,
-                 (select image_updated_at from albums where albums.id = tracks.album_id) as album_image_updated_at
+    sql: `select tracks.track_id
           from tracks
-          left join search_page_versions version on version.kind = 'track' and version.subject_id = tracks.track_id
           where ${seek.sql} and ${TRACK_SITEMAP_WHERE}
           order by tracks.track_id
           limit ?`,
   };
 }
 
-export function trackSitemapWindowStatement(limit: number, afterTrackId?: string) {
-  return trackSitemapStatement(
-    afterTrackId === undefined
-      ? { args: [""], sql: "tracks.track_id >= ?" }
-      : { args: [afterTrackId], sql: "tracks.track_id > ?" },
-    limit,
-  );
+const SHARD_PART_STARTS = ["", "4", "8", "c"];
+
+function trackSitemapPartStarts(page: number): string[] {
+  const digit = (page - 1).toString(16);
+
+  return SHARD_PART_STARTS.map((part) => (page === 1 && part === "" ? "" : `mb_${digit}${part}`));
 }
 
-function trackSitemapShardStart(page: number): string {
-  return page === 1 ? "" : `mb_${(page - 1).toString(16)}`;
-}
+export function trackSitemapShardStatements(page: number) {
+  const starts = trackSitemapPartStarts(page);
+  const bounds = page === SITEMAP_TRACK_SHARDS ? starts : [...starts, `mb_${page.toString(16)}`];
 
-export function trackSitemapShardStatement(page: number) {
-  const start = trackSitemapShardStart(page);
+  return starts.map((start, index) => {
+    const end = bounds[index + 1];
+    const range =
+      end === undefined
+        ? { args: [start], sql: "version.subject_id >= ?" }
+        : { args: [start, end], sql: "version.subject_id >= ? and version.subject_id < ?" };
 
-  return trackSitemapStatement(
-    page === SITEMAP_TRACK_SHARDS
-      ? { args: [start], sql: "tracks.track_id >= ?" }
-      : {
-          args: [start, trackSitemapShardStart(page + 1)],
-          sql: "tracks.track_id >= ? and tracks.track_id < ?",
-        },
-    SITEMAP_MAX_URLS,
-  );
+    return {
+      args: [...range.args, Math.floor(SITEMAP_MAX_URLS / starts.length)],
+      sql: `select tracks.track_id, tracks.album_image_url, version.changed_at as lastmod,
+                   (select image_key from albums where albums.id = tracks.album_id) as album_image_key,
+                   (select image_state from albums where albums.id = tracks.album_id) as album_image_state,
+                   (select image_updated_at from albums where albums.id = tracks.album_id) as album_image_updated_at
+            from search_page_versions version
+            cross join tracks indexed by sqlite_autoindex_tracks_1 on tracks.track_id = version.subject_id
+            where version.kind = 'track' and ${range.sql} and ${TRACK_SITEMAP_WHERE}
+            order by version.subject_id
+            limit ?`,
+    };
+  });
 }
 
 export async function listTrackSitemapRows(page: number): Promise<TrackSitemapRow[]> {
@@ -556,23 +562,25 @@ export async function listTrackSitemapRows(page: number): Promise<TrackSitemapRo
   }
 
   const db = await getDb();
-  const result = await db.execute(trackSitemapShardStatement(page));
+  const parts = await Promise.all(
+    trackSitemapShardStatements(page).map((statement) => db.execute(statement)),
+  );
 
   return typedRows<{
     album_image_key: string | null;
     album_image_state: string | null;
     album_image_updated_at: string | null;
     album_image_url: string | null;
-    lastmod: string | null;
+    lastmod: string;
     track_id: string;
-  }>(result.rows).map((row) => ({
+  }>(parts.flatMap((part) => part.rows)).map((row) => ({
     imageLoc: bestAlbumCoverUrl({
       imageKey: row.album_image_key,
       imageState: row.album_image_state,
       imageUpdatedAt: row.album_image_updated_at,
       spotifyUrl: row.album_image_url,
     }),
-    lastmod: row.lastmod ?? undefined,
+    lastmod: row.lastmod,
     trackId: row.track_id,
   }));
 }
