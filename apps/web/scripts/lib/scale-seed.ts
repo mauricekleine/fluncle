@@ -30,10 +30,9 @@ const PLATFORMS = [
 
 const SOCIAL_SOURCES = ["musicbrainz", "firecrawl", "operator"];
 
-const EMBEDDING_BLOB = new Uint8Array(1024 * 4);
-for (let byte = 0; byte < EMBEDDING_BLOB.length; byte += 1) {
-  EMBEDDING_BLOB[byte] = (byte * 31 + 7) % 251;
-}
+const EMBEDDING_BLOB = new Uint8Array(
+  Float32Array.from({ length: 1024 }, (_, index) => Math.sin(index + 1)).buffer,
+);
 
 type SeedValue = null | number | string | Uint8Array;
 type SeedStatement = { args: SeedValue[]; sql: string };

@@ -1,47 +1,39 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { type Client, type InStatement } from "@libsql/client";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { type Client } from "@libsql/client";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createIntegrationDb } from "./integration-db";
-import { hotPagePlanRegistry } from "../../../scripts/db-performance/hot-page-plans";
+import { hotPageReads } from "../../../scripts/db-performance/hot-page-plans";
 import { applyHotPageStatistics } from "../../../scripts/db-performance/hot-page-statistics";
-import { analyzeExplainPlan } from "../../../scripts/db-performance/plan";
 import {
-  type PerformanceContract,
-  type PerformanceStatement,
-  runPerformanceContracts,
-} from "../../../scripts/db-performance/registry";
-
-const captured: PerformanceStatement[] = [];
-vi.mock("./db", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./db")>();
-  return {
-    ...actual,
-    getDb: () =>
-      Promise.resolve({
-        execute: async (statement: InStatement) => {
-          if (typeof statement === "string" || !Array.isArray(statement.args)) {
-            throw new Error("hot page capture requires positional bound SQL");
-          }
-          captured.push({ args: statement.args, sql: statement.sql });
-          return { rows: [] };
-        },
-      }),
-  };
-});
+  capturePlanContracts,
+  explainPlanContract,
+  type PlanContract,
+  planViolations,
+} from "../../../scripts/db-performance/plan";
 
 let db: Client;
-let contracts: PerformanceContract[];
+let contracts: PlanContract[];
 beforeAll(async () => {
   db = await createIntegrationDb();
-  const registry = await hotPagePlanRegistry(async (read) => {
-    captured.length = 0;
-    await read();
-    return [...captured];
-  });
-  contracts = registry.list();
+  contracts = await capturePlanContracts(hotPageReads);
 });
 afterAll(() => db?.close());
+
+function artistBandContract(): PlanContract {
+  const contract = contracts.find((c) => c.id === "track.artist-band.exclude-record.1");
+  if (!contract) {
+    throw new Error("artist band plan contract missing");
+  }
+  return contract;
+}
+
+function withArtistBandIndex(replacement: string): PlanContract {
+  const contract = artistBandContract();
+  const sql = contract.statement.sql.replace(/indexed by sqlite_autoindex_tracks_1/i, replacement);
+  expect(sql).not.toBe(contract.statement.sql);
+  return { ...contract, statement: { ...contract.statement, sql } };
+}
 
 for (const statistics of ["absent", "representative"] as const) {
   describe(`hot public page plans with ${statistics} statistics`, () => {
@@ -55,37 +47,17 @@ for (const statistics of ["absent", "representative"] as const) {
         "SELECT name FROM sqlite_master WHERE name = 'sqlite_stat1'",
       );
       expect(statisticsTable.rows.length).toBe(statistics === "absent" ? 0 : 1);
-      const report = await runPerformanceContracts({ client: db, contracts, profile: "1x" });
-      expect(
-        report.contracts.flatMap(
-          (c) => c.plan?.violations.map((v) => `${c.contractId}: ${v}`) ?? [],
-        ),
-      ).toEqual([]);
-      expect(report.passed).toBe(true);
+      expect(await planViolations(db, contracts)).toEqual([]);
     });
     it("rejects the artist-band catalogue-range search under competing statistics", async () => {
-      const contract = contracts.find(
-        (c) => c.id === "hot-page.track.artist-band.exclude-record.1",
+      const analysis = await explainPlanContract(
+        db,
+        withArtistBandIndex("indexed by tracks_sitemap_indexable_cover_idx"),
       );
-      if (!contract?.plan) {
-        throw new Error("artist band plan contract missing");
-      }
-      const statement = contract.plan.statement;
-      const result = await db.execute({
-        ...statement,
-        sql: `EXPLAIN QUERY PLAN ${statement.sql.replace(/indexed by sqlite_autoindex_tracks_1/i, "indexed by tracks_sitemap_indexable_cover_idx")}`,
-      });
-      const details = result.rows.map((r) => {
-        if (typeof r.detail !== "string") {
-          throw new Error("EXPLAIN row has no detail");
-        }
-        return r.detail;
-      });
-      const analysis = analyzeExplainPlan(details, contract.plan.policy);
       expect(analysis.violations).toContainEqual(
         expect.stringContaining("forbidden access path for tracks:"),
       );
-      expect(details).toContainEqual(
+      expect(analysis.details).toContainEqual(
         expect.stringMatching(
           /SEARCH tracks USING COVERING INDEX tracks_sitemap_indexable_cover_idx \(duplicate_of_track_id=\? AND dismissed_at=\?\)/i,
         ),
@@ -95,27 +67,10 @@ for (const statistics of ["absent", "representative"] as const) {
 }
 
 it("catches the unpinned artist band with the track-id-extended sitemap index", async () => {
-  const contract = contracts.find((c) => c.id === "hot-page.track.artist-band.exclude-record.1");
-  if (!contract?.plan) {
-    throw new Error("artist band plan contract missing");
-  }
-  const statement = contract.plan.statement;
-  const unpinned = {
-    ...statement,
-    sql: statement.sql.replace(/indexed by sqlite_autoindex_tracks_1/i, ""),
-  };
   const scratch = await createIntegrationDb();
   try {
-    const report = await runPerformanceContracts({
-      client: scratch,
-      contracts: [{ ...contract, plan: { ...contract.plan, statement: unpinned } }],
-      profile: "1x",
-    });
-    expect(report.passed).toBe(false);
-    const details = report.contracts[0]?.plan?.details ?? [];
-    expect(analyzeExplainPlan(details, contract.plan.policy).violations).toContainEqual(
-      expect.stringContaining("forbidden access path for tracks:"),
-    );
+    const { details, violations } = await explainPlanContract(scratch, withArtistBandIndex(""));
+    expect(violations).toContainEqual(expect.stringContaining("forbidden access path for tracks:"));
     expect(details).toContainEqual(
       expect.stringMatching(
         /tracks_sitemap_indexable_cover_idx \(duplicate_of_track_id=\? AND dismissed_at=\?\)/i,

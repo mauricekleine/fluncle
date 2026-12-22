@@ -285,7 +285,7 @@ export async function readTrackDestination(trackId: string): Promise<TrackPageRo
   };
 }
 
-export const SONIC_NEIGHBOUR_LIMIT = 8;
+const SONIC_NEIGHBOUR_LIMIT = 8;
 
 type NeighbourRow = {
   album_image_key: string | null;

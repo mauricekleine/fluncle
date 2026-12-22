@@ -1,6 +1,5 @@
 {
   "schemaVersion": 1,
-  "integrationBase": "f0b368203d42a3b92d5b5025c8064e27baa9f632",
   "evidence": "read-only production cardinality audit",
   "databaseSizeMb": 945,
   "inventory": {

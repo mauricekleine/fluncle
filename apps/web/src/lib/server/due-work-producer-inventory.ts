@@ -269,17 +269,6 @@ export const DUE_WORK_PRODUCER_INVENTORY = [
   },
 ] as const satisfies readonly DueWorkProducerInventoryEntry[];
 
-const anchorWorklistFixtureWriter = {
-  disposition: "test-fixture",
-  file: "scripts/db-performance/anchor-worklist.ts",
-  rationale: "Copies synthetic rows into migration-defined tables inside the benchmark fixture.",
-  sites: [
-    "scripts/db-performance/anchor-worklist.ts:insert:labels:f8d4304d",
-    "scripts/db-performance/anchor-worklist.ts:insert:tracks:5efa9412",
-    "scripts/db-performance/anchor-worklist.ts:insert:findings:ed2d5fc4",
-  ],
-} as const;
-
 export const DUE_WORK_REVIEWED_NONPRODUCER_WRITERS = [
   {
     disposition: "non-eligibility",
@@ -654,7 +643,6 @@ export const DUE_WORK_REVIEWED_NONPRODUCER_WRITERS = [
       "scripts/bench-tracks-hub.ts:insert:artists:20a31d2b",
     ],
   },
-  anchorWorklistFixtureWriter,
   {
     disposition: "test-fixture",
     file: "scripts/db-performance/artifact-transactions.ts",
@@ -931,7 +919,6 @@ export const GOAL_D_REVIEWED_NONPROJECTION_WRITERS = [
       "scripts/bench-frontier-novelty.ts:insert:findings:354cf5e9",
     ],
   },
-  anchorWorklistFixtureWriter,
   {
     disposition: "test-fixture",
     file: "scripts/db-performance/artifact-transactions.ts",
