@@ -599,6 +599,45 @@ describe("release-link anchor rung", () => {
     }
   });
 
+  it.each([1, 60, 250])("seeks siblings by recording ID across %i recordings", async (count) => {
+    const { resolveAnchorReleaseLink } = await import("./anchor");
+    await seed("mb_rec-1", "rec-1", "Weightless", 261_901);
+    mbFetch.mockImplementation(async (path: string) => ({
+      data: path.startsWith("/recording/")
+        ? { releases: [{ id: "release-1" }] }
+        : {
+            media: [
+              {
+                tracks: Array.from({ length: count }, (_, index) => ({
+                  recording: { id: `rec-${index + 1}` },
+                })),
+              },
+            ],
+            relations: [{ url: { resource: `https://open.spotify.com/album/${albumId}` } }],
+          },
+      rateLimited: false,
+    }));
+    const execute = vi.spyOn(db, "execute");
+    await resolveAnchorReleaseLink("mb_rec-1");
+    const read = execute.mock.calls
+      .map(([statement]) => statement as InStatement)
+      .find(
+        (statement) =>
+          typeof statement !== "string" && statement.sql.includes("t.mb_recording_id in ("),
+      );
+    execute.mockRestore();
+    if (!read || typeof read === "string") {
+      throw new Error("sibling read did not run");
+    }
+    const plan = await db.execute({
+      args: read.args ?? [],
+      sql: `explain query plan ${read.sql}`,
+    });
+    expect(plan.rows[0]?.detail).toBe(
+      "SEARCH t USING INDEX tracks_mb_recording_id_idx (mb_recording_id=?)",
+    );
+  });
+
   it("re-checks sibling eligibility at commit time", async () => {
     vi.stubEnv("ADMIN_SESSION_SECRET", "release-phase-secret");
     const { commitAnchorReleaseLink, probeAnchorReleaseLink, signAnchorReleaseProbe } =

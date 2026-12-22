@@ -36,6 +36,7 @@ RUN_EVENT_PATH='/api/v1/admin/telemetry/runs'
 
 RUN_EVENT_TIMEOUT_SECS="${RUN_EVENT_TIMEOUT_SECS:-5}"
 RUN_EVENT_FAILURE_REASON=""
+_RUN_EVENT_RELEASE_FILE="$(dirname -- "${BASH_SOURCE[0]}")/../.hermes-baked-fp"
 
 _run_event_json_string() {
 	local s="${1:0:4000}"
@@ -52,12 +53,18 @@ _run_event_post() {
 		-X POST -H 'Content-Type: application/json' \
 		--config - <<<"$(curl_config header "Authorization: Bearer ${token}")" \
 		--data-binary "$body" "${base}${RUN_EVENT_PATH}" 2>/dev/null)" || result=$?
-	if [ "$result" -eq 0 ] && [[ "$status" == 2?? ]]; then
-		return 0
-	fi
-	if [[ "$status" == 4?? ]]; then
-		RUN_EVENT_FAILURE_REASON="http-${status}"
-		return 2
+	if [ "$result" -eq 0 ]; then
+		case "$status" in
+			2??) return 0 ;;
+			401 | 403 | 408 | 429)
+				RUN_EVENT_FAILURE_REASON="http-${status}"
+				return 3
+				;;
+			4??)
+				RUN_EVENT_FAILURE_REASON="http-${status}"
+				return 2
+				;;
+		esac
 	fi
 	RUN_EVENT_FAILURE_REASON="post-failed"
 	return 1
@@ -77,6 +84,7 @@ _run_event_spool() (
 )
 
 _run_event_replay() (
+	umask 077
 	local spool="$1" file count=0
 	[ -d "$spool" ] || return 0
 	exec 9>"${spool}/.lock"
@@ -88,14 +96,20 @@ _run_event_replay() (
 		if _run_event_post "$(cat "$file")"; then
 			rm -f -- "$file"
 		else
-			break
+			case "$RUN_EVENT_FAILURE_REASON" in
+				http-400 | http-413 | http-422)
+					rm -f -- "$file" || break
+					printf 'run ledger: discarded spool file %s (%s)\n' "${file##*/}" "$RUN_EVENT_FAILURE_REASON" >&2
+					;;
+				*) break ;;
+			esac
 		fi
 	done
 )
 
 record_run_event() {
 	local unit="$1" started_at="$2" ended_at="$3" exit_code="$4" summary_raw="$5"
-	local base token body spool result=0
+	local base token body spool release release_field="" result=0
 	RUN_EVENT_FAILURE_REASON=""
 
 	base="${FLUNCLE_API_BASE_URL-https://www.fluncle.com}"
@@ -116,19 +130,24 @@ record_run_event() {
 	spool="$(dirname -- "${HOME:-/opt/data/home}")/cron/run-event-spool"
 	_run_event_replay "$spool"
 	case "$exit_code" in '' | *[!0-9]*) exit_code=0 ;; esac
-	body="$(printf '{"unit":"%s","started_at":"%s","ended_at":"%s","exit_code":%s,"summary_raw":"%s"}' \
+	if [ -r "$_RUN_EVENT_RELEASE_FILE" ] && release="$(cat -- "$_RUN_EVENT_RELEASE_FILE" 2>/dev/null)" &&
+		[[ "$release" =~ ^[0-9a-f]{64}$ ]]; then
+		release_field=",\"release\":\"$release\""
+	fi
+	body="$(printf '{"unit":"%s","started_at":"%s","ended_at":"%s","exit_code":%s,"summary_raw":"%s"%s}' \
 		"$(_run_event_json_string "$unit")" \
 		"$(_run_event_json_string "$started_at")" \
 		"$(_run_event_json_string "$ended_at")" \
 		"$exit_code" \
-		"$(_run_event_json_string "$summary_raw")")"
+		"$(_run_event_json_string "$summary_raw")" \
+		"$release_field")"
 	_run_event_post "$body" || result=$?
 	if [ "$result" -eq 1 ]; then
 		sleep 1
 		result=0
 		_run_event_post "$body" || result=$?
 	fi
-	if [ "$result" -eq 1 ]; then
+	if [ "$result" -eq 1 ] || [ "$result" -eq 3 ]; then
 		_run_event_spool "$spool" "$body" || RUN_EVENT_FAILURE_REASON="post-failed-spool-failed"
 	fi
 	[ "$result" -eq 0 ]
