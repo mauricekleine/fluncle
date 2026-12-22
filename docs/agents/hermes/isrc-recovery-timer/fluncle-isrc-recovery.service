@@ -18,7 +18,7 @@ Type=oneshot
 # admission for minutes of third-party waiting. It opens bounded phase leases itself — one claim
 # window for the worklist, then settle windows for the resolver verdicts — and every search runs
 # between those phase processes with no lease at all (docs/database-performance.md).
-ExecStart=/usr/bin/docker exec -e DATABASE_ADMISSION_FAIL_CLOSED=true -e DATABASE_ADMISSION_POLL_SECS=2 -u hermes -e HOME=/opt/data/home -e FLUNCLE_ISRC_RECOVERY_BATCH=100 hermes bash /opt/hermes-scripts/isrc-recovery-sweep.sh
+ExecStart=/usr/bin/docker exec -e DATABASE_ADMISSION_POLL_SECS=2 -u hermes -e HOME=/opt/data/home -e FLUNCLE_ISRC_RECOVERY_BATCH=100 hermes bash /opt/hermes-scripts/isrc-recovery-sweep.sh
 # This ceiling is a BACKSTOP, not the tick's bound: the sweep's own wall budget stops its settle
 # well before this, so a tick that spends its time queueing for a congested lane still writes a
 # summary instead of being killed silently. The headroom covers the paced 100-row batch, its

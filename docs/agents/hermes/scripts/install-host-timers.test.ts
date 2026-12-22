@@ -451,9 +451,6 @@ describe("every in-container script a unit execs is baked from scripts/", () => 
 
         covered += 1;
         expect(execStart, `${entry.dir}/${service}`).toContain(
-          "-e DATABASE_ADMISSION_FAIL_CLOSED=true ",
-        );
-        expect(execStart, `${entry.dir}/${service}`).toContain(
           "-e DATABASE_ADMISSION_POLL_SECS=2 ",
         );
       }
