@@ -2408,6 +2408,8 @@ export function settleCollectedCommits(
   phase: typeof admittedPhase = admittedPhase,
 
   timing?: number[],
+
+  onFailure?: (error: unknown) => void,
 ): Map<string, ProgressDisposition> {
   const dispositions = new Map<string, ProgressDisposition>();
 
@@ -2422,17 +2424,24 @@ export function settleCollectedCommits(
     rmSync(`${path}.result`, { force: true });
 
     let response: unknown;
-    if (phase("commit-batch", path) === "yielded") {
-      response = undefined;
-    } else {
-      try {
-        response = JSON.parse(readFileSync(`${path}.result`, "utf8"));
-      } catch {
-        response = undefined;
+    try {
+      if (phase("commit-batch", path) !== "yielded") {
+        try {
+          response = JSON.parse(readFileSync(`${path}.result`, "utf8"));
+        } catch {
+          response = undefined;
+        }
       }
+    } catch (error) {
+      if (onFailure === undefined) {
+        throw error;
+      }
+      onFailure(error);
+      break;
+    } finally {
+      rmSync(path, { force: true });
+      rmSync(`${path}.result`, { force: true });
     }
-    rmSync(path, { force: true });
-    rmSync(`${path}.result`, { force: true });
 
     const receipts =
       isRecord(response) && Array.isArray(response.receipts) ? response.receipts : undefined;
@@ -4180,12 +4189,15 @@ function captureRunVerdict(
   blind: CaptureBlindVerdict | null,
   wall?: ProxyWall,
   admission?: CatalogueCaptureAdmission,
+  commitFailure?: string,
 ): Record<string, unknown> {
-  const verdict = wall?.kind ?? blind;
+  const verdict =
+    wall?.kind ?? blind ?? (commitFailure === undefined ? null : "capture_commit_failed");
   const closedReason = admission?.closedReason;
   const reason = verdict ?? (closedReason ? "capture_budget_closed" : undefined);
   return {
     ...(closedReason ? { captureBudgetClosedReason: closedReason } : {}),
+    ...(commitFailure === undefined ? {} : { error: commitFailure }),
     errors: verdict === null ? 0 : 1,
     ok: verdict === null,
     ...(wall ? { proxyStatus: wall.proxyStatus } : {}),
@@ -4198,6 +4210,7 @@ export function buildCaptureSummary(options: {
   batch: number;
   botChallenges: number;
   botChallengesUncleared: number;
+  commitFailure?: string;
   counts: CaptureCounts;
 
   itemTiming?: readonly number[];
@@ -4240,7 +4253,7 @@ export function buildCaptureSummary(options: {
     done: counts.done,
     elapsedMs: options.elapsedMs,
 
-    ...captureRunVerdict(blind, options.proxyWall, options.catalogueCapture),
+    ...captureRunVerdict(blind, options.proxyWall, options.catalogueCapture, options.commitFailure),
     failed: counts.failed,
     failureRecordingFailures: failures.failureRecording,
     ...timing,
@@ -4584,8 +4597,18 @@ async function main(): Promise<void> {
     activeCommitCollector = undefined;
   }
 
+  let commitFailure: string | undefined;
   if (collected.length > 0 && commitWidth !== undefined) {
-    const dispositions = settleCollectedCommits(collected, commitWidth, admittedPhase, itemTiming);
+    const dispositions = settleCollectedCommits(
+      collected,
+      commitWidth,
+      admittedPhase,
+      itemTiming,
+      (error) => {
+        commitFailure = error instanceof Error ? error.message : String(error);
+        log(`capture commit batch failed: ${commitFailure}`);
+      },
+    );
     for (const row of deferredRows) {
       countOutcome(resolveDeferredOutcome(row.outcome, dispositions.get(row.trackId)), row.trackId);
     }
@@ -4643,6 +4666,7 @@ async function main(): Promise<void> {
     botChallenges: botChallenges.total,
     botChallengesUncleared: botChallenges.uncleared,
     catalogueCapture: catalogueCapture.value,
+    commitFailure,
     counts,
     elapsedMs: Date.now() - started,
     failures,

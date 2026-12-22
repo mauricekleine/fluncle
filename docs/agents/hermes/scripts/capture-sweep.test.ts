@@ -3558,6 +3558,73 @@ describe("the batched capture commit", () => {
     expect(calls).toEqual(["commit-batch", "commit-batch"]);
   });
 
+  test("a failed chunk keeps the chunks already settled and stops sending more", () => {
+    const rows = ["a", "b", "c"].map((id) => collected(`track-${id}`, "done"));
+    for (const row of rows) {
+      writeFileSync(row.path, "journal");
+    }
+    let calls = 0;
+    const failures: unknown[] = [];
+    const phase = (_action: string, statePath: string): "completed" => {
+      calls += 1;
+      if (calls === 2) {
+        throw new Error("database admission phase exited 1: The operation timed out.");
+      }
+      const body = JSON.parse(readFileSync(statePath, "utf8")) as { items: { trackId: string }[] };
+      writeFileSync(
+        `${statePath}.result`,
+        JSON.stringify({
+          ok: true,
+          receipts: body.items.map((item) => ({
+            outcome: "committed",
+            replayed: false,
+            result: { applied: true, kind: "capture", outcome: "done" },
+            trackId: item.trackId,
+          })),
+        }),
+      );
+      return "completed";
+    };
+
+    const dispositions = settleCollectedCommits(rows, 1, phase as never, undefined, (error) =>
+      failures.push(error),
+    );
+
+    expect(calls).toBe(2);
+    expect(failures).toHaveLength(1);
+    expect(
+      rows.map((row) =>
+        resolveDeferredOutcome("deferred:done", dispositions.get(row.request.trackId)),
+      ),
+    ).toEqual(["done", "pending", "pending"]);
+    expect(rows.map((row) => existsSync(row.path))).toEqual([false, true, true]);
+    expect(readdirSync(batchDirectory).filter((name) => name.includes("commit-batch"))).toEqual([]);
+  });
+
+  test("a failed chunk is a failed run that still reports its counters", () => {
+    expect(
+      buildCaptureSummary({
+        batch: 3,
+        botChallenges: 0,
+        botChallengesUncleared: 0,
+        commitFailure: "database admission phase exited 1: The operation timed out.",
+        counts: { done: 1, failed: 0, pending: 2, skipped: 0, unmatched: 0 },
+        elapsedMs: 1,
+        provenance: { failed: 0, found: 0, none: 0 },
+        reverdict: { asked: 0, failed: 0 },
+        writes: { confirmed: 1, failed: 0, pending: 2 },
+      }),
+    ).toMatchObject({
+      capturePending: 2,
+      checked: 3,
+      error: "database admission phase exited 1: The operation timed out.",
+      errors: 1,
+      ok: false,
+      produced: 1,
+      reason: "capture_commit_failed",
+    });
+  });
+
   test("reads a yielded phase as pending for every row it held", () => {
     const rows = [collected("track-a", "done"), collected("track-b", "done")];
 
