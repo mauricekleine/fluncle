@@ -397,7 +397,7 @@ export const subscribeNewsletterSpec = defineSpec({
     "Subscribe an email address to Fluncle's newsletter. Fresh bangers, every Friday, from Fluncle.",
   effect: "write",
   input: z.object({
-    email: z.email().describe("The email address boarding the mothership."),
+    email: z.email().describe("The email address to subscribe."),
   }),
   name: "subscribe_newsletter",
   project: { chat: "acknowledgement", mcp: "acknowledgement", webmcp: "acknowledgement" },

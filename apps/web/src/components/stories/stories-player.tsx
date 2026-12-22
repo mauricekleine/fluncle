@@ -395,7 +395,7 @@ export function StoriesPlayer({
       </div>
 
       <p aria-live="polite" className="sr-only">
-        {`Story ${index + 1} of ${tracks.length}: ${track.artists.join(", ")} - ${track.title}`}
+        {`Story ${index + 1} of ${tracks.length}: ${track.artists.join(", ")} — ${track.title}`}
       </p>
     </section>
   );
