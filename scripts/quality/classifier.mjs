@@ -59,6 +59,23 @@ const WEB_HERMES_MODULES = new Set(
     "pipeline-watch-evaluate.ts",
   ].map((name) => `docs/agents/hermes/scripts/${name}`),
 );
+const SCRIPT_CONTRACT_DIRECTORIES = [
+  "apps/cli",
+  "apps/web",
+  "packages/contracts",
+  "packages/media",
+  "packages/registry",
+];
+const HOST_AUTOMATION_DIRECTORIES = [
+  "apps/sonar/deploy",
+  "apps/ssh/deploy",
+  "apps/ssh/watchdog",
+  "docs/agents/hermes",
+];
+const DOCUMENT_CONTRACT_PACKAGES = new Map([
+  ["docs/naming-conventions.md", "@fluncle/cli"],
+  ["docs/surfaces-doctrine.md", "@fluncle/registry"],
+]);
 
 function normalizePath(path) {
   return path.replaceAll("\\", "/").replace(/^\.\//, "");
@@ -187,6 +204,20 @@ function isStandaloneScript(path) {
   );
 }
 
+function isHostAutomation(path) {
+  return (
+    !path.endsWith(".md") &&
+    HOST_AUTOMATION_DIRECTORIES.some((directory) => isWithin(path, directory))
+  );
+}
+
+function selectsScriptContracts(path) {
+  return (
+    isHostAutomation(path) ||
+    SCRIPT_CONTRACT_DIRECTORIES.some((directory) => isWithin(path, directory))
+  );
+}
+
 function selectsPythonTests(path) {
   return (
     (path.endsWith(".py") && PYTHON_DIRECTORIES.some((directory) => isWithin(path, directory))) ||
@@ -237,6 +268,10 @@ function classifyPath(
       changedPackageNames.add("@fluncle/tooling");
     }
     matched = true;
+  }
+
+  if (selectsScriptContracts(path)) {
+    lanes.scripts = true;
   }
 
   if (WEB_HERMES_MODULES.has(path)) {
@@ -360,6 +395,17 @@ export function classifyPaths(paths, options = {}) {
 
   if (selectedPackages.has("@fluncle/web")) {
     lanes.e2e = true;
+  }
+
+  if (changedFiles.some(isHostAutomation)) {
+    selectedPackages.add("@fluncle/web");
+  }
+
+  for (const path of changedFiles) {
+    const packageName = DOCUMENT_CONTRACT_PACKAGES.get(path);
+    if (packageName) {
+      selectedPackages.add(packageName);
+    }
   }
 
   if (changedFiles.length === 0 && !full && options.emptyChangeSet === "pass") {
