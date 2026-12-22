@@ -8,7 +8,7 @@ vi.mock("./db", () => ({
   typedRows: <T extends object>(rows: T[]) => rows,
 }));
 
-import { ENRICH_STALE_PROCESSING_MS, listTracks } from "./tracks";
+import { ENRICH_STALE_PROCESSING_MS, FINDINGS_FROM, listTracks } from "./tracks";
 
 type StoredTrack = {
   added_at: string;
@@ -149,7 +149,7 @@ describe('listTracks status: "queue" (the self-healing filter)', () => {
     await listTracks({ limit: 50, order: "desc", status: "queue" });
 
     const listCall = execute.mock.calls.find((c) =>
-      (c[0] as { sql: string }).sql.includes("from findings join tracks"),
+      (c[0] as { sql: string }).sql.includes(`from ${FINDINGS_FROM}`),
     )?.[0] as { args: unknown[]; sql: string };
 
     expect(listCall.sql).toContain("enrichment_status");
@@ -164,7 +164,7 @@ describe('listTracks status: "queue" (the self-healing filter)', () => {
 describe("listTracks hasContext / hasObservation filters (the observation queues)", () => {
   function lastListSql(): string {
     const listCall = execute.mock.calls.find((c) =>
-      (c[0] as { sql: string }).sql.includes("from findings join tracks"),
+      (c[0] as { sql: string }).sql.includes(`from ${FINDINGS_FROM}`),
     )?.[0] as { sql: string };
 
     return listCall.sql;
