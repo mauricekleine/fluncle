@@ -12,6 +12,8 @@ The wrapper sets absolute `bun` and `fluncle` paths because a host timer can sta
 
 **The round** runs only when the gate fires. It reads the operator's live boundary (enabled and disabled label names, the global artist rules), slices the worklist into batches, and runs one `claude -p` per batch under bounded concurrency. Each batch reads the skill’s [worker rulings reference](../../../../packages/skills/fluncle-label-triage/references/worker-rulings.md) for its DSP oracle ladder, 15 % census rule and four standing rulings, collects evidence with one batch `--out`/`--manifest` command, reads the text summaries and live calibration, and returns structured verdicts for the labels whose collection completed. Missing collection stays in the carry for the next natural round. The script — never the model — records each verdict with `fluncle admin labels triage` under one round id.
 
+Calibration uses the agent token to read `GET /api/v1/admin/labels?seedState=enabled&view=names`, the matching disabled view, and the global artist rules over HTTP. Each read gets one retry on a timeout or HTTP 5xx before the round fails closed. The label views select and return only names.
+
 The split is the whole design. **Every agent-bearing cron in this repo has had a silent outage** — a Claude token six days dead while the sweep reported green, a pinned binary rotting for thirteen days the same way. So the gate that runs every day spends nothing, the model runs only when there is work, and a round that produced nothing is loud.
 
 ## What it cannot do
@@ -79,7 +81,7 @@ Nothing auto-enables. Enable it only after the pre-flight below.
 
 ## Deploy (on rave-02, one time — operator-gated)
 
-The image must carry `fluncle` ≥ 0.265.0 (the evidence and triage commands); pin-watch rebakes it from `main`. A full [`../install-host-timers.sh`](../install-host-timers.sh) run enables every timer it discovers, this one included, so install just this pair with `--refresh-unit` (it installs and reloads, and activates nothing):
+Deploy the Worker projection first for the reduced calibration payload, then let pin-watch rebake the sweep from `main`. An older sweep can still read the default label rows. If the rebake reaches the box first, or the Worker rolls back, the new sweep accepts the older Worker’s full-row response and extracts names until the projection is available. The image must carry `fluncle` ≥ 0.265.0 for the existing evidence and triage commands. A full [`../install-host-timers.sh`](../install-host-timers.sh) run enables every timer it discovers, this one included, so install just this pair with `--refresh-unit` (it installs and reloads, and activates nothing):
 
 ```bash
 sudo bash docs/agents/hermes/install-host-timers.sh \

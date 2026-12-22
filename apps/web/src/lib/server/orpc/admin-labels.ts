@@ -22,6 +22,7 @@ import {
   LabelMergeSameRowError,
   LabelNotFoundError,
   listLabelAliasCandidates,
+  listLabelNames,
   listLabels,
   listLabelsMissingBio,
   mergeLabel,
@@ -37,6 +38,10 @@ import { apiFault, type Implementer, parseLimit, toFault } from "./_shared";
 export function adminLabelsHandlers(os: Implementer) {
   const listLabelsAdminHandler = os.list_labels_admin.use(adminAuth).handler(async ({ input }) => {
     try {
+      if (input.view === "names") {
+        return { labels: [], names: await listLabelNames(input.seedState), ok: true } as const;
+      }
+
       const [rows, ruleCarriers] = await Promise.all([
         listLabels(input.seedState),
         labelIdsCarryingArtistRules(),

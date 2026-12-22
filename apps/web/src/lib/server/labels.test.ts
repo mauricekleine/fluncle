@@ -16,6 +16,7 @@ import {
   settlePublicProjectionTestState,
 } from "../../../scripts/lib/public-projection-test-state";
 import { createIntegrationDb } from "./integration-db";
+import { AGENT_TOKEN, readJson, req, setAdminTokenEnv } from "./orpc-test-kit";
 import { labelRuleCounts } from "./artist-rule-reads";
 import { bestAlbumCoverUrl } from "../media";
 import { DUE_WORK_SOURCE_REPAIR_KIND } from "./due-work";
@@ -450,6 +451,33 @@ describe("listLabels (the read, and the crawler's seed set)", () => {
     expect((await listLabels("enabled")).map((label) => label.slug)).toEqual(["hospital-records"]);
     expect((await listLabels("disabled")).map((label) => label.slug)).toEqual(["anjunabeats"]);
     expect((await listLabels("undecided")).map((label) => label.slug)).toEqual(["chelou"]);
+  });
+
+  it("projects names for agent calibration while keeping the default label rows", async () => {
+    setAdminTokenEnv();
+    const { handleOrpc } = await import("./orpc");
+    await seedFinding("t1", "Hospital Records");
+    await seedFinding("t2", "Anjunabeats");
+    await reconcileLabels();
+    const label = await getLabelBySlug("anjunabeats");
+    if (!label) {
+      throw new Error("Missing Anjunabeats fixture");
+    }
+    await updateLabelSeedState(label.id, "disabled");
+
+    const path = "/admin/labels?seedState=disabled";
+    const full = await handleOrpc(req(path, "GET", AGENT_TOKEN));
+    expect(full?.status).toBe(200);
+    expect(await readJson(full)).toEqual({
+      labels: [expect.objectContaining({ name: "Anjunabeats", seedState: "disabled" })],
+      ok: true,
+    });
+
+    const namesPath = `${path}&view=names`;
+    const names = await handleOrpc(req(namesPath, "GET", AGENT_TOKEN));
+    expect(names?.status).toBe(200);
+    expect(await readJson(names)).toEqual({ labels: [], names: ["Anjunabeats"], ok: true });
+    expect((await handleOrpc(req(namesPath, "GET", undefined)))?.status).toBe(401);
   });
 
   it("surfaces the label's own logo when a resolved image_key exists, undefined otherwise", async () => {

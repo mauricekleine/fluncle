@@ -47,11 +47,19 @@ export const listLabelsAdmin = oc
     method: "GET",
     operationId: "listLabelsAdmin",
     path: "/admin/labels",
-    summary: "Every label with its crawl-seed state (the countless seed-set read)",
+    summary: "List labels by crawl-seed state, with a names-only view for calibration",
     tags: ["Admin"],
   })
-  .input(z.object({ seedState: LabelSeedStateSchema.optional() }))
-  .output(z.object({ labels: z.array(LabelAdminItemSchema), ok: z.literal(true) }));
+  .input(
+    z.object({ seedState: LabelSeedStateSchema.optional(), view: z.literal("names").optional() }),
+  )
+  .output(
+    z.object({
+      labels: z.array(LabelAdminItemSchema).describe("Empty when view=names"),
+      names: z.array(z.string()).optional().describe("Present when view=names"),
+      ok: z.literal(true),
+    }),
+  );
 
 export const updateLabel = oc
   .route({
