@@ -227,7 +227,7 @@ describe("pullSnapshot", () => {
       "bun",
       [
         "-e",
-        `const { createClient } = await import("@libsql/client"); const lock = createClient({ concurrency: 1, url: ${JSON.stringify(`file:${lockPath}`)} }); await lock.transaction("write"); console.log("held"); process.stdin.resume();`,
+        `const { createClient } = await import("@libsql/client"); globalThis.lock = createClient({ concurrency: 1, url: ${JSON.stringify(`file:${lockPath}`)} }); globalThis.held = await globalThis.lock.transaction("write"); console.log("held"); process.stdin.resume();`,
       ],
       { cwd: process.cwd(), stdio: ["pipe", "pipe", "inherit"] },
     );
