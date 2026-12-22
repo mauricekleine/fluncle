@@ -1,4 +1,4 @@
-import { type Client } from "@libsql/client";
+import { type Client, type InStatement } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -2632,5 +2632,24 @@ describe("the rank tick's repair markers — minted by real change", () => {
        where work_kind = 'catalogue-rank' and subject_id = 'cat-settled'`,
     );
     expect(Number(remaining.rows[0]?.n ?? 0)).toBe(0);
+  });
+
+  it("reads the ruled labels from an index without opening every label row", async () => {
+    const { rankCatalogue } = await import("./catalogue");
+
+    await seedCatalogue("cat-ruled-labels");
+    const execute = vi.spyOn(db, "execute");
+    await rankCatalogue();
+    const sqlText = (call: InStatement) => (typeof call === "string" ? call : call.sql);
+    const statement = execute.mock.calls
+      .map(([call]) => sqlText(call))
+      .find((sql) => sql.includes("from labels where seed_state in"));
+    execute.mockRestore();
+
+    const plan = await db.execute(`explain query plan ${statement}`);
+
+    expect(plan.rows.map((row) => row.detail)).toEqual([
+      "SEARCH labels USING COVERING INDEX labels_seed_state_name_idx (seed_state=?)",
+    ]);
   });
 });
