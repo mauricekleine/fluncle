@@ -11,6 +11,7 @@ vi.mock("./db", () => ({
 import {
   CAPTURE_FAILED_COOLDOWN_MS,
   CAPTURE_MAX_FAILURES,
+  FINDINGS_FROM,
   groupArtistYoutubeChannelIds,
   listTracks,
 } from "./tracks";
@@ -199,7 +200,7 @@ afterEach(() => {
 
 function lastListSql(): string {
   const listCall = execute.mock.calls.find((c) =>
-    (c[0] as { sql: string }).sql.includes("from findings join tracks"),
+    (c[0] as { sql: string }).sql.includes(`from ${FINDINGS_FROM}`),
   )?.[0] as { sql: string };
 
   return listCall.sql;
@@ -209,7 +210,7 @@ describe("listTracks captureQueue (the full-song capture queue)", () => {
   it("emits the status-aware + backoff clause and BINDS the cooldown cutoff (never interpolated)", async () => {
     await listTracks({ captureQueue: true, limit: 50, order: "desc" });
     const listCall = execute.mock.calls.find((c) =>
-      (c[0] as { sql: string }).sql.includes("from findings join tracks"),
+      (c[0] as { sql: string }).sql.includes(`from ${FINDINGS_FROM}`),
     )?.[0] as { args: unknown[]; sql: string };
 
     expect(listCall.sql).toContain("findings.log_id is not null");

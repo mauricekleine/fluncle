@@ -804,7 +804,7 @@ describe("a child sitemap fetches only its own bag", () => {
       execute.mock.calls
         .map(([statement]) => sqlText(statement))
         .filter((sql) =>
-          /select count\(\*\) as (?:total|n)\s+from (?:tracks|artists|labels|albums)(?:\s|$)/i.test(
+          /select count\(\*\)(?: as (?:total|n))?\s+from (?:tracks|artists|labels|albums)(?:\s|$)/i.test(
             sql,
           ),
         );

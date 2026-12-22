@@ -440,7 +440,7 @@ const ALLOWLIST: readonly AllowlistEntry[] = [
     file: "lib/server/tracks.ts",
     pattern: "fn-wrapped:lower-tracks",
     reason:
-      "The FINDINGS-pinned reads (searchArtistFindings and searchTracks) drive from FINDINGS_FROM (`findings join tracks`), so the scan is bounded by the certified corpus — the small table — never by the growing catalogue.",
+      "The FINDINGS-pinned reads (searchArtistFindings and searchTracks) drive from FINDINGS_FROM (`findings cross join tracks`), so the scan is bounded by the certified corpus — the small table — never by the growing catalogue.",
   },
   {
     count: 1,

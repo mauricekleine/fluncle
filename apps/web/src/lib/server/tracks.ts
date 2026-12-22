@@ -163,7 +163,7 @@ type MixtapeFeedRow = {
   youtube_url: string | null;
 };
 
-export const FINDINGS_FROM = `findings join tracks on tracks.track_id = findings.track_id`;
+export const FINDINGS_FROM = `findings cross join tracks on tracks.track_id = findings.track_id`;
 
 export const TRACK_SELECT = `tracks.track_id, tracks.spotify_url, tracks.apple_music_url, tracks.title, tracks.album, tracks.album_image_url, tracks.artists_json, tracks.analyzed_at, tracks.analyzed_from,
   tracks.bpm, tracks.bpm_source, tracks.duration_ms, findings.enrichment_status, tracks.features_json, tracks.in_release_id, tracks.isrc, tracks.key, tracks.key_source, tracks.label, tracks.mb_recording_id, findings.log_id, tracks.popularity,
