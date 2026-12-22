@@ -62,11 +62,11 @@ This tier concentrates finite crawl demand around established artist catalogues.
 
 ### Shared definitions, separate decisions
 
-[`src/db/track-page-indexability.ts`](../apps/web/src/db/track-page-indexability.ts) owns the schema, runtime and fixture forms of page indexability. The page evaluates its `tracks`-qualified form as a column of the row-loading select. [`src/lib/server/track-sitemap-membership.ts`](../apps/web/src/lib/server/track-sitemap-membership.ts) composes that predicate with the artist-depth rule once; sitemap counts, boundaries, child windows, per-kind lastmod and IndexNow's walk and live claim filters all use that membership definition. Sitemap membership implies indexability; indexability alone does not imply sitemap membership.
+[`src/db/track-page-indexability.ts`](../apps/web/src/db/track-page-indexability.ts) owns the schema, runtime and fixture forms of page indexability. The page evaluates its `tracks`-qualified form as a column of the row-loading select. [`src/lib/server/track-sitemap-membership.ts`](../apps/web/src/lib/server/track-sitemap-membership.ts) composes that predicate with the artist-depth rule once; sitemap shards, the per-kind lastmod and IndexNow's walk and live claim filters all use that membership definition. Sitemap membership implies indexability; indexability alone does not imply sitemap membership.
 
 ### Index-driven reads
 
-The sitemap count splits Spotify and Apple-only destinations into disjoint branches over `tracks_sitemap_indexable_cover_idx`. Its keys carry the identity, evidence, public-track fields and track ID, so the count reads track facts from the index and checks credits through the track-artist primary key and each artist's primary key. The child and boundary windows seek `track_id` through `tracks_catalogue_active_track_id_idx`, apply the same membership predicate in SQL, and cap the result before hydration. Neither path loads the catalogue into application memory or uses offsets.
+Each sitemap shard and each IndexNow window seeks `track_id` through `tracks_catalogue_active_track_id_idx`, applies the membership predicate in SQL and checks credits through the track-artist primary key and each artist's primary key. Neither path loads the catalogue into application memory, uses offsets or counts the whole membership.
 
 `is_catalogue` is internal bookkeeping, used to **select** and never to **render**.
 
@@ -125,15 +125,17 @@ Sonar is the complete-corpus serving path, behind its own dark flag (`sonar_trac
 
 ## The sitemap at catalogue scale
 
-`/track/<trackId>` gets its own child kind, `tracks`, with a lower per-child ceiling than the other kinds.
+`/track/<trackId>` gets its own child kind, `tracks`, split into a fixed number of shards.
 
-**A lower per-child ceiling.** Every other kind is bounded by what Fluncle has certified or by how many entities exist, so their 45,000-URL ceiling is theoretical. This one is bounded by the crawl, so the ceiling actually fires and decides how much a single request has to build: 45,000 `<url>` elements is several megabytes of string assembled inside a 128 MB Worker isolate on every cache miss. `SITEMAP_TRACKS_MAX_URLS` is 10,000 — a few hundred kilobytes, at the cost of more files, which is exactly what a sitemap index is for.
+**Fixed shards by track ID.** `SITEMAP_TRACK_SHARDS` is 16. MusicBrainz-derived IDs start with `mb_` and a hex digit, and those digits spread evenly, so shard 1 holds every ID below `mb_1`, shards 2 to 15 hold one digit each, and shard 16 holds `mb_f` and everything above it. The shard number alone gives the range, so a request needs no count and no boundary seek, and a track never moves between shards. The sitemap index always lists all 16; a shard with no members answers an empty `<urlset>`, and a higher number answers 404 without a database read.
 
-**The window is in SQL.** Archive tracks, artists, labels, albums, and logbook entries derive the requested child's boundary through capped keyset seeks, then read exactly one SQL window; the builder does not slice those bags a second time. Tracks seek `track_id` without an offset — a primary key order that remains stable while the crawl grows underneath a crawler walking the children one at a time. Findings and galaxies remain in memory because their established concatenated or derived order is not served by an existing index; changing either would require a separate schema decision.
+**A shard must build inside 30 seconds.** A stale edge entry refreshes in `waitUntil`, which Cloudflare cancels 30 seconds after the response, and a cancelled refresh leaves the old copy in place. Membership checks every catalogue track in the shard's range, so build time grows with the catalogue: one sixteenth takes about 8 seconds on hosted Turso. Raise the shard count before a shard's build time approaches the limit. Track shards stay fresh at the edge for 24 hours because their dates change only with the daily IndexNow walk; the index and the other children stay fresh for an hour.
+
+**The window is in SQL.** Artists, labels, albums and logbook entries derive the requested child's boundary through capped keyset seeks, then read exactly one SQL window; the builder does not slice those bags a second time. Findings and galaxies remain in memory because their established concatenated or derived order is not served by an existing index; changing either would require a separate schema decision.
 
 **A track entry carries the observed content-change date.** The daily IndexNow walk fingerprints the fields its public page displays and records the first observation of each material version in `search_page_versions`. Track windows join that ledger by its primary key, and the sitemap index seeks the newest still-submitted version through the kind/date index. An unobserved track remains undated until the first walk; release dates and processing attempts do not stand in for page changes. Editing a track's title moves its own observed date. Related artist, album and label dates move when their own displayed facts or maintained counts and release summary change.
 
-The static `pages` child reads only the timestamps and launch gates its fixed URLs need. It does not count track destinations or entity pages; those four cardinality queries belong to the sitemap index alone. `sitemap-data.integration.test.ts` verifies the query boundary and parity of the index and child timestamps against the actual rows.
+The static `pages` child reads only the timestamps and launch gates its fixed URLs need. It does not count entity pages; those three cardinality queries belong to the sitemap index alone. `sitemap-data.integration.test.ts` verifies the query boundary and parity of the index and child timestamps against the actual rows.
 
 ## The tier still has no name
 

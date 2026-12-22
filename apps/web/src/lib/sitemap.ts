@@ -2,13 +2,9 @@ import { siteUrl } from "./fluncle-links";
 
 export const SITEMAP_MAX_URLS = 45_000;
 
-export const SITEMAP_TRACKS_MAX_URLS = 10_000;
+export const SITEMAP_TRACK_SHARDS = 16;
 
-export function sitemapMaxUrls(kind: SitemapKind): number {
-  return kind === "tracks" ? SITEMAP_TRACKS_MAX_URLS : SITEMAP_MAX_URLS;
-}
-
-export const SITEMAP_SQL_WINDOWED_KINDS: readonly SitemapKind[] = [
+const SITEMAP_SQL_WINDOWED_KINDS: readonly SitemapKind[] = [
   "tracks",
   "artists",
   "labels",
@@ -30,7 +26,7 @@ export const SITEMAP_KINDS = [
 
 export type SitemapKind = (typeof SITEMAP_KINDS)[number];
 
-export type SitemapSqlWindowedKind = "albums" | "artists" | "labels" | "logbook" | "tracks";
+export type SitemapSqlWindowedKind = "albums" | "artists" | "labels" | "logbook";
 
 export type SitemapVideo = {
   contentLoc: string;
@@ -134,7 +130,9 @@ export type SitemapKindStats = {
   lastmod?: string;
 };
 
-export type SitemapIndexStats = Record<SitemapKind, SitemapKindStats>;
+export type SitemapIndexStats = Record<Exclude<SitemapKind, "tracks">, SitemapKindStats> & {
+  tracks: Pick<SitemapKindStats, "lastmod">;
+};
 
 const XML_ESCAPES: Record<string, string> = {
   '"': "&quot;",
@@ -342,12 +340,14 @@ function kindLastmod(kind: SitemapKind, bags: SitemapBags): string | undefined {
   }
 }
 
-export function shardCountForSize(count: number, kind: SitemapKind = "findings"): number {
-  return Math.ceil(count / sitemapMaxUrls(kind));
+export function shardCountForSize(count: number): number {
+  return Math.ceil(count / SITEMAP_MAX_URLS);
 }
 
 export function shardCount(kind: SitemapKind, bags: SitemapBags): number {
-  return shardCountForSize(kindEntries(kind, bags).length, kind);
+  return kind === "tracks"
+    ? SITEMAP_TRACK_SHARDS
+    : shardCountForSize(kindEntries(kind, bags).length);
 }
 
 export function sitemapPagesStats(pages: SitemapPages): SitemapKindStats {
@@ -372,7 +372,7 @@ export function sitemapIndexStatsFromBags(bags: SitemapBags): SitemapIndexStats 
     labels: statsFor("labels"),
     logbook: statsFor("logbook"),
     pages: statsFor("pages"),
-    tracks: statsFor("tracks"),
+    tracks: { lastmod: kindLastmod("tracks", bags) },
   };
 }
 
@@ -397,12 +397,13 @@ export function buildSitemapShardXml(
   bags: SitemapBags,
 ): string | undefined {
   const all = kindEntries(kind, bags);
-  const limit = sitemapMaxUrls(kind);
   const entries = SITEMAP_SQL_WINDOWED_KINDS.includes(kind)
     ? all
-    : all.slice((page - 1) * limit, page * limit);
+    : all.slice((page - 1) * SITEMAP_MAX_URLS, page * SITEMAP_MAX_URLS);
 
-  if (entries.length === 0) {
+  const missing = kind === "tracks" ? page > SITEMAP_TRACK_SHARDS : entries.length === 0;
+
+  if (missing) {
     return undefined;
   }
 
@@ -411,9 +412,10 @@ export function buildSitemapShardXml(
 
 export function buildSitemapIndexXml(stats: SitemapIndexStats): string {
   const children = SITEMAP_KINDS.flatMap((kind) => {
-    const { count, lastmod } = stats[kind];
+    const { lastmod } = stats[kind];
+    const length = kind === "tracks" ? SITEMAP_TRACK_SHARDS : shardCountForSize(stats[kind].count);
 
-    return Array.from({ length: shardCountForSize(count, kind) }, (_unused, index) => {
+    return Array.from({ length }, (_unused, index) => {
       const loc = `${siteUrl}${shardPath(kind, index + 1)}`;
 
       return `  <sitemap>\n    <loc>${loc}</loc>${lastmodTag(lastmod)}\n  </sitemap>`;

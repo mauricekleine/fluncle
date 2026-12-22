@@ -1,3 +1,5 @@
+import { SITEMAP_TRACK_SHARDS, type SitemapTrack } from "../sitemap";
+
 type ServerHandlers<Ctx> = { GET: (ctx: Ctx) => Promise<Response> };
 
 export type RenderedSitemap = {
@@ -5,6 +7,17 @@ export type RenderedSitemap = {
   shards: string[];
   xml: string;
 };
+
+export async function collectTrackSitemapRows(): Promise<SitemapTrack[]> {
+  const { collectSitemapBag } = await import("./sitemap-data");
+  const bags = await Promise.all(
+    Array.from({ length: SITEMAP_TRACK_SHARDS }, (_unused, index) =>
+      collectSitemapBag("tracks", index + 1),
+    ),
+  );
+
+  return bags.flatMap((bag) => bag.tracks);
+}
 
 export async function renderSitemap(): Promise<RenderedSitemap> {
   const index = await import("../../routes/sitemap[.]xml");

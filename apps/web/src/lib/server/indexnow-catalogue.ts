@@ -9,6 +9,7 @@ import { entityPurgeUrl } from "./edge-cache";
 import { buildIndexNowPayload } from "./indexnow";
 import { LABEL_INDEX_MIN_TRACKS } from "./labels";
 import { sitemapWindowStatement } from "./sitemap-data";
+import { trackSitemapWindowStatement } from "./track-page";
 import { TRACK_SITEMAP_WHERE } from "./track-sitemap-membership";
 
 export const INDEXNOW_WINDOW_SIZE = 1000;
@@ -151,9 +152,8 @@ function pageWindowStatement(cursor: IndexNowCursor): InStatement {
       ) order by subject_id limit ?`,
     };
   }
-  const plural = `${cursor.kind}s` as "artists" | "albums" | "labels" | "tracks";
-  const window = sitemapWindowStatement(plural, INDEXNOW_WINDOW_SIZE, cursor.after);
   if (cursor.kind === "track") {
+    const window = trackSitemapWindowStatement(INDEXNOW_WINDOW_SIZE, cursor.after);
     const fields = materialFields("tracks", [
       "title",
       "artists_json",
@@ -191,6 +191,8 @@ function pageWindowStatement(cursor: IndexNowCursor): InStatement {
   const owner = cursor.kind === "artist" ? "ta.artist_id" : `t.${cursor.kind}_id`;
   const edges =
     cursor.kind === "artist" ? "cross join track_artists ta on ta.track_id = t.track_id" : "";
+  const plural = `${cursor.kind}s` as "artists" | "albums" | "labels";
+  const window = sitemapWindowStatement(plural, INDEXNOW_WINDOW_SIZE, cursor.after);
   return {
     args: window.args,
     sql: `with window as materialized (${window.sql}),

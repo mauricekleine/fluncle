@@ -9,13 +9,10 @@ import { type ListenKind } from "../track-page";
 import { discogsReleaseUrl } from "./discogs";
 import { parseArtistsJson } from "./artists";
 import { listedArtistWhere } from "../artist-visibility";
-import {
-  TRACK_PAGE_INDEXABLE_COVER_COUNT_INDEX,
-  trackPageIdentityWhere,
-  trackPageIndexableWhere,
-} from "../../db/track-page-indexability";
+import { SITEMAP_MAX_URLS, SITEMAP_TRACK_SHARDS } from "../sitemap";
+import { trackPageIdentityWhere, trackPageIndexableWhere } from "../../db/track-page-indexability";
 import { publicTrackOk, publicTrackWhere } from "../../db/public-track-visibility";
-import { TRACK_SITEMAP_WHERE, trackSitemapWhere } from "./track-sitemap-membership";
+import { TRACK_SITEMAP_WHERE } from "./track-sitemap-membership";
 import { isSonarTrackEnabled } from "./sonar-config";
 import { searchSonarCombinedPublicTracks } from "./sonar-public-catalogue";
 
@@ -509,49 +506,57 @@ export type TrackSitemapRow = {
   trackId: string;
 };
 
-export async function countTrackSitemapPages(): Promise<number> {
-  const db = await getDb();
-  const result = await db.execute(trackSitemapIndexCountStatement());
+type TrackSitemapSeek = { args: string[]; sql: string };
 
-  return Number(typedRow<{ total: number }>(result.rows)?.total ?? 0);
-}
-
-export function trackSitemapIndexCountStatement() {
+function trackSitemapStatement(seek: TrackSitemapSeek, limit: number) {
   return {
-    args: [],
-    sql: `select coalesce(sum(total), 0) as total from (
-        select count(*) as total from tracks indexed by ${TRACK_PAGE_INDEXABLE_COVER_COUNT_INDEX}
-        where ${trackSitemapWhere("spotify")}
-        union all
-        select count(*) as total from tracks indexed by ${TRACK_PAGE_INDEXABLE_COVER_COUNT_INDEX}
-        where ${trackSitemapWhere("appleOnly")}
-      )`,
-  };
-}
-
-export function trackSitemapWindowStatement(limit: number, afterTrackId?: string) {
-  const seek = afterTrackId === undefined ? "tracks.track_id >= ?" : "tracks.track_id > ?";
-
-  return {
-    args: [afterTrackId ?? "", limit],
+    args: [...seek.args, limit],
     sql: `select tracks.track_id, tracks.album_image_url, version.changed_at as lastmod,
                  (select image_key from albums where albums.id = tracks.album_id) as album_image_key,
                  (select image_state from albums where albums.id = tracks.album_id) as album_image_state,
                  (select image_updated_at from albums where albums.id = tracks.album_id) as album_image_updated_at
           from tracks
           left join search_page_versions version on version.kind = 'track' and version.subject_id = tracks.track_id
-          where ${seek} and ${TRACK_SITEMAP_WHERE}
+          where ${seek.sql} and ${TRACK_SITEMAP_WHERE}
           order by tracks.track_id
           limit ?`,
   };
 }
 
-export async function listTrackSitemapRows(
-  limit: number,
-  afterTrackId?: string,
-): Promise<TrackSitemapRow[]> {
+export function trackSitemapWindowStatement(limit: number, afterTrackId?: string) {
+  return trackSitemapStatement(
+    afterTrackId === undefined
+      ? { args: [""], sql: "tracks.track_id >= ?" }
+      : { args: [afterTrackId], sql: "tracks.track_id > ?" },
+    limit,
+  );
+}
+
+function trackSitemapShardStart(page: number): string {
+  return page === 1 ? "" : `mb_${(page - 1).toString(16)}`;
+}
+
+export function trackSitemapShardStatement(page: number) {
+  const start = trackSitemapShardStart(page);
+
+  return trackSitemapStatement(
+    page === SITEMAP_TRACK_SHARDS
+      ? { args: [start], sql: "tracks.track_id >= ?" }
+      : {
+          args: [start, trackSitemapShardStart(page + 1)],
+          sql: "tracks.track_id >= ? and tracks.track_id < ?",
+        },
+    SITEMAP_MAX_URLS,
+  );
+}
+
+export async function listTrackSitemapRows(page: number): Promise<TrackSitemapRow[]> {
+  if (page < 1 || page > SITEMAP_TRACK_SHARDS) {
+    return [];
+  }
+
   const db = await getDb();
-  const result = await db.execute(trackSitemapWindowStatement(limit, afterTrackId));
+  const result = await db.execute(trackSitemapShardStatement(page));
 
   return typedRows<{
     album_image_key: string | null;

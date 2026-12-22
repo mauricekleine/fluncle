@@ -13,6 +13,7 @@ import {
   sitemapPagesFromBags,
   type SitemapRowBags,
   SITEMAP_MAX_URLS,
+  SITEMAP_TRACK_SHARDS,
 } from "./sitemap";
 
 function bags(overrides: Partial<SitemapRowBags> & { mixOpen?: boolean } = {}): SitemapBags {
@@ -431,6 +432,20 @@ describe("a child sitemap", () => {
 
     expect(xml).not.toContain("<image:image>");
     expect(xml).not.toContain("<video:video>");
+  });
+
+  it("lists every track shard and answers an empty one with an empty urlset", () => {
+    expect(indexXml(EMPTY_SITEMAP_BAGS).match(/\/sitemap\/tracks-\d+\.xml/g)).toEqual(
+      Array.from({ length: SITEMAP_TRACK_SHARDS }, (_unused, index) =>
+        shardPath("tracks", index + 1),
+      ),
+    );
+    expect(buildSitemapShardXml("tracks", SITEMAP_TRACK_SHARDS, EMPTY_SITEMAP_BAGS)).toContain(
+      "</urlset>",
+    );
+    expect(
+      buildSitemapShardXml("tracks", SITEMAP_TRACK_SHARDS + 1, EMPTY_SITEMAP_BAGS),
+    ).toBeUndefined();
   });
 
   it("404s (undefined) a page past the end rather than serving an empty urlset", () => {

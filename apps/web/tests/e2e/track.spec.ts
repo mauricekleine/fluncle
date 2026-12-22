@@ -181,7 +181,14 @@ test("the evidence gate decides the page's directive, and the sitemap submits on
 
   expect(thin).not.toContain("Listen on Apple Music");
 
-  const sitemap = await (await page.request.get("/sitemap/tracks-1.xml")).text();
+  const index = await (await page.request.get("/sitemap.xml")).text();
+  const shards = [...index.matchAll(/\/sitemap\/tracks-\d+\.xml/g)].map((match) => match[0]);
+
+  expect(shards, "the index lists every fixed track shard").toHaveLength(16);
+
+  const sitemap = (
+    await Promise.all(shards.map(async (shard) => (await page.request.get(shard)).text()))
+  ).join("\n");
 
   expect(
     sitemap,
@@ -190,13 +197,6 @@ test("the evidence gate decides the page's directive, and the sitemap submits on
   expect(sitemap).not.toContain(`<loc>https://www.fluncle.com${THIN_PATH}</loc>`);
 
   expect(sitemap).not.toContain("/track/e2e-track-1");
-
-  const index = await (await page.request.get("/sitemap.xml")).text();
-
-  expect(
-    index,
-    "with no seeded track above the artist floor, the index lists no tracks child",
-  ).not.toContain("<loc>https://www.fluncle.com/sitemap/tracks-1.xml</loc>");
 });
 
 test("the archive links INTO the destination rather than straight back out", async ({ page }) => {

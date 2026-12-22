@@ -5,7 +5,7 @@ import { mixtapeCoverUrl, mixtapeDisplayTitle } from "../mixtapes";
 import { artistTitleLine, definitionalSentences } from "../log-prose";
 import {
   EMPTY_SITEMAP_BAGS,
-  sitemapMaxUrls,
+  SITEMAP_MAX_URLS,
   type SitemapArtist,
   type SitemapBags,
   type SitemapDoc,
@@ -52,13 +52,7 @@ import {
   maxLabelSitemapLastmod,
 } from "./labels";
 import { purgePathsNow, SITEMAP_CACHE_POLICY } from "./edge-cache";
-import {
-  countTrackSitemapPages,
-  listTrackSitemapRows,
-  maxTrackSitemapLastmod,
-  trackSitemapWindowStatement,
-} from "./track-page";
-import { TRACK_SITEMAP_WHERE } from "./track-sitemap-membership";
+import { listTrackSitemapRows, maxTrackSitemapLastmod } from "./track-page";
 import { getMixChainDepth } from "./tracks";
 type SitemapWindow = { after?: string; limit: number };
 
@@ -111,15 +105,6 @@ export function sitemapBoundaryStatement(
               )`,
       };
     }
-    case "tracks":
-      return {
-        args: [start, limit],
-        sql: `select max(track_id) as boundary, count(*) as n from (
-                select tracks.track_id from tracks
-                where tracks.track_id ${operator} ? and ${TRACK_SITEMAP_WHERE}
-                order by tracks.track_id asc limit ?
-              )`,
-      };
   }
 }
 
@@ -137,8 +122,6 @@ export function sitemapWindowStatement(
       return labelSitemapWindowStatement(LABEL_INDEX_MIN_TRACKS, limit, after);
     case "logbook":
       return logbookSitemapWindowStatement(limit, after);
-    case "tracks":
-      return trackSitemapWindowStatement(limit, after);
   }
 }
 
@@ -392,7 +375,6 @@ async function readLogbookKindStats(): Promise<SitemapKindStats> {
 type SitemapAggregates = {
   albums: SitemapKindStats;
   artists: SitemapKindStats;
-  archiveTrackCount: number;
   galaxyCount: number;
   galaxyLastmod: string | undefined;
   trackLastmod: string | undefined;
@@ -431,27 +413,18 @@ async function readSitemapPageInputs(): Promise<SitemapPageInputs> {
 }
 
 async function readSitemapAggregates(): Promise<SitemapAggregates> {
-  const [
-    pageInputs,
-    artistCount,
-    labelCount,
-    albumCount,
-    archiveTrackCount,
-    trackLastmod,
-    galaxyLastmod,
-  ] = await Promise.all([
-    readSitemapPageInputs(),
-    countIndexableArtists(),
-    countIndexableLabels(),
-    countIndexableAlbums(),
-    countTrackSitemapPages(),
-    maxTrackSitemapLastmod(),
-    maxGalaxySitemapLastmod(GALAXY_INDEX_MIN_FINDINGS),
-  ]);
+  const [pageInputs, artistCount, labelCount, albumCount, trackLastmod, galaxyLastmod] =
+    await Promise.all([
+      readSitemapPageInputs(),
+      countIndexableArtists(),
+      countIndexableLabels(),
+      countIndexableAlbums(),
+      maxTrackSitemapLastmod(),
+      maxGalaxySitemapLastmod(GALAXY_INDEX_MIN_FINDINGS),
+    ]);
 
   return {
     albums: { count: albumCount, lastmod: pageInputs.albumLastmod },
-    archiveTrackCount,
     artists: { count: artistCount, lastmod: pageInputs.artistLastmod },
     galaxyCount: pageInputs.galaxyCount,
     galaxyLastmod,
@@ -480,7 +453,7 @@ function sitemapPagesFrom(aggregates: SitemapPageInputs): SitemapPages {
 
 export async function purgeArtistSitemapCachesNow(): Promise<void> {
   const total = await countIndexableArtists();
-  const shards = Math.max(1, Math.ceil(total / sitemapMaxUrls("artists")));
+  const shards = Math.max(1, Math.ceil(total / SITEMAP_MAX_URLS));
   const paths = ["/sitemap.xml"];
 
   for (let page = 1; page <= shards; page += 1) {
@@ -509,7 +482,7 @@ export async function collectSitemapIndexStats(): Promise<SitemapIndexStats> {
         labelLastmod: aggregates.labels.lastmod,
       }),
     ),
-    tracks: { count: aggregates.archiveTrackCount, lastmod: aggregates.trackLastmod },
+    tracks: { lastmod: aggregates.trackLastmod },
   };
 }
 
@@ -523,8 +496,6 @@ async function sitemapWindowCount(kind: SitemapSqlWindowedKind): Promise<number>
       return countIndexableLabels();
     case "logbook":
       return (await readLogbookKindStats()).count;
-    case "tracks":
-      return countTrackSitemapPages();
   }
 }
 
@@ -583,7 +554,7 @@ async function resolveSitemapWindow(
 export async function collectSitemapBag(
   kind: SitemapKind,
   page = 1,
-  pageSize = sitemapMaxUrls(kind),
+  pageSize = SITEMAP_MAX_URLS,
 ): Promise<SitemapBags> {
   switch (kind) {
     case "albums": {
@@ -630,13 +601,8 @@ export async function collectSitemapBag(
     case "pages":
       return { ...EMPTY_SITEMAP_BAGS, pages: sitemapPagesFrom(await readSitemapPageInputs()) };
 
-    case "tracks": {
-      const window = await resolveSitemapWindow("tracks", page, pageSize);
-      return {
-        ...EMPTY_SITEMAP_BAGS,
-        tracks: window.pastEnd ? [] : await listTrackSitemapRows(pageSize, window.after),
-      };
-    }
+    case "tracks":
+      return { ...EMPTY_SITEMAP_BAGS, tracks: await listTrackSitemapRows(page) };
   }
 }
 
