@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 export const DATABASE_ADMISSION_PHASE_YIELD_EXIT = 75;
 
@@ -40,6 +41,92 @@ export function parseAdmissionYieldReason(stderr: string): string | null {
   }
 
   return reason;
+}
+
+export type ApiFailure = Readonly<{ code: string; status: number | null }>;
+
+export function parseApiFailure(text: string): ApiFailure | undefined {
+  const code = /(?:^|[{,\s\\])"?code\\?"?\s*:\s*\\?"([a-z][a-z0-9_]{1,63})\\?"/.exec(text)?.[1];
+  if (code === undefined) {
+    return undefined;
+  }
+  const status = /\bfailed \((\d{3})\)/.exec(text)?.[1];
+  return { code, status: status === undefined ? null : Number(status) };
+}
+
+const GENERIC_API_CODE = "error";
+const CAUSE_MAX_LENGTH = 200;
+const CAUSE_TAIL_LENGTH = 65_536;
+const CAUSE_LINE_LENGTH = 2_000;
+const CAUSE_TAIL_LINES = 5;
+const STDERR_NOISE = /^(?:at\s|\d+\s*\||\^+$|Bun v\d|[\s\]{}(),;]*$)/;
+
+function redactOpaqueRun(run: string): string {
+  if (run.startsWith("/")) {
+    return run.split("/").map(redactOpaqueSegment).join("/");
+  }
+  return redactOpaqueSegment(run);
+}
+
+function redactOpaqueSegment(segment: string): string {
+  const opaque =
+    segment.length >= 24 &&
+    (/\d/.test(segment) || (/[a-z]/.test(segment) && /[A-Z]/.test(segment)));
+  return opaque ? "[redacted]" : segment;
+}
+
+function redactCause(line: string): string {
+  return line
+    .replace(
+      /\b((?:proxy-)?authorization|(?:set-)?cookie|x-[a-z-]*(?:key|secret|signature|token)[a-z-]*)\b\\?["']?\s*[:=].*/gi,
+      "$1: [redacted]",
+    )
+    .replace(/\b(basic|bearer)\s+[^\s"',]+/gi, "$1 [redacted]")
+    .replace(/([a-z][a-z\d+.-]*:\/\/)[^\s/@]*@/gi, "$1")
+    .replace(/\?[^\s"'<>()]*=[^\s"'<>()]*/g, "")
+    .replace(
+      /\b([\w-]*(?:api[_-]?key|credential|envelope|passw(?:or)?d|secret|signature|token)[\w-]*)\\?["']?\s*[:=]\s*\\?(?:"[^"]*|'[^']*|[^\s"',}]+)/gi,
+      "$1=[redacted]",
+    )
+    .replace(/[\w+/=.-]{24,}/g, redactOpaqueRun);
+}
+
+function phaseFailureCause(stderr: string): { apiFailure?: ApiFailure; cause?: string } {
+  const lines = stripVTControlCharacters(stderr.slice(-CAUSE_TAIL_LENGTH))
+    .split(/[\r\n]+/)
+    .map((line) => line.trim())
+    .filter(
+      (line) => !STDERR_NOISE.test(line) && !line.includes('"event":"database.admission.runner"'),
+    )
+    .slice(-CAUSE_TAIL_LINES)
+    .map((line) => line.slice(0, CAUSE_LINE_LENGTH));
+
+  const apiFailure = lines
+    .map(parseApiFailure)
+    .findLast((failure) => failure !== undefined && failure.code !== GENERIC_API_CODE);
+  if (apiFailure !== undefined) {
+    const status = apiFailure.status === null ? "" : ` (${apiFailure.status})`;
+    return { apiFailure, cause: `${redactOpaqueSegment(apiFailure.code)}${status}` };
+  }
+
+  const line = lines.findLast((candidate) => !candidate.startsWith("code:"));
+  if (line === undefined) {
+    return {};
+  }
+  return { cause: redactCause(line).replace(/\s+/g, " ").trim().slice(0, CAUSE_MAX_LENGTH) };
+}
+
+export class DatabaseAdmissionPhaseError extends Error {
+  readonly apiFailure: ApiFailure | undefined;
+
+  constructor(status: number | null, stderr: string) {
+    const { apiFailure, cause } = phaseFailureCause(stderr);
+    super(
+      `database admission phase exited ${status ?? "without a status"}${cause ? `: ${cause}` : ""}`,
+    );
+    this.name = "DatabaseAdmissionPhaseError";
+    this.apiFailure = apiFailure;
+  }
 }
 
 let lastYieldReason: string | null = null;
@@ -103,7 +190,7 @@ export function runDatabaseAdmissionPhase(
       return { attempts: attempt, kind: "yielded", yieldReason: lastYieldReason };
     }
     if (result.status !== 0) {
-      throw new Error(`database admission phase exited ${result.status ?? "without a status"}`);
+      throw new DatabaseAdmissionPhaseError(result.status, result.stderr ?? "");
     }
 
     return { attempts: attempt, kind: "completed", stdout: result.stdout ?? "" };
@@ -192,7 +279,7 @@ export async function runDatabaseAdmissionPhaseAsync(
       return { attempts: attempt, kind: "yielded", yieldReason: lastYieldReason };
     }
     if (result.status !== 0) {
-      throw new Error(`database admission phase exited ${result.status ?? "without a status"}`);
+      throw new DatabaseAdmissionPhaseError(result.status, result.stderr ?? "");
     }
     return { attempts: attempt, kind: "completed", stdout: result.stdout };
   }

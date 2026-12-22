@@ -7,6 +7,7 @@ import {
   ADMISSION_YIELD_REASONS,
   parseAdmissionYieldReason,
   runDatabaseAdmissionPhase,
+  runDatabaseAdmissionPhaseAsync,
 } from "./database-admission-phase";
 
 const SCRIPTS = import.meta.dir;
@@ -251,6 +252,89 @@ exit 0`,
     });
     expect(unsafe).toEqual({ attempts: 1, kind: "yielded", yieldReason: null });
     expect(readFileSync(attempts, "utf8").trim().split("\n")).toEqual(["attempt"]);
+  });
+});
+
+describe("the cause a failed phase reports", () => {
+  const secret = [{ alg: "HS256" }, { payload: "short-secret" }, "signature bytes 0123456789"]
+    .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+    .join(".");
+
+  async function failures(stderr: string): Promise<string[]> {
+    const directory = mkdtempSync(join(tmpdir(), "database-admission-cause-"));
+    temporaryDirectories.push(directory);
+    writeFileSync(join(directory, "stderr"), stderr);
+    process.env.DATABASE_ADMISSION_RUNNER = executable(
+      join(directory, "runner"),
+      `cat "${join(directory, "stderr")}" >&2
+printf '{"event":"database.admission.runner","outcome":"released"}\\n' >&2
+exit 1`,
+    );
+    const input = { command: ["true"], owner: "fluncle-rank", yieldRetries: 0 } as const;
+    const messages: string[] = [];
+    try {
+      runDatabaseAdmissionPhase(input);
+    } catch (error) {
+      messages.push((error as Error).message);
+    }
+    await runDatabaseAdmissionPhaseAsync(input).catch((error: Error) => {
+      messages.push(error.message);
+    });
+    return messages;
+  }
+
+  test.each([
+    [
+      "the API code outranks the line around it",
+      `[capture-sweep] capture sweep failed: /api/v1/x?token=${secret} failed (400): {"code":"invalid_capture_token","message":"The capture token is invalid.","ok":false}\n`,
+      ": invalid_capture_token (400)",
+    ],
+    [
+      "a truncated body still yields its code",
+      `x failed (503): {"code":"due_work_maintenance_pending","mess\n`,
+      ": due_work_maintenance_pending (503)",
+    ],
+    [
+      "without a code the last meaningful line is the cause",
+      "starting\n\u001b[31merror:\u001b[0m   The operation\ttimed out.\n      at fetch (native:1:1)\n\nBun v1.5.0 (Linux x64)\n",
+      ": error: The operation timed out.",
+    ],
+    [
+      "a generic code yields to the message beside it",
+      'FluncleCliError: Internal error\n code: "error"\n\n      at fluncleJson (/x.ts:1:1)\n',
+      ": FluncleCliError: Internal error",
+    ],
+    ["silence adds nothing", "", ""],
+  ])("%s", async (_name, stderr, cause) => {
+    const message = `database admission phase exited 1${cause}`;
+    expect(await failures(stderr)).toEqual([message, message]);
+  });
+
+  test.each([
+    ["a bare token", `rejected ${secret} today`],
+    ["a bearer header", "sent Authorization: Bearer short-secret today"],
+    ["a cookie", "sent Cookie: a=short-secret; b=short-secret"],
+    ["a key header", '{"x-api-key":"short-secret"}'],
+    ["a signed envelope", `{"commitToken":"short-secret","operationId":"track.capture"}`],
+    ["a quoted secret with spaces", 'password: "correct short-secret horse"'],
+    ["a URL query", "GET https://user:short-secret@host.example/a?sig=short-secret&b=1 refused"],
+    ["a relative query", "GET /a?cursor=short-secret refused"],
+  ])("%s never reaches the error", async (_name, stderr) => {
+    const messages = await failures(`${stderr}\n`);
+    expect(messages).toHaveLength(2);
+    for (const message of messages) {
+      expect(message).toStartWith("database admission phase exited 1: ");
+      expect(message).not.toContain(secret);
+      expect(message).not.toContain("short-secret");
+      expect(message).not.toContain("?");
+    }
+  });
+
+  test("the cause stays one bounded line", async () => {
+    for (const message of await failures(`${"word ".repeat(5_000)}\n`)) {
+      expect(message.length).toBeLessThanOrEqual(240);
+      expect(message).not.toContain("\n");
+    }
   });
 });
 
