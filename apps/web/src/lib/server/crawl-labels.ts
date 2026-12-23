@@ -58,3 +58,10 @@ export async function readCrawlFoldLabelRows(
     wanted.has(labelFold(row.name)),
   );
 }
+
+export function isNamesakeLabel(
+  row: Pick<CrawlLabelScopeRow, "mb_label_id">,
+  mbLabelId: null | string | undefined,
+): boolean {
+  return Boolean(mbLabelId && row.mb_label_id && row.mb_label_id !== mbLabelId);
+}

@@ -943,11 +943,9 @@ describe("the artist exception gate", () => {
         },
       ],
     });
-    await db.execute(
-      "update labels set mb_label_id = 'label-radar-two' where id = 'lbl_radar_two'",
-    );
+    await db.execute("update labels set mb_label_id = null where id = 'lbl_radar_two'");
     await db.execute({
-      args: ["lbl_radar_one", "Radar Records", "radar-records-one", "label-radar-one", NOW, NOW],
+      args: ["lbl_radar_one", "Radar Records", "radar-records-one", null, NOW, NOW],
       sql: `insert into labels (id, name, slug, seed_state, mb_label_id, created_at, updated_at)
             values (?, ?, ?, 'enabled', ?, ?, ?)`,
     });
@@ -987,9 +985,9 @@ describe("the artist exception gate", () => {
         },
       ],
     });
-    await db.execute("update labels set mb_label_id = 'label-echo-two' where id = 'lbl_echo_two'");
+    await db.execute("update labels set mb_label_id = null where id = 'lbl_echo_two'");
     await db.execute({
-      args: ["lbl_echo_one", "Echo Records", "echo-records-one", "label-echo-one", NOW, NOW],
+      args: ["lbl_echo_one", "Echo Records", "echo-records-one", null, NOW, NOW],
       sql: `insert into labels (id, name, slug, seed_state, mb_label_id, created_at, updated_at)
             values (?, ?, ?, 'enabled', ?, ?, ?)`,
     });
@@ -1006,6 +1004,92 @@ describe("the artist exception gate", () => {
       ),
     ).toBe(true);
     warn.mockRestore();
+  });
+
+  describe("a release credited to another label of the same name", () => {
+    async function prepareNamesakeRelease(rowMbid: null | string): Promise<void> {
+      await prepareRuleRelease({
+        labelId: "lbl_edge",
+        labelMbid: "label-edge-bootleg",
+        labelName: "Razor's Edge",
+        labelSlug: "razors-edge",
+        releaseId: "release-edge",
+        seedState: "enabled",
+        tracks: [
+          {
+            credits: [{ id: "artist-grunge", name: "Grunge Band" }],
+            id: "rec-edge",
+            title: "Bootleg",
+          },
+        ],
+      });
+      await db.execute({
+        args: [rowMbid],
+        sql: "update labels set name = 'Razors Edge', mb_label_id = ? where id = 'lbl_edge'",
+      });
+    }
+
+    it("stores nothing, leaves the ruled row alone and records the namesake", async () => {
+      await prepareNamesakeRelease("label-edge-dnb");
+
+      const { crawlCatalogue } = await import("./crawl");
+      const pass = await crawlCatalogue({ limit: 1, maxHop: 0 });
+
+      expect(pass.tracksWritten).toBe(0);
+      expect(pass.tracksSkippedLabelGate).toBe(1);
+      expect(pass.labelsDiscovered).toEqual([]);
+      expect((await db.execute("select id from albums")).rows).toHaveLength(0);
+      const labels = await db.execute(
+        "select mb_label_id from labels where mb_label_id like 'label-edge%'",
+      );
+      expect(labels.rows.map((row) => row.mb_label_id)).toEqual(["label-edge-dnb"]);
+      const node = await db.execute(
+        "select state, note from crawl_frontier where id = 'musicbrainz:release:release-edge'",
+      );
+      expect(node.rows[0]?.state).toBe("done");
+      expect(text(node.rows[0]?.note)).toContain(
+        "namesake_of=razors-edge mb_label=label-edge-bootleg",
+      );
+    });
+
+    it("ignores the ruled label's own artist rules", async () => {
+      await prepareNamesakeRelease("label-edge-dnb");
+      await seedArtistRule({
+        artistMbid: "artist-grunge",
+        labelId: "lbl_edge",
+        verdict: "allow",
+      });
+
+      const { crawlCatalogue } = await import("./crawl");
+      const pass = await crawlCatalogue({ limit: 1, maxHop: 0 });
+
+      expect(pass.tracksWritten).toBe(0);
+    });
+
+    it("stores a globally allowed artist without linking the ruled label", async () => {
+      await prepareNamesakeRelease("label-edge-dnb");
+      await seedArtistRule({ artistMbid: "artist-grunge", verdict: "allow" });
+
+      const { crawlCatalogue } = await import("./crawl");
+      const pass = await crawlCatalogue({ limit: 1, maxHop: 0 });
+
+      expect(pass.tracksWritten).toBe(1);
+      const tracks = await db.execute("select label, label_id from tracks");
+      expect(tracks.rows.map((row) => ({ ...row }))).toEqual([
+        { label: "Razor's Edge", label_id: null },
+      ]);
+    });
+
+    it("still stores by name when the ruled row carries no identity yet", async () => {
+      await prepareNamesakeRelease(null);
+
+      const { crawlCatalogue } = await import("./crawl");
+      const pass = await crawlCatalogue({ limit: 1, maxHop: 0 });
+
+      expect(pass.tracksWritten).toBe(1);
+      const label = await db.execute("select mb_label_id from labels where id = 'lbl_edge'");
+      expect(label.rows[0]?.mb_label_id).toBe("label-edge-bootleg");
+    });
   });
 
   it("a fully-excluded release mints no albums row", async () => {
@@ -1746,8 +1830,12 @@ describe("an artist browse records each release's own label", () => {
         if (url.includes("/release?artist=artist-own-label")) {
           browseUrls.push(url);
           return json({
-            "release-count": 4,
+            "release-count": 5,
             releases: [
+              {
+                id: "release-namesake",
+                "label-info": credit("label-elsewhere-other", "Elsewhere Records"),
+              },
               {
                 id: "release-elsewhere",
                 "label-info": credit("label-elsewhere", "Elsewhere Records"),
@@ -1791,6 +1879,7 @@ describe("an artist browse records each release's own label", () => {
         label_slug: "medschool",
         release_label_slug: "home-label",
       },
+      { external_id: "release-namesake", label_slug: "medschool", release_label_slug: null },
       { external_id: "release-unknown", label_slug: "medschool", release_label_slug: null },
     ]);
   });
