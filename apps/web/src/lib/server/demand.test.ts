@@ -18,6 +18,7 @@ import {
   summarizeDemand,
   summarizeReferrers,
   TRACKS_SCORED_SQL,
+  trackScoreChangesStatement,
 } from "./demand";
 import { setCatalogueCapturePaused } from "./capture-budget";
 import { listTrackWork } from "./track-work";
@@ -113,6 +114,27 @@ async function demandRank(id: string): Promise<number> {
   ).rows[0] as { demand_rank: number } | undefined;
 
   return Number(row?.demand_rank);
+}
+
+async function clearRepairs(): Promise<void> {
+  await db.execute("delete from due_work where state = 'repair'");
+  await db.execute("delete from crawl_projection_repairs");
+}
+
+async function repairedTracks(): Promise<unknown[]> {
+  const result = await db.execute(
+    "select subject_id from due_work where state = 'repair' and subject_type = 'track' order by 1",
+  );
+
+  return result.rows.map((row) => row.subject_id);
+}
+
+async function repairedCrawlSources(): Promise<unknown[]> {
+  const result = await db.execute(
+    "select source_type || ':' || source_id as source from crawl_projection_repairs order by 1",
+  );
+
+  return result.rows.map((row) => row.source);
 }
 
 beforeEach(async () => {
@@ -333,55 +355,162 @@ describe("recordDemand — the rewrite", () => {
     expect(await demandScore("t1")).toBe(42);
   });
 
-  it("seeks demanded artist edges and adds every demanded artist credit", async () => {
+  it("adds every demanded artist credit", async () => {
     await seedArtist("art_a", "artist-a", null);
     await seedArtist("art_b", "artist-b", null);
     await seedTrack({ artistIds: ["art_a", "art_b"], trackId: "t1" });
 
-    const issued: string[] = [];
-    const real = db;
-
-    holder.db = {
-      ...real,
-      batch: async (statements: { sql: string }[], mode?: string) => {
-        issued.push(...statements.map((statement) => statement.sql));
-
-        return real.batch(statements as never, mode as never);
-      },
-      execute: (statement: never) => real.execute(statement),
-    } as unknown as Client;
-
-    try {
-      await recordDemand({
-        fetchImpl: saFetch([
-          { pageviews: 5, value: "/artist/artist-a" },
-          { pageviews: 7, value: "/artist/artist-b" },
-        ]),
-        now: NOW,
-      });
-    } finally {
-      holder.db = real;
-    }
+    await recordDemand({
+      fetchImpl: saFetch([
+        { pageviews: 5, value: "/artist/artist-a" },
+        { pageviews: 7, value: "/artist/artist-b" },
+      ]),
+      now: NOW,
+    });
 
     expect(await demandScore("t1")).toBe(12);
+  });
 
-    const bump = issued.find((sql) => /update tracks set demand_score = coalesce/.test(sql));
-
-    expect(bump).toBeDefined();
-
-    const plan = await real.execute({
-      args: ["art_a", 5, "art_b", 7],
-      sql: `explain query plan ${bump ?? ""}`,
+  it("writes and marks nothing when demand is unchanged", async () => {
+    await seedArtist("art_a", "artist-a", "mb_artist_a");
+    await seedLabel("lab_l", "label-l");
+    await seedTrack({ artistIds: ["art_a"], labelId: "lab_l", trackId: "t1" });
+    await seedFrontier({
+      externalId: "rel1",
+      hop: 1,
+      id: "n_label",
+      kind: "release",
+      labelSlug: "label-l",
     });
-    const details = (plan.rows as unknown as { detail: string }[]).map((row) => row.detail);
+    await seedFrontier({
+      externalId: "mb_artist_a",
+      hop: 1,
+      id: "musicbrainz:artist:mb_artist_a",
+      kind: "artist",
+    });
+    const options = {
+      fetchImpl: saFetch([
+        { pageviews: 6, value: "/label/label-l" },
+        { pageviews: 9, value: "/artist/artist-a" },
+      ]),
+      now: NOW,
+    };
+    await clearRepairs();
+    const first = await recordDemand(options);
 
-    expect(details.some((detail) => /^SCAN tracks\b/.test(detail))).toBe(false);
-    expect(details.some((detail) => /^SEARCH tracks\b/.test(detail))).toBe(true);
-    expect(
-      details.some((detail) =>
-        /SEARCH track_artists USING INDEX track_artists_artist_id_idx/.test(detail),
-      ),
-    ).toBe(true);
+    expect(await repairedTracks()).toEqual(["t1"]);
+    expect(await repairedCrawlSources()).toEqual(["artist:mb_artist_a", "label:label-l"]);
+
+    await clearRepairs();
+    const batch = vi.spyOn(db, "batch");
+    const second = await recordDemand(options);
+
+    expect(batch).not.toHaveBeenCalled();
+    expect(second).toEqual(first);
+    expect(second).toMatchObject({ frontierPromoted: 2, tracksScored: 1 });
+    expect(await repairedTracks()).toEqual([]);
+    expect(await repairedCrawlSources()).toEqual([]);
+  });
+
+  it("marks only the tracks and frontier sources whose demand changed", async () => {
+    await seedArtist("art_a", "artist-a", null);
+    await seedLabel("lab_l", "label-l");
+    await seedLabel("lab_m", "label-m");
+    await seedTrack({ artistIds: ["art_a"], trackId: "t_same" });
+    await seedTrack({ labelId: "lab_l", trackId: "t_dropped" });
+    await seedTrack({ labelId: "lab_m", trackId: "t_added" });
+    for (const slug of ["label-l", "label-m"]) {
+      await seedFrontier({
+        externalId: `rel-${slug}`,
+        hop: 1,
+        id: `n_${slug}`,
+        kind: "release",
+        labelSlug: slug,
+      });
+    }
+    await recordDemand({
+      fetchImpl: saFetch([
+        { pageviews: 2, value: "/artist/artist-a" },
+        { pageviews: 3, value: "/label/label-l" },
+      ]),
+      now: NOW,
+    });
+    await seedFrontier({
+      externalId: "mb_old",
+      hop: 1,
+      id: "n_done_artist",
+      kind: "artist",
+      state: "done",
+    });
+    await db.execute("update crawl_frontier set demand_rank = 0 where id = 'n_done_artist'");
+    await clearRepairs();
+
+    await recordDemand({
+      fetchImpl: saFetch([
+        { pageviews: 2, value: "/artist/artist-a" },
+        { pageviews: 4, value: "/label/label-m" },
+      ]),
+      now: NOW,
+    });
+
+    expect(await demandScore("t_same")).toBe(2);
+    expect(await demandScore("t_dropped")).toBeNull();
+    expect(await demandScore("t_added")).toBe(4);
+    expect(await repairedTracks()).toEqual(["t_added", "t_dropped"]);
+    expect(await demandRank("n_label-l")).toBe(1);
+    expect(await demandRank("n_label-m")).toBe(0);
+    expect(await demandRank("n_done_artist")).toBe(1);
+    expect(await repairedCrawlSources()).toEqual([
+      "artist:mb_old",
+      "label:label-l",
+      "label:label-m",
+    ]);
+  });
+
+  it("splits a large change into several write batches and finishes after a failed one", async () => {
+    await seedLabel("lab_l", "label-l");
+    await db.execute(`with recursive n(i) as (select 1 union all select i + 1 from n where i < 600)
+      insert into tracks (track_id, title, artists_json, label_id, duration_ms)
+      select 'bulk_' || i, 'Title', '["Someone"]', 'lab_l', 210000 from n`);
+    const options = {
+      fetchImpl: saFetch([{ pageviews: 6, value: "/label/label-l" }]),
+      now: NOW,
+    };
+    const realBatch = db.batch.bind(db);
+    const batch = vi
+      .spyOn(db, "batch")
+      .mockImplementationOnce(realBatch)
+      .mockRejectedValueOnce(new Error("write lost"));
+
+    await expect(recordDemand(options)).rejects.toThrow("write lost");
+    expect((await db.execute(TRACKS_SCORED_SQL)).rows[0]?.n).toBe(250);
+    expect(await repairedTracks()).toHaveLength(250);
+
+    batch.mockClear();
+    expect(await recordDemand(options)).toMatchObject({ tracksScored: 600 });
+    expect(batch).toHaveBeenCalledTimes(2);
+    expect(await repairedTracks()).toHaveLength(600);
+  });
+
+  it("finds changed scores without scanning tracks or credits", async () => {
+    const statement = trackScoreChangesStatement(
+      new Map([
+        ["art_a", 5],
+        ["art_b", 7],
+      ]),
+      new Map([["label-l", 3]]),
+    );
+    const plan = await db.execute({
+      args: statement.args,
+      sql: `explain query plan ${statement.sql}`,
+    });
+    const details = plan.rows
+      .map((row) => (typeof row.detail === "string" ? row.detail : ""))
+      .join(" | ");
+
+    expect(details).not.toMatch(/SCAN (tracks|track_artists|labels)\b/);
+    expect(details).toContain("SEARCH track_artists USING INDEX track_artists_artist_id_idx");
+    expect(details).toContain("SEARCH tracks USING INDEX tracks_demand_score_idx");
   });
 });
 
