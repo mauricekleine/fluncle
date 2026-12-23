@@ -10,7 +10,7 @@ The wrapper sets absolute `bun` and `fluncle` paths because a host timer can sta
 
 **The gate** is one countless admin read and a sort. It counts only labels a round can research: a label with no `mb_label_id` (nothing says which same-named entity it is) and a label already carrying per-label artist rules (a settled `dnb_partial`) are excluded, exactly as the skill's pull excludes them, so neither can hold the threshold up forever.
 
-**The round** runs only when the gate fires. It reads the operator's live boundary (enabled and disabled label names, the global artist rules), slices the worklist into batches, and runs one `claude -p` per batch under bounded concurrency. Each batch reads the skill’s [worker rulings reference](../../../../packages/skills/fluncle-label-triage/references/worker-rulings.md) for its DSP oracle ladder, 15 % census rule and four standing rulings, collects evidence with one batch `--out`/`--manifest` command, reads the text summaries and live calibration, and returns structured verdicts for the labels whose collection completed. Missing collection stays in the carry for the next natural round. The script — never the model — records each verdict with `fluncle admin labels triage` under one round id.
+**The round** runs only when the gate fires. It reads the operator's live boundary (enabled and disabled label names, the global artist rules), slices the worklist into batches, and runs one `claude -p` per batch under bounded concurrency. Each batch reads the skill’s [worker rulings reference](../../../../packages/skills/fluncle-label-triage/references/worker-rulings.md) for its DSP oracle ladder, 15 % census rule and four standing rulings, collects evidence with one batch `--out`/`--manifest` command, reads the text summaries and live calibration, and returns structured verdicts for the labels whose collection completed. A label whose collection failed comes back as `deferred` with a reason and stays in the carry for the next natural round; that does not fail the run. A label that comes back in neither list is `missed` and fails its batch. The script — never the model — records each verdict with `fluncle admin labels triage` under one round id.
 
 Calibration uses the agent token to read `GET /api/v1/admin/labels?seedState=enabled&view=names`, the matching disabled view, and the global artist rules over HTTP. Each read gets one retry on a timeout or HTTP 5xx before the round fails closed. The label views select and return only names.
 
@@ -73,7 +73,7 @@ LABEL TRIAGE GATE: HOLD undecided=247 excluded=31 carried=0 never-looked=9 stale
 {"checked":0,"gate":"hold","ok":true,"produced":0,…}
 ```
 
-`HOLD` is a healthy answer. When it fires, a `LABEL TRIAGE WORKLIST:` line names the slugs this round researches, and the summary carries `roundId`, `batches`, `batchesFailed`, `produced` (proposals recorded), `missed`, `verdicts` per bucket, `tokens` and `usd`. The proposals show on `/admin/labels` under each waiting label; the ruling stays the operator's.
+`HOLD` is a healthy answer. When it fires, a `LABEL TRIAGE WORKLIST:` line names the slugs this round researches, and the summary carries `roundId`, `batches`, `batchesFailed`, `produced` (proposals recorded), `deferred` (each slug with its reason), `missed`, `verdicts` per bucket, `tokens` and `usd`. The proposals show on `/admin/labels` under each waiting label; the ruling stays the operator's.
 
 ## Box activation is OPERATOR-GATED
 

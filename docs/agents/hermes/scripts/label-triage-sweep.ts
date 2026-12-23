@@ -86,8 +86,10 @@ export type TriagePayload = {
 
 export type Spend = { tokens: number; usd: number | null };
 
+export type DeferredLabel = { reason: string; slug: string };
+
 export type BatchResearch =
-  | { labels: ResearchedLabel[]; ok: true; spend: Spend }
+  | { deferred: DeferredLabel[]; labels: ResearchedLabel[]; ok: true; spend: Spend }
   | { detail: string; ok: false; reason: "claude_auth" | "claude_error"; spend: Spend };
 
 export type Calibration = { disabled: string[]; enabled: string[]; globalRules: string[] };
@@ -118,6 +120,7 @@ export type RoundSummary = {
   batches: number;
   batchesFailed: number;
   checked: number;
+  deferred: DeferredLabel[];
   failures: string[];
   missed: number;
   ok: boolean;
@@ -336,6 +339,7 @@ export async function runRound(
     batches: batches.length,
     batchesFailed: 0,
     checked: 0,
+    deferred: [],
     failures: [],
     missed: 0,
     ok: false,
@@ -420,6 +424,15 @@ export async function runRound(
       }
     }
 
+    for (const { reason, slug } of research.deferred) {
+      if (!wanted.has(slug) || seen.has(slug)) {
+        continue;
+      }
+      seen.add(slug);
+      summary.deferred.push({ reason, slug });
+      log(`deferred ${slug}: ${reason}`);
+    }
+
     const missed = batch.filter((label) => !seen.has(label.slug)).map((label) => label.slug);
     if (missed.length > 0) {
       batchFailed = true;
@@ -444,7 +457,12 @@ export async function runRound(
 }
 
 export function alertText(summary: RoundSummary): string {
-  const failures = summary.failures.slice(0, 5).map((line) => `- ${line.slice(0, 300)}`);
+  const failures = [
+    ...summary.failures,
+    ...summary.deferred.map(({ reason, slug }) => `deferred ${slug}: ${reason}`),
+  ]
+    .slice(0, 5)
+    .map((line) => `- ${line.slice(0, 300)}`);
 
   return [
     `Fluncle label-triage: round ${summary.roundId} FAILED (${summary.reason ?? "unknown"}) — recorded ${summary.produced}/${summary.checked} proposals, ${summary.batchesFailed}/${summary.batches} batches failed.`,
@@ -530,8 +548,19 @@ const VERDICT_ITEM_SCHEMA = {
 
 export const RESEARCH_SCHEMA = JSON.stringify({
   additionalProperties: false,
-  properties: { verdicts: { items: VERDICT_ITEM_SCHEMA, type: "array" } },
-  required: ["verdicts"],
+  properties: {
+    deferred: {
+      items: {
+        additionalProperties: false,
+        properties: { reason: { type: "string" }, slug: { type: "string" } },
+        required: ["slug", "reason"],
+        type: "object",
+      },
+      type: "array",
+    },
+    verdicts: { items: VERDICT_ITEM_SCHEMA, type: "array" },
+  },
+  required: ["verdicts", "deferred"],
   type: "object",
 });
 
@@ -560,7 +589,7 @@ Research the EXACT MusicBrainz entity named by each \`mb_label_id\`, never a sam
 ## Evidence
 Collect all MBIDs in this batch with ONE foreground command: \`fluncle admin labels evidence <mb_label_id> [<mb_label_id> ...] --out evidence/research --manifest evidence/manifest.jsonl --timeout ${evidenceTimeout}\`. For genuinely two-sided labels, collect the mixed-label subset together with \`fluncle admin labels evidence <mb_label_id> [<mb_label_id> ...] --census --out evidence/census --manifest evidence/manifest.jsonl --timeout ${evidenceTimeout}\`. Set the Bash tool timeout 600000; the CLI deadline is capped at 540 s so its exit-124 message ends the call first. The CLI fetches serially under shared source limiters and writes complete JSON and text files atomically, named by resolved MBID so a failed-label retry preserves successful labels' files.
 
-Read the printed text summaries first. Open saved JSON with the file-read tool only for ruling-specific fields, using the manifest paths. JSON has top-level \`label\`, \`fetchedAt\`, \`ok\`, \`partial\`, \`requests\`, \`errors\`, \`sources\`; each \`sources.<name>\` (musicbrainz, discogs, beatport, apple) has \`status\` (ok, partial, error, no_link, not_configured, skipped), and may omit \`data\`, \`errors\`, \`note\` or \`cached\`. Census counts live at \`sources.musicbrainz.data.census\`; imprint relations at \`sources.musicbrainz.data.label.labelRelations\`. Silent sources are not negative genre evidence. A collection failure is not an \`unclear\` genre ruling. Leave that label out of the verdicts so the sweep carries it to the next natural round. **Do not write fetchers.** You have no other network command. Read the ladder in the rulings reference and record which rung answered and its exact genre string.
+Read the printed text summaries first. Open saved JSON with the file-read tool only for ruling-specific fields, using the manifest paths. JSON has top-level \`label\`, \`fetchedAt\`, \`ok\`, \`partial\`, \`requests\`, \`errors\`, \`sources\`; each \`sources.<name>\` (musicbrainz, discogs, beatport, apple) has \`status\` (ok, partial, error, no_link, not_configured, skipped), and may omit \`data\`, \`errors\`, \`note\` or \`cached\`. Census counts live at \`sources.musicbrainz.data.census\`; imprint relations at \`sources.musicbrainz.data.label.labelRelations\`. Silent sources are not negative genre evidence. A collection failure is not an \`unclear\` genre ruling. Put that label in \`deferred\` so the sweep carries it to the next natural round. **Do not write fetchers.** You have no other network command. Read the ladder in the rulings reference and record which rung answered and its exact genre string.
 
 ## Buckets
 - **dnb** — predominantly drum & bass or jungle (any subgenre), or a mixed label whose census RAW off-lane first-credit share is ≤ 0.15, with \`block\` rules for the off-lane acts.
@@ -578,7 +607,7 @@ Read the printed text summaries first. Open saved JSON with the file-read tool o
 7. Copy the census \`caveat\` verbatim into \`censusSummary\` when set, and drop your confidence a step.
 
 ## Output
-Return one verdict per label whose collection completed, keyed by its \`slug\`, through the structured schema. Omit labels with collection failures so they are carried to the next natural round. \`evidence\` is one or two lines citing what you actually saw (artists, styles, genre strings, the rung that answered). Do not write any files.`;
+Return one verdict per label whose collection completed, keyed by its \`slug\`, through the structured schema. List every label whose collection failed in \`deferred\` with its \`slug\` and a one-line \`reason\` naming the failed source and its error; \`deferred\` is empty when every collection completed. Every label above appears exactly once, in \`verdicts\` or in \`deferred\`. \`evidence\` is one or two lines citing what you actually saw (artists, styles, genre strings, the rung that answered). Do not write any files.`;
 }
 
 export function claudeArgs(config: ResearchConfig): string[] {
@@ -747,7 +776,25 @@ export function parseResearchReply(stdout: string): BatchResearch {
     };
   }
 
-  return { labels: verdicts.filter(isResearchedLabel), ok: true, spend };
+  const deferred = (structured as { deferred?: unknown }).deferred;
+
+  return {
+    deferred: Array.isArray(deferred) ? deferred.filter(isDeferredLabel) : [],
+    labels: verdicts.filter(isResearchedLabel),
+    ok: true,
+    spend,
+  };
+}
+
+function isDeferredLabel(value: unknown): value is DeferredLabel {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const row = value as Record<string, unknown>;
+
+  return (
+    typeof row.slug === "string" && typeof row.reason === "string" && row.reason.trim().length > 0
+  );
 }
 
 const VERDICTS = new Set(["dnb", "dnb_partial", "not_dnb", "unclear"]);

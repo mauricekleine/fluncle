@@ -16,6 +16,7 @@ import {
   researchConfig,
   researchEnv,
   type CarryStore,
+  type DeferredLabel,
   fileCarryStore,
   parseLabelList,
   type RoundDeps,
@@ -306,6 +307,26 @@ describe("the research process", () => {
     expect(reply.spend).toEqual({ tokens: 1000, usd: 1.5 });
   });
 
+  test("reads deferred labels only when they carry a reason", () => {
+    const read = (structured_output: unknown) => {
+      const reply = parseResearchReply(JSON.stringify({ structured_output }));
+
+      return reply.ok ? reply.deferred : undefined;
+    };
+
+    expect(
+      read({
+        deferred: [
+          { reason: "musicbrainz: HTTP 503", slug: "a" },
+          { reason: " ", slug: "b" },
+          { slug: "c" },
+        ],
+        verdicts: [],
+      }),
+    ).toEqual([{ reason: "musicbrainz: HTTP 503", slug: "a" }]);
+    expect(read({ verdicts: [] })).toEqual([]);
+  });
+
   test("an auth error reply is named as one, so the round stops spending", () => {
     const reply = parseResearchReply(
       JSON.stringify({ is_error: true, result: "OAuth token has expired", subtype: "error" }),
@@ -327,6 +348,7 @@ type Harness = {
 
 function harness(
   research: (slugs: string[], index: number) => ResearchedLabel[] | Error | "auth",
+  defer: (slugs: string[]) => DeferredLabel[] = () => [],
 ): Harness {
   const alerts: string[] = [];
   const recorded: Harness["recorded"] = [];
@@ -370,7 +392,12 @@ function harness(
           throw outcome;
         }
 
-        return { labels: outcome, ok: true, spend: { tokens: 1000, usd: 0.5 } };
+        return {
+          deferred: defer(slugs),
+          labels: outcome,
+          ok: true,
+          spend: { tokens: 1000, usd: 0.5 },
+        };
       },
     },
     lines: [],
@@ -459,6 +486,42 @@ describe("a round that fired", () => {
 
     expect(await sweep(h)).toBe(1);
     expect(finalSummary(h)).toMatchObject({ missed: 2, ok: false });
+  });
+
+  test("a label deferred for failed evidence is carried and named without failing the round", async () => {
+    const h = harness(
+      (slugs) => slugs.slice(0, 1).map((slug) => verdictFor(slug)),
+      (slugs) => [
+        ...slugs.map((slug) => ({ reason: "discogs: timed out", slug })),
+        { reason: "not in this batch", slug: "stranger" },
+      ],
+    );
+
+    expect(await sweep(h)).toBe(0);
+    expect(finalSummary(h)).toMatchObject({
+      batchesFailed: 0,
+      deferred: [
+        { reason: "discogs: timed out", slug: "new-1" },
+        { reason: "discogs: timed out", slug: "new-3" },
+      ],
+      missed: 0,
+      ok: true,
+      produced: 2,
+      unfinished: 2,
+    });
+    expect(h.carry.slugs).toEqual(["new-1", "new-3"]);
+    expect(h.alerts).toEqual([]);
+  });
+
+  test("a round that deferred every label still fails", async () => {
+    const h = harness(
+      () => [],
+      (slugs) => slugs.map((slug) => ({ reason: "musicbrainz: HTTP 503", slug })),
+    );
+
+    expect(await sweep(h)).toBe(1);
+    expect(finalSummary(h)).toMatchObject({ ok: false, produced: 0, reason: "zero_proposals" });
+    expect(h.alerts[0]).toContain("deferred new-0: musicbrainz: HTTP 503");
   });
 
   test("a Claude auth failure stops the round before it spends another batch", async () => {
