@@ -2,10 +2,7 @@ import { Data, Effect } from "effect";
 import { runServerEffect } from "./effect/runtime";
 import { type FetchImpl, readOptionalEnv } from "./env";
 import { getDb, typedRows } from "./db";
-import {
-  type DueWorkStatement,
-  markDueWorkSourceMaintenanceFromSelectStatements,
-} from "./due-work";
+import { type DueWorkStatement, dueWorkSourceMutationStatements } from "./due-work";
 import { markCrawlProjectionRepairsFromSelectStatement } from "./crawl-due-work";
 import { SA_HOSTNAME } from "./simple-analytics";
 
@@ -213,6 +210,94 @@ function placeholders(count: number): string {
 export const TRACKS_SCORED_SQL = `select count(*) as n from tracks indexed by tracks_demand_score_idx
   where demand_score is not null`;
 
+const DEMAND_WRITE_CHUNK_SIZE = 250;
+
+type TrackScoreChange = { score: null | number; track_id: string };
+
+type FrontierRankChange = {
+  external_id: string;
+  id: string;
+  kind: string;
+  label_slug: null | string;
+};
+
+function chunksOf<T>(items: readonly T[]): T[][] {
+  const chunks: T[][] = [];
+
+  for (let start = 0; start < items.length; start += DEMAND_WRITE_CHUNK_SIZE) {
+    chunks.push(items.slice(start, start + DEMAND_WRITE_CHUNK_SIZE));
+  }
+
+  return chunks;
+}
+
+function scoreValues(count: number): string {
+  return Array.from({ length: count }, () => "(?, ?)").join(", ");
+}
+
+export function trackScoreChangesStatement(
+  artistScores: ReadonlyMap<string, number>,
+  labelScores: ReadonlyMap<string, number>,
+): DueWorkStatement {
+  const arms: string[] = [];
+
+  if (artistScores.size > 0) {
+    arms.push(`select track_artists.track_id as track_id, demand.column2 as score
+        from (values ${scoreValues(artistScores.size)}) demand
+        cross join track_artists on track_artists.artist_id = demand.column1`);
+  }
+
+  if (labelScores.size > 0) {
+    arms.push(`select tracks.track_id as track_id, demand.column2 as score
+        from (values ${scoreValues(labelScores.size)}) demand
+        cross join labels on labels.slug = demand.column1
+        cross join tracks on tracks.label_id = labels.id`);
+  }
+
+  const contributions =
+    arms.length > 0 ? arms.join(" union all ") : "select null as track_id, null as score where 0";
+
+  return {
+    args: [...artistScores, ...labelScores].flat(),
+    sql: `with desired as materialized (
+        select track_id, sum(score) as score from (${contributions}) group by track_id
+      )
+      select tracks.track_id, desired.score
+      from desired cross join tracks on tracks.track_id = desired.track_id
+      where tracks.demand_score is not desired.score
+      union all
+      select track_id, null as score from tracks indexed by tracks_demand_score_idx
+      where demand_score is not null and track_id not in (select track_id from desired)`,
+  };
+}
+
+function frontierRepairStatements(
+  changes: readonly FrontierRankChange[],
+  options: { now: string; sourceVersion: string },
+): DueWorkStatement[] {
+  const sources = {
+    artist: new Set(changes.filter((row) => row.kind === "artist").map((row) => row.external_id)),
+    label: new Set(changes.flatMap((row) => row.label_slug ?? [])),
+  };
+
+  return (["artist", "label"] as const).flatMap((sourceType) => {
+    const ids = [...sources[sourceType]];
+
+    return ids.length === 0
+      ? []
+      : [
+          markCrawlProjectionRepairsFromSelectStatement(
+            sourceType,
+            {
+              args: ids,
+              sql: `select column1 as source_id from (values ${ids.map(() => "(?)").join(", ")})`,
+            },
+            options,
+          ),
+        ];
+  });
+}
+
 export async function recordDemand(
   options: RecordDemandOptions = {},
 ): Promise<RecordDemandSummary> {
@@ -289,147 +374,75 @@ export async function recordDemand(
   const demandedLabelSlugs = [...labelDemandBySlugResolved.keys()];
   const writeTime = now.toISOString();
   const sourceVersion = `demand-rewrite:${crypto.randomUUID()}`;
-  const repairSelectionArms = [
-    `select track_id as subject_id from tracks where demand_score is not null`,
-  ];
-  const repairSelectionArgs: string[] = [];
-
-  if (demandedArtistIds.length > 0) {
-    repairSelectionArms.push(
-      `select track_id as subject_id from track_artists
-       where artist_id in (${placeholders(demandedArtistIds.length)})`,
-    );
-    repairSelectionArgs.push(...demandedArtistIds);
-  }
-
-  if (demandedLabelSlugs.length > 0) {
-    repairSelectionArms.push(
-      `select track_id as subject_id from tracks
-       where label_id in (
-         select id from labels where slug in (${placeholders(demandedLabelSlugs.length)})
-       )`,
-    );
-    repairSelectionArgs.push(...demandedLabelSlugs);
-  }
-
-  const writes: DueWorkStatement[] = [
-    markCrawlProjectionRepairsFromSelectStatement(
-      "label",
-      {
-        args: [],
-        sql: `select distinct label_slug as source_id from crawl_frontier
-              where demand_rank = 0 and label_slug is not null`,
-      },
-      { now: writeTime, sourceVersion },
-    ),
-    markCrawlProjectionRepairsFromSelectStatement(
-      "artist",
-      {
-        args: [],
-        sql: `select distinct external_id as source_id from crawl_frontier
-              where demand_rank = 0 and kind = 'artist'`,
-      },
-      { now: writeTime, sourceVersion },
-    ),
-    ...markDueWorkSourceMaintenanceFromSelectStatements(
-      "track",
-      { args: repairSelectionArgs, sql: repairSelectionArms.join(" union ") },
-      {
-        markerVersion: sourceVersion,
-        now: writeTime,
-        producer: "demand-score-rewrite",
-      },
-    ),
-    { args: [], sql: `update tracks set demand_score = null where demand_score is not null` },
-    { args: [], sql: `update crawl_frontier set demand_rank = 1 where demand_rank = 0` },
-  ];
-
-  if (artistDemandById.size > 0) {
-    const demandRows = [...artistDemandById.entries()];
-
-    writes.push({
-      args: demandRows.flatMap(([artistId, demand]) => [artistId, demand.pageviews]),
-
-      sql: `with demand(artist_id, score) as
-              (values ${demandRows.map(() => "(?, ?)").join(", ")})
-            update tracks set demand_score = coalesce(demand_score, 0) + (
-              select sum(demand.score) from track_artists
-              join demand on demand.artist_id = track_artists.artist_id
-              where track_artists.track_id = tracks.track_id
-            ) where track_id in (
-              select track_artists.track_id from track_artists
-              join demand on demand.artist_id = track_artists.artist_id
-            )`,
-    });
-  }
-
-  if (labelDemandBySlugResolved.size > 0) {
-    const demandRows = [...labelDemandBySlugResolved.entries()];
-    writes.push({
-      args: demandRows.flatMap(([slug, pageviews]) => [slug, pageviews]),
-      sql: `with demand(label_slug, score) as
-              (values ${demandRows.map(() => "(?, ?)").join(", ")})
-            update tracks set demand_score = coalesce(demand_score, 0) + (
-              select demand.score from labels
-              join demand on demand.label_slug = labels.slug
-              where labels.id = tracks.label_id
-            ) where label_id in (
-              select labels.id from labels join demand on demand.label_slug = labels.slug
-            )`,
-    });
-    writes.push({
-      args: demandedLabelSlugs,
-      sql: `with demand(label_slug) as
-              (values ${demandedLabelSlugs.map(() => "(?)").join(", ")})
-            update crawl_frontier set demand_rank = 0
-            where state = 'pending' and label_slug in (select label_slug from demand)`,
-    });
-    writes.push(
-      markCrawlProjectionRepairsFromSelectStatement(
-        "label",
-        {
-          args: demandedLabelSlugs,
-          sql: `select column1 as source_id
-                from (values ${demandedLabelSlugs.map(() => "(?)").join(", ")})`,
-        },
-        {
-          now: writeTime,
-          onlyIfPreviousStatementChanged: true,
-          sourceVersion,
-        },
+  const wantedNodeIds = demandedArtistMbids.map((mbid) => `musicbrainz:artist:${mbid}`);
+  const wantedPending = `state = 'pending' and (
+      label_slug in (${placeholders(demandedLabelSlugs.length)})
+      or id in (${placeholders(wantedNodeIds.length)})
+    )`;
+  const wantedArgs = [...demandedLabelSlugs, ...wantedNodeIds];
+  const [scoreChangesResult, demotedResult, promotedNodesResult] = await Promise.all([
+    db.execute(
+      trackScoreChangesStatement(
+        new Map([...artistDemandById].map(([id, demand]) => [id, demand.pageviews])),
+        labelDemandBySlugResolved,
       ),
-    );
-  }
+    ),
+    db.execute({
+      args: wantedArgs,
+      sql: `select id, kind, external_id, label_slug from crawl_frontier
+            where demand_rank = 0 and (${wantedPending}) is not true`,
+    }),
+    db.execute({
+      args: wantedArgs,
+      sql: `select id, kind, external_id, label_slug from crawl_frontier
+            where demand_rank <> 0 and ${wantedPending}`,
+    }),
+  ]);
 
-  if (demandedArtistMbids.length > 0) {
-    writes.push({
-      args: demandedArtistMbids,
-
-      sql: `with demand(artist_mbid) as
-              (values ${demandedArtistMbids.map(() => "(?)").join(", ")})
-            update crawl_frontier set demand_rank = 0
-            where id in (
-              select 'musicbrainz:artist:' || artist_mbid from demand
-            ) and state = 'pending'`,
-    });
-    writes.push(
-      markCrawlProjectionRepairsFromSelectStatement(
-        "artist",
-        {
-          args: demandedArtistMbids,
-          sql: `select column1 as source_id
-                from (values ${demandedArtistMbids.map(() => "(?)").join(", ")})`,
-        },
-        {
-          now: writeTime,
-          onlyIfPreviousStatementChanged: true,
-          sourceVersion,
-        },
+  for (const changes of chunksOf(typedRows<TrackScoreChange>(scoreChangesResult.rows))) {
+    await db.batch(
+      dueWorkSourceMutationStatements(
+        [
+          {
+            args: changes.flatMap((change) => [change.track_id, change.score]),
+            sql: `update tracks set demand_score = demand.column2
+                  from (values ${scoreValues(changes.length)}) demand
+                  where tracks.track_id = demand.column1`,
+          },
+        ],
+        changes.map((change) => ({ subjectId: change.track_id, subjectType: "track" })),
+        { markerVersion: sourceVersion, now: writeTime, producer: "demand-score-rewrite" },
       ),
+      "write",
     );
   }
 
-  await db.batch(writes, "write");
+  for (const nodes of chunksOf(typedRows<FrontierRankChange>(demotedResult.rows))) {
+    await db.batch(
+      [
+        {
+          args: nodes.map((node) => node.id),
+          sql: `update crawl_frontier set demand_rank = 1 where id in (${placeholders(nodes.length)})`,
+        },
+        ...frontierRepairStatements(nodes, { now: writeTime, sourceVersion }),
+      ],
+      "write",
+    );
+  }
+
+  for (const nodes of chunksOf(typedRows<FrontierRankChange>(promotedNodesResult.rows))) {
+    await db.batch(
+      [
+        {
+          args: nodes.map((node) => node.id),
+          sql: `update crawl_frontier set demand_rank = 0
+                where id in (${placeholders(nodes.length)}) and state = 'pending'`,
+        },
+        ...frontierRepairStatements(nodes, { now: writeTime, sourceVersion }),
+      ],
+      "write",
+    );
+  }
 
   let tracksScored = 0;
 

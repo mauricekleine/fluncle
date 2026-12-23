@@ -333,7 +333,7 @@ Three constraints are load-bearing and non-negotiable:
 - **The veto always wins.** `demand_score` sits below `capture_priority`, and the `capture_priority >= 0` exclusion runs first (in `kindClause`), so a ruled-out label (tier −1) or a duplicate (−2) is never resurrected by demand however many pageviews it has. Breadth-first by hop is likewise preserved: `demand_rank` only tiebreaks within a hop.
 - **The seed-allowlist gate is untouched.** A demanded label that is not an enabled seed has no pending frontier nodes, so promoting it does nothing — demand can never widen the crawl past the operator's rulings.
 
-The rewrite is a full **clear-then-set** each run, so it is idempotent, deterministic, and bounded (the demanded set is the head of the pageview distribution). Unprovisioned (no key), the op is a clean no-op — it writes nothing at all, so a transient missing key never wipes the columns.
+Each run computes the whole wanted state in a read, then **writes only the rows that differ**, in batches of at most 250. Each batch marks projection repairs for exactly those rows, so an unchanged night writes nothing and leaves no repair backlog. The result is idempotent and deterministic; if a batch fails, the next run finishes the remaining rows. Unprovisioned (no key), the op is a clean no-op — it writes nothing at all, so a transient missing key never wipes the columns.
 
 ## Label outliers (the review list for what the gate let through)
 
