@@ -40,7 +40,10 @@ function encodeRfc3986(value: string): string {
 }
 
 function canonicalUri(pathname: string): string {
-  return pathname.split("/").map(encodeRfc3986).join("/");
+  return pathname
+    .split("/")
+    .map((segment) => encodeRfc3986(decodeURIComponent(segment)))
+    .join("/");
 }
 
 function canonicalQuery(url: URL): string {
@@ -55,31 +58,23 @@ function canonicalQuery(url: URL): string {
   return pairs.map(([key, value]) => `${key}=${value}`).join("&");
 }
 
-export function amzDate(now: Date): string {
-  return now.toISOString().replace(/[:-]|\.\d{3}/g, "");
-}
-
-export type SignS3RequestOptions = {
+export async function signS3Request(options: {
   accessKeyId: string;
-
   body?: Uint8Array;
   contentType?: string;
   method: string;
   now: Date;
+  payloadHashSha256?: string;
   region: string;
   secretAccessKey: string;
   service: string;
   url: string;
-};
-
-export async function signS3Request(
-  options: SignS3RequestOptions,
-): Promise<Record<string, string>> {
+}): Promise<Record<string, string>> {
   const url = new URL(options.url);
-  const stamp = amzDate(options.now);
+  const stamp = options.now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   const dateStamp = stamp.slice(0, 8);
-  const payloadHash = await sha256Hex(options.body ?? new Uint8Array());
-
+  const payloadHash =
+    options.payloadHashSha256 ?? (await sha256Hex(options.body ?? new Uint8Array()));
   const headers: Record<string, string> = {
     host: url.host,
     "x-amz-content-sha256": payloadHash,
@@ -90,10 +85,9 @@ export async function signS3Request(
     headers["content-type"] = options.contentType;
   }
 
-  const signedHeaderNames = Object.keys(headers).sort();
-  const canonicalHeaders = signedHeaderNames.map((name) => `${name}:${headers[name]}\n`).join("");
-  const signedHeaders = signedHeaderNames.join(";");
-
+  const names = Object.keys(headers).sort();
+  const canonicalHeaders = names.map((name) => `${name}:${headers[name]}\n`).join("");
+  const signedHeaders = names.join(";");
   const canonicalRequest = [
     options.method,
     canonicalUri(url.pathname),
@@ -102,7 +96,6 @@ export async function signS3Request(
     signedHeaders,
     payloadHash,
   ].join("\n");
-
   const scope = `${dateStamp}/${options.region}/${options.service}/aws4_request`;
   const stringToSign = ["AWS4-HMAC-SHA256", stamp, scope, await sha256Hex(canonicalRequest)].join(
     "\n",
@@ -115,7 +108,6 @@ export async function signS3Request(
   }
 
   const signature = toHex(await hmac(signingKey, stringToSign));
-
   const { host: _host, ...sent } = headers;
 
   return {

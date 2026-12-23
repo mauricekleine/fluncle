@@ -21,7 +21,6 @@ import {
   sonicGateOpen,
   sonicSubScore,
   tasteSubScore,
-  transitionsAlong,
 } from "./mixability";
 import { parseKey, toCamelot } from "@fluncle/contracts/util/key-camelot";
 
@@ -215,9 +214,8 @@ describe("path search (the dream-weaver)", () => {
     const pool = [track({ key: "A minor" }), track({ key: "E minor" }), track({})];
     const result = orderMixPath(pool);
 
-    const transitions = transitionsAlong(result.order, pool);
-    expect(transitions.some((t) => t.flagged)).toBe(true);
-    expect(Number.isFinite(result.totalCost)).toBe(true);
+    expect(scoreMix(track({ key: "E minor" }), track({})).flagged).toBe(true);
+    expect(result.totalCost).toBeCloseTo(0.3, 6);
   });
 
   it("is fully deterministic", () => {

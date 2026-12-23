@@ -4,17 +4,15 @@ export function releaseTodayUtc(now: Date): string {
   return now.toISOString().slice(0, 10);
 }
 
+export function releaseDayUtc(now: Date, daysAgo: number): string {
+  return releaseTodayUtc(new Date(now.getTime() - daysAgo * 24 * 60 * 60 * 1000));
+}
+
 export function releaseWindowLowerBound(day: string): string {
   if (!day.endsWith("-01")) {
     return day;
   }
   return day.endsWith("-01-01") ? day.slice(0, 4) : day.slice(0, 7);
-}
-
-export function isUpcomingRelease(releaseDate: null | string, today: string): boolean {
-  return (
-    releaseDate !== null && /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(releaseDate) && releaseDate > today
-  );
 }
 
 export function validReleaseDateSql(column: string): string {

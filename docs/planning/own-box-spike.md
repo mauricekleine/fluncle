@@ -43,7 +43,7 @@ Every Workers binding needs a Node/Bun equivalent. Most are thin:
 | `env` from `cloudflare:workers`                             | `process.env` behind the existing `env.ts` `readEnvs` seam (swap the source)                                                                                                     |
 | `waitUntil` from `cloudflare:workers`                       | a shim: `(p) => { p.catch(logError) }` — a long-lived process needs no keep-alive                                                                                                |
 | `caches.default` (the Phase 0 edge-cache engine)            | **deleted** — a true origin behind the CDN caches natively via `Cache-Control: s-maxage/stale-while-revalidate`. The purge (CF cache-purge API) is origin-agnostic and **stays** |
-| R2 bindings (`env.VIDEOS`, `env.SOURCE_AUDIO`)              | R2 over its S3 endpoint (`aws-sigv4` already in the repo)                                                                                                                        |
+| R2 bindings (`env.VIDEOS`, `env.SOURCE_AUDIO`)              | R2 over its S3 endpoint (`aws4fetch` already in the repo)                                                                                                                        |
 | `handleOrpc` / `handleMcp` / TanStack router in `server.ts` | TanStack Start's Node/Bun server target — the app's server entry becomes a Node HTTP handler                                                                                     |
 
 The single biggest unknown is not any one row — it's **whether the whole graph actually boots and serves under Bun with an embedded libSQL replica**. That's what the spike proves.

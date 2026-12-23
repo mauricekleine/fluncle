@@ -1,9 +1,20 @@
 #!/usr/bin/env bun
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import {
+  type AttemptLedger,
+  attemptLedgerPath,
+  clearAttempts,
+  defaultStateDir,
+  planAttempt,
+  readAttemptLedger,
+  recordAttempt,
+  selectWork,
+  writeAttemptLedger,
+} from "./attempt-ledger";
 import { curlUrlConfig } from "./curl-config";
 import { type BoxCostEvent, emitCost, parseAuthoringSpend } from "./cost-emit";
 import {
@@ -21,9 +32,7 @@ const QUEUE_LIMIT = 200;
 
 export const MAX_BIO_ATTEMPTS = 3;
 
-const STATE_DIR =
-  process.env.ENTITY_BIO_STATE_DIR ??
-  join(process.env.HOME ?? "/opt/data/home", ".entity-bio-sweep");
+const STATE_DIR = process.env.ENTITY_BIO_STATE_DIR ?? defaultStateDir("entity-bio-sweep");
 
 const fluncleBin = (): string => process.env.FLUNCLE_BIN ?? "fluncle";
 const claudeBin = (): string => process.env.CLAUDE_BIN ?? "claude";
@@ -199,86 +208,18 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-export type AttemptRecord = { attempts: number; lastAttemptEpoch: number };
-export type AttemptLedger = Map<string, AttemptRecord>;
-
 export function attemptKey(kind: EntityKind, slug: string): string {
   return `${kind}:${slug}`;
 }
 
-export function attemptLedgerPath(): string {
-  return join(STATE_DIR, "attempts");
-}
-
-export function parseAttemptLedger(text: string): AttemptLedger {
-  const ledger: AttemptLedger = new Map();
-
-  for (const line of text.split("\n")) {
-    const [key, attempts, epoch] = line.split("\t");
-    const parsed = Number.parseInt(attempts ?? "", 10);
-
-    if (!key || !Number.isFinite(parsed) || parsed <= 0) {
-      continue;
-    }
-
-    const parsedEpoch = Number.parseInt(epoch ?? "", 10);
-
-    ledger.set(key, {
-      attempts: parsed,
-      lastAttemptEpoch: Number.isFinite(parsedEpoch) ? parsedEpoch : 0,
-    });
-  }
-
-  return ledger;
-}
-
-export function formatAttemptLedger(ledger: AttemptLedger): string {
-  return [...ledger.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([key, record]) => `${key}\t${record.attempts}\t${record.lastAttemptEpoch}`)
-    .join("\n");
-}
-
-export function planAttempt(
+export function planBioAttempt(
   ledger: AttemptLedger,
   kind: EntityKind,
   slug: string,
 ): { attempt: number; exhausted: boolean; final: boolean; spent: number } {
-  const spent = ledger.get(attemptKey(kind, slug))?.attempts ?? 0;
-  const attempt = spent + 1;
+  const plan = planAttempt(ledger, attemptKey(kind, slug), MAX_BIO_ATTEMPTS);
 
-  return {
-    attempt,
-    exhausted: spent >= MAX_BIO_ATTEMPTS,
-    final: attempt >= MAX_BIO_ATTEMPTS,
-    spent,
-  };
-}
-
-export function recordAttempt(
-  ledger: AttemptLedger,
-  kind: EntityKind,
-  slug: string,
-  nowEpoch: number,
-): AttemptLedger {
-  const key = attemptKey(kind, slug);
-
-  ledger.set(key, {
-    attempts: (ledger.get(key)?.attempts ?? 0) + 1,
-    lastAttemptEpoch: nowEpoch,
-  });
-
-  return ledger;
-}
-
-export function clearAttempts(
-  ledger: AttemptLedger,
-  kind: EntityKind,
-  slug: string,
-): AttemptLedger {
-  ledger.delete(attemptKey(kind, slug));
-
-  return ledger;
+  return { ...plan, final: plan.attempt >= MAX_BIO_ATTEMPTS };
 }
 
 export function selectBioWork(
@@ -287,38 +228,13 @@ export function selectBioWork(
   kind: EntityKind,
   cap: number,
 ): { exhausted: QueueRow[]; work: QueueRow[] } {
-  const exhausted: QueueRow[] = [];
-  const workable: QueueRow[] = [];
-
-  for (const row of queue) {
-    if (row.slug && planAttempt(ledger, kind, row.slug).exhausted) {
-      exhausted.push(row);
-      continue;
-    }
-
-    workable.push(row);
-  }
-
-  return { exhausted, work: workable.slice(0, cap) };
-}
-
-function readAttemptLedger(path: string): AttemptLedger {
-  try {
-    return parseAttemptLedger(readFileSync(path, "utf8"));
-  } catch {
-    return new Map();
-  }
-}
-
-function writeAttemptLedger(path: string, ledger: AttemptLedger): void {
-  try {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `${formatAttemptLedger(ledger)}\n`, "utf8");
-  } catch (error) {
-    log(
-      `could not persist the attempt ledger (${error instanceof Error ? error.message : String(error)}) — the budget may be re-spent next tick`,
-    );
-  }
+  return selectWork(
+    queue,
+    ledger,
+    (row) => (row.slug ? attemptKey(kind, row.slug) : null),
+    cap,
+    MAX_BIO_ATTEMPTS,
+  );
 }
 
 function run(
@@ -640,7 +556,7 @@ function deliverBio(input: {
 
 function logExhausted(kind: EntityKind, slug: string): void {
   log(
-    `${slug}: EXHAUSTED — ${MAX_BIO_ATTEMPTS} drafts were rejected, giving up on this ${kind} (delete its line from ${attemptLedgerPath()} to re-arm)`,
+    `${slug}: EXHAUSTED — ${MAX_BIO_ATTEMPTS} drafts were rejected, giving up on this ${kind} (delete its line from ${attemptLedgerPath(STATE_DIR)} to re-arm)`,
   );
 }
 
@@ -658,7 +574,7 @@ async function describeOneWithOptions(
     return { cost: null, outcome: "skipped" };
   }
 
-  if (ledger && planAttempt(ledger, kind, slug).exhausted) {
+  if (ledger && planBioAttempt(ledger, kind, slug).exhausted) {
     logExhausted(kind, slug);
 
     return { cost: null, outcome: "exhausted" };
@@ -688,7 +604,7 @@ async function describeOneWithOptions(
 
   for (;;) {
     const plan = ledger
-      ? planAttempt(ledger, kind, slug)
+      ? planBioAttempt(ledger, kind, slug)
       : { attempt: 1, exhausted: false, final: false, spent: 0 };
 
     if (plan.exhausted) {
@@ -729,13 +645,13 @@ async function describeOneWithOptions(
     }
 
     rejection = delivery.rejection;
-    recordAttempt(ledger, kind, slug, Math.floor(Date.now() / 1000));
+    recordAttempt(ledger, attemptKey(kind, slug), Math.floor(Date.now() / 1000));
 
     if (ledgerPath) {
-      writeAttemptLedger(ledgerPath, ledger);
+      writeAttemptLedger(ledgerPath, ledger, log);
     }
 
-    if (planAttempt(ledger, kind, slug).exhausted) {
+    if (planBioAttempt(ledger, kind, slug).exhausted) {
       log(
         `${slug}: EXHAUSTED — the last of ${MAX_BIO_ATTEMPTS} drafts was still rejected${
           rejection ? ` (${rejection})` : ""
@@ -749,8 +665,8 @@ async function describeOneWithOptions(
   const outcome = delivery.outcome;
 
   if (ledger && ledgerPath && (outcome === "authored" || outcome === "alreadyBio")) {
-    clearAttempts(ledger, kind, slug);
-    writeAttemptLedger(ledgerPath, ledger);
+    clearAttempts(ledger, attemptKey(kind, slug));
+    writeAttemptLedger(ledgerPath, ledger, log);
   }
 
   if (dryRun) {
@@ -897,7 +813,7 @@ async function runBioReadPhase(kind: EntityKind, statePath: string): Promise<voi
     return;
   }
 
-  const ledger = readAttemptLedger(attemptLedgerPath());
+  const ledger = readAttemptLedger(attemptLedgerPath(STATE_DIR));
   const { exhausted, work } = selectBioWork(queue, ledger, kind, BATCH_CAP);
   const state: PhasedBioRead = {
     exhausted,
@@ -978,7 +894,7 @@ async function runPhasedBioMain(kind: EntityKind): Promise<void> {
     }
 
     const summary = createBioSweepSummary(kind);
-    const ledgerPath = attemptLedgerPath();
+    const ledgerPath = attemptLedgerPath(STATE_DIR);
     const ledger = readAttemptLedger(ledgerPath);
     summary.exhausted = readState.exhausted.length;
 
@@ -1013,7 +929,7 @@ async function runPhasedBioMain(kind: EntityKind): Promise<void> {
       const attempted = new Map<string, { authored: AuthoredBio; pending: PendingBio }>();
 
       for (const item of pending) {
-        const plan = planAttempt(ledger, kind, item.row.slug);
+        const plan = planBioAttempt(ledger, kind, item.row.slug);
         if (plan.exhausted) {
           logExhausted(kind, item.row.slug);
           recordBioOutcome(summary, "exhausted");
@@ -1079,9 +995,9 @@ async function runPhasedBioMain(kind: EntityKind): Promise<void> {
         }
 
         if (result.delivery.outcome === "gateSkipped") {
-          recordAttempt(ledger, kind, result.slug, Math.floor(Date.now() / 1000));
-          writeAttemptLedger(ledgerPath, ledger);
-          if (planAttempt(ledger, kind, result.slug).exhausted) {
+          recordAttempt(ledger, attemptKey(kind, result.slug), Math.floor(Date.now() / 1000));
+          writeAttemptLedger(ledgerPath, ledger, log);
+          if (planBioAttempt(ledger, kind, result.slug).exhausted) {
             log(
               `${result.slug}: EXHAUSTED — the last of ${MAX_BIO_ATTEMPTS} drafts was still rejected${
                 result.delivery.rejection ? ` (${result.delivery.rejection})` : ""
@@ -1095,8 +1011,8 @@ async function runPhasedBioMain(kind: EntityKind): Promise<void> {
         }
 
         if (result.delivery.outcome === "authored" || result.delivery.outcome === "alreadyBio") {
-          clearAttempts(ledger, kind, result.slug);
-          writeAttemptLedger(ledgerPath, ledger);
+          clearAttempts(ledger, attemptKey(kind, result.slug));
+          writeAttemptLedger(ledgerPath, ledger, log);
         }
         recordBioOutcome(summary, result.delivery.outcome, result.delivery.gateBypassed);
       }

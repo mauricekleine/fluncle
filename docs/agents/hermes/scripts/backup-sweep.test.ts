@@ -646,7 +646,7 @@ describe("signedPut — the artifact is uploaded without being held", () => {
     expect(received?.headers["content-type"]).toBe("application/gzip");
   });
 
-  test("bytes in hand are signed the way the aws-sigv4 mirror always did", async () => {
+  test("bytes in hand are signed over their own payload hash", async () => {
     const body = new TextEncoder().encode('{"ok":true}\n');
     let seen: Record<string, string> = {};
 

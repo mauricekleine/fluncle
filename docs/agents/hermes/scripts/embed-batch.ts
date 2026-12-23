@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { signS3Request } from "./s3-signer";
 
 const API_BASE_URL = process.env.FLUNCLE_API_BASE_URL ?? "https://www.fluncle.com";
 const API_TOKEN = process.env.FLUNCLE_API_TOKEN ?? "";
@@ -447,100 +448,24 @@ export async function runBatch(args: BatchArgs, deps: BatchDeps): Promise<BatchS
   }
 }
 
-const encoder = new TextEncoder();
-
-function webCryptoBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  return new Uint8Array(bytes);
-}
-
-function toHex(buffer: ArrayBuffer): string {
-  let hex = "";
-
-  for (const byte of new Uint8Array(buffer)) {
-    hex += byte.toString(16).padStart(2, "0");
-  }
-
-  return hex;
-}
-
-async function sha256Hex(data: Uint8Array | string): Promise<string> {
-  const bytes = webCryptoBytes(typeof data === "string" ? encoder.encode(data) : data);
-
-  return toHex(await crypto.subtle.digest("SHA-256", bytes));
-}
-
-async function hmac(key: ArrayBuffer | Uint8Array, data: string): Promise<ArrayBuffer> {
-  const cryptoKey = await crypto.subtle.importKey(
-    "raw",
-    key instanceof ArrayBuffer ? key : webCryptoBytes(key),
-    { hash: "SHA-256", name: "HMAC" },
-    false,
-    ["sign"],
-  );
-
-  return crypto.subtle.sign("HMAC", cryptoKey, encoder.encode(data));
-}
-
-function encodeRfc3986(value: string): string {
-  return encodeURIComponent(value).replace(
-    /[!*'()]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-}
-
-function canonicalUri(pathname: string): string {
-  return pathname.split("/").map(encodeRfc3986).join("/");
-}
-
-async function signS3Get(url: string): Promise<Record<string, string>> {
-  const parsed = new URL(url);
-  const now = new Date();
-  const stamp = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
-  const dateStamp = stamp.slice(0, 8);
-  const payloadHash = await sha256Hex(new Uint8Array());
-  const headers: Record<string, string> = {
-    host: parsed.host,
-    "x-amz-content-sha256": payloadHash,
-    "x-amz-date": stamp,
-  };
-  const names = Object.keys(headers).sort();
-  const canonicalHeaders = names.map((name) => `${name}:${headers[name]}\n`).join("");
-  const signedHeaders = names.join(";");
-  const canonicalRequest = [
-    "GET",
-    canonicalUri(parsed.pathname),
-    "",
-    canonicalHeaders,
-    signedHeaders,
-    payloadHash,
-  ].join("\n");
-  const scope = `${dateStamp}/auto/s3/aws4_request`;
-  const stringToSign = ["AWS4-HMAC-SHA256", stamp, scope, await sha256Hex(canonicalRequest)].join(
-    "\n",
-  );
-
-  let signingKey: ArrayBuffer | Uint8Array = encoder.encode(`AWS4${R2_SECRET_ACCESS_KEY}`);
-
-  for (const part of [dateStamp, "auto", "s3", "aws4_request"]) {
-    signingKey = await hmac(signingKey, part);
-  }
-
-  const signature = toHex(await hmac(signingKey, stringToSign));
-  const { host: _host, ...sent } = headers;
-
-  return {
-    ...sent,
-    authorization: `AWS4-HMAC-SHA256 Credential=${R2_ACCESS_KEY_ID}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
-  };
-}
-
 function encodeKey(key: string): string {
   return key.split("/").map(encodeURIComponent).join("/");
 }
 
 async function r2Get(key: string): Promise<Uint8Array> {
   const url = `${R2_ENDPOINT}/${R2_BUCKET}/${encodeKey(key)}`;
-  const res = await fetch(url, { headers: await signS3Get(url), method: "GET" });
+  const res = await fetch(url, {
+    headers: await signS3Request({
+      accessKeyId: R2_ACCESS_KEY_ID,
+      method: "GET",
+      now: new Date(),
+      region: "auto",
+      secretAccessKey: R2_SECRET_ACCESS_KEY,
+      service: "s3",
+      url,
+    }),
+    method: "GET",
+  });
 
   if (!res.ok) {
     throw new Error(`R2 GET ${key} failed (${res.status}): ${(await res.text()).slice(0, 200)}`);

@@ -48,6 +48,7 @@ import {
   rejectedVideoIds,
   slidingWindowMatch,
 } from "./fingerprint-match";
+import { signS3Request } from "./s3-signer";
 
 const API_BASE_URL = process.env.FLUNCLE_API_BASE_URL ?? "https://www.fluncle.com";
 const API_TOKEN = process.env.FLUNCLE_API_TOKEN ?? "";
@@ -831,91 +832,6 @@ export function verifyCaptureFileDetailed(
   }
 
   return { ber: result.ber, verdict: result.match ? "match" : "mismatch" };
-}
-
-const encoder = new TextEncoder();
-
-function webCryptoBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  return new Uint8Array(bytes);
-}
-function toHex(buffer: ArrayBuffer): string {
-  let hex = "";
-  for (const byte of new Uint8Array(buffer)) {
-    hex += byte.toString(16).padStart(2, "0");
-  }
-  return hex;
-}
-async function sha256Hex(data: Uint8Array | string): Promise<string> {
-  const bytes = webCryptoBytes(typeof data === "string" ? encoder.encode(data) : data);
-  return toHex(await crypto.subtle.digest("SHA-256", bytes));
-}
-async function hmac(key: ArrayBuffer | Uint8Array, data: string): Promise<ArrayBuffer> {
-  const cryptoKey = await crypto.subtle.importKey(
-    "raw",
-    key instanceof ArrayBuffer ? key : webCryptoBytes(key),
-    { hash: "SHA-256", name: "HMAC" },
-    false,
-    ["sign"],
-  );
-  return crypto.subtle.sign("HMAC", cryptoKey, encoder.encode(data));
-}
-function encodeRfc3986(value: string): string {
-  return encodeURIComponent(value).replace(
-    /[!*'()]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-}
-function canonicalUri(pathname: string): string {
-  return pathname.split("/").map(encodeRfc3986).join("/");
-}
-async function signS3Request(options: {
-  accessKeyId: string;
-  body?: Uint8Array;
-  contentType?: string;
-  method: string;
-  now: Date;
-  region: string;
-  secretAccessKey: string;
-  service: string;
-  url: string;
-}): Promise<Record<string, string>> {
-  const url = new URL(options.url);
-  const stamp = options.now.toISOString().replace(/[:-]|\.\d{3}/g, "");
-  const dateStamp = stamp.slice(0, 8);
-  const payloadHash = await sha256Hex(options.body ?? new Uint8Array());
-  const headers: Record<string, string> = {
-    host: url.host,
-    "x-amz-content-sha256": payloadHash,
-    "x-amz-date": stamp,
-  };
-  if (options.contentType) {
-    headers["content-type"] = options.contentType;
-  }
-  const names = Object.keys(headers).sort();
-  const canonicalHeaders = names.map((name) => `${name}:${headers[name]}\n`).join("");
-  const signedHeaders = names.join(";");
-  const canonicalRequest = [
-    options.method,
-    canonicalUri(url.pathname),
-    "",
-    canonicalHeaders,
-    signedHeaders,
-    payloadHash,
-  ].join("\n");
-  const scope = `${dateStamp}/${options.region}/${options.service}/aws4_request`;
-  const stringToSign = ["AWS4-HMAC-SHA256", stamp, scope, await sha256Hex(canonicalRequest)].join(
-    "\n",
-  );
-  let signingKey: ArrayBuffer | Uint8Array = encoder.encode(`AWS4${options.secretAccessKey}`);
-  for (const part of [dateStamp, options.region, options.service, "aws4_request"]) {
-    signingKey = await hmac(signingKey, part);
-  }
-  const signature = toHex(await hmac(signingKey, stringToSign));
-  const { host: _host, ...sent } = headers;
-  return {
-    ...sent,
-    authorization: `AWS4-HMAC-SHA256 Credential=${options.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
-  };
 }
 
 export type ProxyWallKind = "proxy_auth_failed" | "proxy_quota_exhausted";

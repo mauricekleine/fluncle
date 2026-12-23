@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { META_DESCRIPTION_MAX } from "./meta-description";
 import {
   PAGE_TITLE_MAX,
-  albumArtistCredit,
   albumMetaDescription,
   albumPageTitle,
   artistMetaDescription,
@@ -71,30 +70,27 @@ describe("graph page titles say what the page holds", () => {
   });
 });
 
-describe("albumArtistCredit", () => {
+describe("completeAlbumArtistCredit", () => {
+  const complete = (...credits: string[][]) =>
+    completeAlbumArtistCredit({
+      catalogue: credits.slice(1).map((artists) => ({ artists })),
+      catalogueTotal: Math.max(0, credits.length - 1),
+      findings: credits.slice(0, 1).map((artists) => ({ artists })),
+    });
+
   it("credits the artist every track shares", () => {
-    expect(
-      albumArtistCredit([
-        { artists: ["Seba"] },
-        { artists: ["Seba", "Paradox"] },
-        { artists: ["seba"] },
-      ]),
-    ).toBe("Seba");
+    expect(complete(["Seba"], ["Seba", "Paradox"], ["seba"])).toBe("Seba");
   });
 
   it("joins two shared artists", () => {
-    expect(
-      albumArtistCredit([{ artists: ["Calibre", "DRS"] }, { artists: ["DRS", "Calibre"] }]),
-    ).toBe("Calibre & DRS");
+    expect(complete(["Calibre", "DRS"], ["DRS", "Calibre"])).toBe("Calibre & DRS");
   });
 
   it("credits no one on a compilation or an empty record", () => {
-    expect(albumArtistCredit([{ artists: ["Seba"] }, { artists: ["Paradox"] }])).toBeUndefined();
-    expect(albumArtistCredit([])).toBeUndefined();
+    expect(complete(["Seba"], ["Paradox"])).toBeUndefined();
+    expect(complete()).toBeUndefined();
   });
-});
 
-describe("completeAlbumArtistCredit", () => {
   it("credits the shared artist only when every track on the record is loaded", () => {
     const findings = [{ artists: ["Seba"] }];
     const catalogue = [{ artists: ["Seba"] }];

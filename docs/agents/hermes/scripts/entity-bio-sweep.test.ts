@@ -3,6 +3,13 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  attemptLedgerPath,
+  clearAttempts,
+  formatAttemptLedger,
+  parseAttemptLedger,
+  recordAttempt,
+} from "./attempt-ledger";
 import { costEventId } from "./cost-emit";
 import { countDistressLines } from "./fluncle-healthcheck";
 
@@ -79,23 +86,18 @@ process.env["ENTITY_BIO_STATE_DIR"] = STATE_DIR;
 
 const {
   attemptKey,
-  attemptLedgerPath,
   bioCostEvent,
   bioSweepOk,
   buildBioFatalSummary,
   buildRewriteBlock,
-  clearAttempts,
   createBioSweepSummary,
   describeOne,
   exhaustedRecapLine,
-  formatAttemptLedger,
   isAuthorableDraft,
   MAX_BIO_ATTEMPTS,
-  parseAttemptLedger,
-  planAttempt,
+  planBioAttempt,
   readBioRejection,
   recordBioOutcome,
-  recordAttempt,
   selectBioWork,
 } = await import("./entity-bio-sweep");
 
@@ -230,9 +232,9 @@ describe("the attempt ledger (the count that survives a tick)", () => {
   test("round-trips through the on-disk TSV, so a fresh process reads what the last one spent", () => {
     const ledger = new Map();
 
-    recordAttempt(ledger, "artist", "future-signal", 1700000000);
-    recordAttempt(ledger, "artist", "future-signal", 1700000060);
-    recordAttempt(ledger, "label", "invaderz-transmissions", 1700000120);
+    recordAttempt(ledger, attemptKey("artist", "future-signal"), 1700000000);
+    recordAttempt(ledger, attemptKey("artist", "future-signal"), 1700000060);
+    recordAttempt(ledger, attemptKey("label", "invaderz-transmissions"), 1700000120);
 
     const reloaded = parseAttemptLedger(formatAttemptLedger(ledger));
 
@@ -250,42 +252,42 @@ describe("the attempt ledger (the count that survives a tick)", () => {
   test("kind-qualifies the key, so an artist and a label sharing a slug keep separate budgets", () => {
     const ledger = new Map();
 
-    recordAttempt(ledger, "artist", "shogun", 1);
+    recordAttempt(ledger, attemptKey("artist", "shogun"), 1);
 
-    expect(planAttempt(ledger, "artist", "shogun").spent).toBe(1);
-    expect(planAttempt(ledger, "label", "shogun").spent).toBe(0);
+    expect(planBioAttempt(ledger, "artist", "shogun").spent).toBe(1);
+    expect(planBioAttempt(ledger, "label", "shogun").spent).toBe(0);
   });
 
   test("plans attempts 1..3, marks the LAST one final, and calls the 4th exhausted", () => {
     const ledger = new Map();
 
-    expect(planAttempt(ledger, "artist", "x")).toMatchObject({
+    expect(planBioAttempt(ledger, "artist", "x")).toMatchObject({
       attempt: 1,
       exhausted: false,
       final: false,
     });
 
-    recordAttempt(ledger, "artist", "x", 1);
-    expect(planAttempt(ledger, "artist", "x")).toMatchObject({ attempt: 2, final: false });
+    recordAttempt(ledger, attemptKey("artist", "x"), 1);
+    expect(planBioAttempt(ledger, "artist", "x")).toMatchObject({ attempt: 2, final: false });
 
-    recordAttempt(ledger, "artist", "x", 2);
-    expect(planAttempt(ledger, "artist", "x")).toMatchObject({
+    recordAttempt(ledger, attemptKey("artist", "x"), 2);
+    expect(planBioAttempt(ledger, "artist", "x")).toMatchObject({
       attempt: MAX_BIO_ATTEMPTS,
       exhausted: false,
       final: true,
     });
 
-    recordAttempt(ledger, "artist", "x", 3);
-    expect(planAttempt(ledger, "artist", "x").exhausted).toBe(true);
+    recordAttempt(ledger, attemptKey("artist", "x"), 3);
+    expect(planBioAttempt(ledger, "artist", "x").exhausted).toBe(true);
   });
 
   test("a landed bio CLEARS the budget, so a re-queued entity starts fresh", () => {
     const ledger = new Map();
 
-    recordAttempt(ledger, "artist", "x", 1);
-    clearAttempts(ledger, "artist", "x");
+    recordAttempt(ledger, attemptKey("artist", "x"), 1);
+    clearAttempts(ledger, attemptKey("artist", "x"));
 
-    expect(planAttempt(ledger, "artist", "x")).toMatchObject({ attempt: 1, exhausted: false });
+    expect(planBioAttempt(ledger, "artist", "x")).toMatchObject({ attempt: 1, exhausted: false });
   });
 });
 
@@ -296,7 +298,7 @@ describe("selectBioWork (an exhausted entity must not block the queue)", () => {
     const ledger = new Map();
 
     for (let i = 0; i < MAX_BIO_ATTEMPTS; i += 1) {
-      recordAttempt(ledger, "artist", "spent", i);
+      recordAttempt(ledger, attemptKey("artist", "spent"), i);
     }
 
     const { exhausted, work } = selectBioWork(QUEUE, ledger, "artist", 1);
@@ -486,14 +488,18 @@ function prompts(): string[] {
 
 function loadLedger() {
   try {
-    return parseAttemptLedger(readFileSync(attemptLedgerPath(), "utf8"));
+    return parseAttemptLedger(readFileSync(attemptLedgerPath(STATE_DIR), "utf8"));
   } catch {
     return new Map();
   }
 }
 
 async function tick(slug: string) {
-  return describeOne("artist", { slug }, { ledger: loadLedger(), ledgerPath: attemptLedgerPath() });
+  return describeOne(
+    "artist",
+    { slug },
+    { ledger: loadLedger(), ledgerPath: attemptLedgerPath(STATE_DIR) },
+  );
 }
 
 describe("describeOne (the bounded re-author, across ticks)", () => {
@@ -591,9 +597,9 @@ describe("describeOne (the bounded re-author, across ticks)", () => {
 
       const ledger = new Map();
 
-      recordAttempt(ledger, "artist", "future-signal", 1);
+      recordAttempt(ledger, attemptKey("artist", "future-signal"), 1);
       mkdirSync(STATE_DIR, { recursive: true });
-      writeFileSync(attemptLedgerPath(), `${formatAttemptLedger(ledger)}\n`, "utf8");
+      writeFileSync(attemptLedgerPath(STATE_DIR), `${formatAttemptLedger(ledger)}\n`, "utf8");
 
       await tick("future-signal");
 
@@ -657,10 +663,10 @@ describe("the transport/model failure never spends an attempt", () => {
       claudeVerdict("up");
       const ledger = new Map();
 
-      recordAttempt(ledger, "artist", "future-signal", 1);
-      recordAttempt(ledger, "artist", "future-signal", 2);
+      recordAttempt(ledger, attemptKey("artist", "future-signal"), 1);
+      recordAttempt(ledger, attemptKey("artist", "future-signal"), 2);
       mkdirSync(STATE_DIR, { recursive: true });
-      writeFileSync(attemptLedgerPath(), `${formatAttemptLedger(ledger)}\n`, "utf8");
+      writeFileSync(attemptLedgerPath(STATE_DIR), `${formatAttemptLedger(ledger)}\n`, "utf8");
 
       claudeVerdict("down");
       expect((await tick("future-signal")).outcome).toBe("skipped");
@@ -745,7 +751,7 @@ describe("what the sweep's logs say to the /status strain detector", () => {
       expect(result.outcome).toBe("authored");
       expect(authorings()).toBe(1);
 
-      expect(() => readFileSync(attemptLedgerPath(), "utf8")).toThrow();
+      expect(() => readFileSync(attemptLedgerPath(STATE_DIR), "utf8")).toThrow();
     },
     { timeout: PROCESS_FIXTURE_TIMEOUT_MS },
   );

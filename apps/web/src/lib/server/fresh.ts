@@ -8,6 +8,7 @@ import { getDb, typedRows } from "./db";
 import {
   datedReleaseByTodaySql,
   FRESH_WINDOW_DAYS,
+  releaseDayUtc,
   releaseTodayUtc,
   releaseWindowLowerBound,
 } from "./release-day";
@@ -129,14 +130,10 @@ type FreshRecordRow = {
   track_count: number;
 };
 
-function dayString(now: Date, daysAgo: number): string {
-  return new Date(now.getTime() - daysAgo * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-}
-
 function freshWindow(now: Date): { today: string; windowStart: string } {
   return {
     today: releaseTodayUtc(now),
-    windowStart: releaseWindowLowerBound(dayString(now, FRESH_WINDOW_DAYS)),
+    windowStart: releaseWindowLowerBound(releaseDayUtc(now, FRESH_WINDOW_DAYS)),
   };
 }
 

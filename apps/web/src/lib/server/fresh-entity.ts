@@ -4,7 +4,7 @@ import { clampFreshLimit, FRESH_WINDOW_DAYS, type FreshTrack } from "./fresh";
 import { getLabelBySlug } from "./labels";
 import { hasPublicGraphTracks } from "./hub-counts";
 import { catalogueTrackPublicWhere } from "../../db/public-track-visibility";
-import { releaseWindowLowerBound } from "./release-day";
+import { releaseDayUtc, releaseTodayUtc, releaseWindowLowerBound } from "./release-day";
 import {
   FINDINGS_FROM,
   LEAN_TRACK_SELECT,
@@ -23,10 +23,6 @@ const ENTITY_NARROWING: Record<FreshEntityKind, { join: string; where: string }>
   label: { join: "", where: "tracks.label_id = ?" },
 };
 
-function dayString(now: Date, daysAgo: number): string {
-  return new Date(now.getTime() - daysAgo * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-}
-
 type FreshEntityCatalogueRow = {
   artists_json: string;
   release_date: string;
@@ -44,8 +40,8 @@ async function listEntityFreshTracks(
   const limit = clampFreshLimit(options?.limit);
   const now = options?.now ?? new Date();
 
-  const windowStart = releaseWindowLowerBound(dayString(now, FRESH_WINDOW_DAYS));
-  const today = dayString(now, 0);
+  const windowStart = releaseWindowLowerBound(releaseDayUtc(now, FRESH_WINDOW_DAYS));
+  const today = releaseTodayUtc(now);
   const { join, where } = ENTITY_NARROWING[kind];
 
   const [findingsResult, catalogueResult] = await Promise.all([

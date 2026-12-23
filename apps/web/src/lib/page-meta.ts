@@ -123,12 +123,6 @@ function albumCreditedArtists(tracks: Array<{ artists: string[] }>): string[] {
   return shared.length <= ALBUM_CREDIT_MAX_ARTISTS ? shared : [];
 }
 
-export function albumArtistCredit(tracks: Array<{ artists: string[] }>): string | undefined {
-  const credited = albumCreditedArtists(tracks);
-
-  return credited.length > 0 ? credited.join(" & ") : undefined;
-}
-
 type AlbumTrackSlices = {
   catalogue: Array<{ artists: string[] }>;
   catalogueTotal: number;
