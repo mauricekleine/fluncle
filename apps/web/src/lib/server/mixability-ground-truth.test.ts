@@ -1,16 +1,9 @@
 import { describe, expect, it } from "vitest";
 import groundTruth from "./__fixtures__/mixability-ground-truth.json";
-import { parseKey, toCamelot } from "@fluncle/contracts/util/key-camelot";
-import { harmonicScore } from "./mixability";
+import { camelotOf, harmonicScore } from "./mixability";
 
 type Row = { bpm: number | null; i: number; key: string | null; logId: string };
 const rows = groundTruth as Row[];
-
-function camelotOf(key: string | null) {
-  const parsed = parseKey(key);
-
-  return parsed ? toCamelot(parsed) : null;
-}
 
 function mean(values: number[]): number {
   return values.reduce((sum, value) => sum + value, 0) / values.length;

@@ -1,4 +1,4 @@
-import { type MixtapeMember, type MixtapeRequestBody } from "@fluncle/contracts";
+import { type MixtapeRequestBody } from "@fluncle/contracts";
 import { parseDuration } from "@fluncle/contracts/util";
 import { adminContractRequest, type AdminContractResponse } from "../admin-contract-api";
 import { type MixtapeListItem, mixtapeGetCommand, mixtapeListCommand } from "./mixtape-api";
@@ -7,8 +7,6 @@ import { CliError } from "../output";
 export { mixtapesCommand } from "./public-mixtapes";
 export { mixtapeGetCommand, mixtapeListCommand };
 export type { MixtapeListItem };
-
-export type MixtapeMemberItem = MixtapeMember;
 
 export type MixtapeUpdateOptions = {
   durationMs?: string;

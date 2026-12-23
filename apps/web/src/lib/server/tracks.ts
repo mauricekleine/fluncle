@@ -49,6 +49,7 @@ import { dedupeByRecordingIdentity } from "./track-match";
 import { FINDING_TRACK_OR_LOG_ID_CTE, TRACK_OR_LOG_ID_CTE } from "./track-id-resolver";
 import {
   applyTaste,
+  camelotOf,
   type MixCandidate as RankCandidate,
   type MixChainDepth,
   mixChainDepth,
@@ -64,12 +65,7 @@ import {
   tasteSubScore,
   toMixTrack,
 } from "./mixability";
-import {
-  type Camelot,
-  keyToCamelotCode,
-  parseKey,
-  toCamelot,
-} from "@fluncle/contracts/util/key-camelot";
+import { type Camelot, keyToCamelotCode } from "@fluncle/contracts/util/key-camelot";
 import { extractYoutubeChannelId } from "./youtube";
 import { catalogueTrackPublicWhere, publicTrackWhere } from "../../db/public-track-visibility";
 
@@ -1978,12 +1974,6 @@ async function namedMoveKeys(from: Camelot): Promise<string[]> {
   });
 }
 
-function camelotOfKey(key: string | null): Camelot | null {
-  const parsed = parseKey(key);
-
-  return parsed ? toCamelot(parsed) : null;
-}
-
 function rankMixRail(
   target: RankTrack,
   candidates: RankCandidate<string>[],
@@ -2061,7 +2051,7 @@ async function mixRail(
     return [];
   }
 
-  const targetCamelot = camelotOfKey(targetRow.key);
+  const targetCamelot = camelotOf(targetRow.key);
 
   if (!targetCamelot) {
     return [];

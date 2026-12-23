@@ -299,7 +299,7 @@ export type MixPairResult = {
 
 export type MixOptions = { gateOpen?: boolean; sonicCos?: number | null };
 
-function camelotOf(key: string | null): Camelot | null {
+export function camelotOf(key: string | null): Camelot | null {
   const parsed = parseKey(key);
 
   return parsed ? toCamelot(parsed) : null;
@@ -476,33 +476,24 @@ export const HELD_KARP_MAX = 16;
 
 export const PATH_MAX = 64;
 
-export type MixTransition = { cost: number; flagged: boolean };
-
 export type MixOrder = {
   algorithm: "held-karp" | "greedy-2opt";
   order: number[];
   totalCost: number;
 };
 
-function buildCostMatrix(
-  tracks: MixTrack[],
-  options: MixOptions,
-): { cost: Float64Array; flagged: boolean[] } {
+function buildCostMatrix(tracks: MixTrack[], options: MixOptions): Float64Array {
   const n = tracks.length;
   const cost = new Float64Array(n * n);
-  const flagged: boolean[] = Array.from({ length: n * n }, () => false);
   const present: number[] = [];
 
   for (let i = 0; i < n; i += 1) {
     for (let j = i + 1; j < n; j += 1) {
       const trackI = tracks[i];
       const trackJ = tracks[j];
-      const result =
-        trackI && trackJ ? scoreMix(trackI, trackJ, options) : { flagged: true, score: null };
+      const result = trackI && trackJ ? scoreMix(trackI, trackJ, options) : { score: null };
 
       if (result.score === null) {
-        flagged[i * n + j] = true;
-        flagged[j * n + i] = true;
         cost[i * n + j] = Number.NaN;
         cost[j * n + i] = Number.NaN;
       } else {
@@ -525,7 +516,7 @@ function buildCostMatrix(
     }
   }
 
-  return { cost, flagged };
+  return cost;
 }
 
 function medianOf(values: number[]): number {
@@ -697,7 +688,7 @@ export function orderMixPath(
   }
 
   const seedIndex = options.seedIndex;
-  const { cost } = buildCostMatrix(tracks, options);
+  const cost = buildCostMatrix(tracks, options);
 
   if (n <= HELD_KARP_MAX) {
     const order = heldKarpPath(cost, n, seedIndex ?? null);
@@ -753,34 +744,6 @@ function twoOptPinned(initial: number[], cost: Float64Array, n: number): number[
   }
 
   return order;
-}
-
-export function transitionsAlong(
-  order: number[],
-  tracks: MixTrack[],
-  options: MixOptions = {},
-): MixTransition[] {
-  const transitions: MixTransition[] = [];
-
-  for (let i = 0; i + 1 < order.length; i += 1) {
-    const fromIndex = order[i];
-    const toIndex = order[i + 1];
-    const from = fromIndex === undefined ? undefined : tracks[fromIndex];
-    const to = toIndex === undefined ? undefined : tracks[toIndex];
-
-    if (!from || !to) {
-      transitions.push({ cost: 0.5, flagged: true });
-      continue;
-    }
-
-    const result = scoreMix(from, to, options);
-    transitions.push({
-      cost: result.score === null ? 0.5 : 1 - result.score,
-      flagged: result.score === null,
-    });
-  }
-
-  return transitions;
 }
 
 export function toMixTrack(row: {

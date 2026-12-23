@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { type MixtapeMember } from "@fluncle/contracts";
 import { mixcloudEditUrl, mixcloudSectionFields, mixcloudSections } from "@fluncle/contracts/util";
 import { mixtapeDescription } from "./mixtape-mixcloud";
-import { type MixtapeMemberItem } from "./mixtapes";
 
-const member = (overrides: Partial<MixtapeMemberItem>): MixtapeMemberItem =>
+const member = (overrides: Partial<MixtapeMember>): MixtapeMember =>
   ({
     addedAt: "2026-06-06T00:00:00.000Z",
     addedToSpotify: true,
@@ -15,7 +15,7 @@ const member = (overrides: Partial<MixtapeMemberItem>): MixtapeMemberItem =>
     title: "Song",
     trackId: "t",
     ...overrides,
-  }) as MixtapeMemberItem;
+  }) as MixtapeMember;
 
 describe("mixtapeDescription", () => {
   test("appends the fluncle:// breadcrumb after a blank line", () => {

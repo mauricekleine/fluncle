@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isUpcomingRelease, releaseTodayUtc, releaseWindowLowerBound } from "./release-day";
+import { releaseDayUtc, releaseTodayUtc, releaseWindowLowerBound } from "./release-day";
 
 describe("release day", () => {
   it("uses the UTC date at the instant", () => {
@@ -7,22 +7,9 @@ describe("release day", () => {
     expect(releaseTodayUtc(new Date("2026-10-01T00:00:00Z"))).toBe("2026-10-01");
   });
 
-  it("holds full dates only until their day starts", () => {
-    expect(isUpcomingRelease("2026-10-02", "2026-10-01")).toBe(true);
-    expect(isUpcomingRelease("2026-10-01", "2026-10-01")).toBe(false);
-  });
-
-  it("releases partial dates at the start of their period", () => {
-    expect(isUpcomingRelease("2027", "2026-10-01")).toBe(true);
-    expect(isUpcomingRelease("2026", "2026-01-01")).toBe(false);
-    expect(isUpcomingRelease("2026-11", "2026-10-31")).toBe(true);
-    expect(isUpcomingRelease("2026-10", "2026-10-01")).toBe(false);
-  });
-
-  it("retains undated tracks", () => {
-    expect(isUpcomingRelease(null, "2026-10-01")).toBe(false);
-    expect(isUpcomingRelease("", "2026-10-01")).toBe(false);
-    expect(isUpcomingRelease("20x?long", "2026-10-01")).toBe(false);
+  it("counts whole UTC days back across a month boundary", () => {
+    expect(releaseDayUtc(new Date("2026-10-01T00:00:00Z"), 0)).toBe("2026-10-01");
+    expect(releaseDayUtc(new Date("2026-10-01T00:00:00Z"), 30)).toBe("2026-09-01");
   });
 
   it("includes month and year precision on a window's first day", () => {
