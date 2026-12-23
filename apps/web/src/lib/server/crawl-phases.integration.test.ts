@@ -1240,6 +1240,7 @@ describe("crawl admission phases", () => {
   });
 
   it("retries a failed label fold lookup on the next item of the same batch", async () => {
+    await db.execute("update labels set mb_label_id = null where mb_label_id = 'label-phase-mbid'");
     await db.execute({
       args: [timestamp, timestamp],
       sql: `insert into crawl_frontier

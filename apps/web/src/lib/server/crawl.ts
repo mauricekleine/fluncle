@@ -32,6 +32,7 @@ import {
   settleClaimedCrawlFrontierRow,
 } from "./crawl-cutover";
 import {
+  isNamesakeLabel,
   readCrawlFoldLabelRows,
   readCrawlLabelRows,
   type CrawlLabelScopeRow,
@@ -338,12 +339,17 @@ async function enqueueMany(nodes: readonly EnqueueNode[], client?: CrawlDbClient
 
 async function canonicalLabelRow(
   name: string,
+  mbLabelId: null | string,
   client: Pick<Client, "execute"> | undefined,
-): Promise<undefined | { id: string; mbLabelId: null | string; name: string }> {
-  const key = fold(name);
-  const rows = await readCrawlFoldLabelRows([key], client);
-  const row = rows.find((candidate) => fold(candidate.name) === key);
-  return row ? { id: row.id, mbLabelId: row.mb_label_id, name: row.name } : undefined;
+): Promise<{ ambiguous?: boolean; namesake?: CrawlLabelScopeRow; row?: CrawlLabelScopeRow }> {
+  const [exact] = await readCrawlLabelRows("mb_label_id", mbLabelId ? [mbLabelId] : [], client);
+  if (exact) {
+    return { row: exact };
+  }
+  const rows = await readCrawlFoldLabelRows([fold(name)], client);
+  const candidates = rows.filter((candidate) => !isNamesakeLabel(candidate, mbLabelId));
+  const [row] = candidates;
+  return row ? { ambiguous: candidates.length > 1, row } : { namesake: rows[0] };
 }
 
 const SEED_PROBE_CHUNK_SIZE = 500;
@@ -877,9 +883,10 @@ async function linkTracksToLabel(
 
     const found = await db.execute({
       args: [slug],
-      sql: `select id from labels where slug = ? limit 1`,
+      sql: `select id, mb_label_id from labels where slug = ? limit 1`,
     });
-    labelId = typedRows<{ id: string }>(found.rows)[0]?.id;
+    const row = typedRows<{ id: string; mb_label_id: null | string }>(found.rows)[0];
+    labelId = row && !isNamesakeLabel(row, mbid) ? row.id : undefined;
   }
 
   if (!labelId) {
@@ -1523,8 +1530,6 @@ function browseReleases(browse: MbReleaseBrowse | null, scoped = false): Browsed
     });
 }
 
-const AMBIGUOUS_FOLD = Symbol("ambiguous label fold");
-
 async function releaseLabelSlugs(
   node: FrontierRow,
   releases: readonly BrowsedRelease[],
@@ -1545,11 +1550,10 @@ async function releaseLabelSlugs(
     release.label?.name && !byMbid.has(release.label.id ?? "") ? [fold(release.label.name)] : [],
   );
   const fallbackRows = await readCrawlFoldLabelRows(keys, client);
-  const byFold = new Map<string, string | typeof AMBIGUOUS_FOLD>();
+  const byFold = new Map<string, CrawlLabelScopeRow[]>();
   for (const row of fallbackRows) {
     const key = fold(row.name);
-    const previous = byFold.get(key);
-    byFold.set(key, previous === undefined || previous === row.slug ? row.slug : AMBIGUOUS_FOLD);
+    byFold.set(key, [...(byFold.get(key) ?? []), row]);
   }
   const slugFor = (label: BrowsedRelease["label"]): null | string => {
     if (!label) {
@@ -1559,8 +1563,10 @@ async function releaseLabelSlugs(
     if (exact) {
       return exact;
     }
-    const folded = label.name ? byFold.get(fold(label.name)) : undefined;
-    return typeof folded === "string" ? folded : null;
+    const folded = (label.name ? (byFold.get(fold(label.name)) ?? []) : []).filter(
+      (row) => !isNamesakeLabel(row, label.id),
+    );
+    return folded.length === 1 ? (folded[0]?.slug ?? null) : null;
   };
   return new Map(releases.map((release) => [release.id, slugFor(release.label)]));
 }
@@ -1888,7 +1894,9 @@ async function releaseLabelScope(
     return entry(exact);
   }
   const key = labelName ? fold(labelName) : "";
-  const candidates = await readCrawlFoldLabelRows([key], client);
+  const candidates = (await readCrawlFoldLabelRows([key], client)).filter(
+    (row) => !isNamesakeLabel(row, mbLabelId),
+  );
   const [fallback] = candidates;
   if (candidates.length === 1 && fallback) {
     return entry(fallback);
@@ -2005,6 +2013,37 @@ async function holdImplausibleCredit(
   };
 }
 
+async function resolveReleaseLabel(
+  releaseMbid: string,
+  mbLabelName: string | undefined,
+  mbLabelId: null | string,
+  client: CrawlDbClient | undefined,
+): Promise<{ labelName: string | undefined; labelsDiscovered: string[]; namesakeNote: string }> {
+  const unresolved = { labelName: mbLabelName, labelsDiscovered: [], namesakeNote: "" };
+  if (!mbLabelName || !labelSlug(mbLabelName)) {
+    return unresolved;
+  }
+
+  const { ambiguous, namesake, row } = await canonicalLabelRow(mbLabelName, mbLabelId, client);
+  if (row) {
+    if (mbLabelId && !row.mb_label_id && !ambiguous) {
+      await adoptLabelMbLabelId(row.id, mbLabelId, client);
+    }
+    return { ...unresolved, labelName: row.name };
+  }
+  if (namesake) {
+    const { slug } = namesake;
+    logEvent("info", "crawl.label-namesake", { label: mbLabelName, mbLabelId, releaseMbid, slug });
+    return { ...unresolved, namesakeNote: ` namesake_of=${slug} mb_label=${mbLabelId}` };
+  }
+  if (!mbLabelId) {
+    logEvent("info", "crawl.label-discovery-unidentified", { name: mbLabelName });
+    return unresolved;
+  }
+  await ensureLabel(mbLabelName, mbLabelId, client);
+  return { ...unresolved, labelsDiscovered: [mbLabelName] };
+}
+
 async function applyRelease(
   node: FrontierRow,
   maxHop: number,
@@ -2020,26 +2059,12 @@ async function applyRelease(
   const mbLabel = (release["label-info"] ?? []).find((info) => info.label?.name)?.label;
   const mbLabelName = mbLabel?.name;
   const mbLabelId = mbLabel?.id ?? null;
-  const labelsDiscovered: string[] = [];
-
-  let labelName = mbLabelName;
-
-  if (mbLabelName && labelSlug(mbLabelName)) {
-    const known = await canonicalLabelRow(mbLabelName, client);
-
-    if (known) {
-      labelName = known.name;
-
-      if (mbLabelId && !known.mbLabelId) {
-        await adoptLabelMbLabelId(known.id, mbLabelId, client);
-      }
-    } else if (mbLabelId) {
-      await ensureLabel(mbLabelName, mbLabelId, client);
-      labelsDiscovered.push(mbLabelName);
-    } else {
-      logEvent("info", "crawl.label-discovery-unidentified", { name: mbLabelName });
-    }
-  }
+  const { labelName, labelsDiscovered, namesakeNote } = await resolveReleaseLabel(
+    release.id,
+    mbLabelName,
+    mbLabelId,
+    client,
+  );
 
   const coverUrl =
     release["cover-art-archive"]?.front === true
@@ -2202,7 +2227,7 @@ async function applyRelease(
     labelsDiscovered,
     next: {
       cursor: 0,
-      note: `stored=${written} skipped_held=${tracksSkippedHeld} skipped_label=${tracksSkippedLabelGate} skipped_rule=${tracksSkippedArtistRule}${heldNote}`,
+      note: `stored=${written} skipped_held=${tracksSkippedHeld} skipped_label=${tracksSkippedLabelGate} skipped_rule=${tracksSkippedArtistRule}${heldNote}${namesakeNote}`,
       state: "done",
     },
     tracksAllowedIn,
