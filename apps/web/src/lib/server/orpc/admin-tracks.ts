@@ -51,7 +51,12 @@ import {
   searchTracks,
 } from "../tracks";
 import { isLogId } from "@fluncle/contracts/log-id";
-import { type VideoArtifact, artifactByField, readRenderManifestStamps } from "../video-bundle";
+import {
+  type VideoArtifact,
+  artifactByField,
+  MAX_PRESIGN_VIDEO_FIELDS,
+  readRenderManifestStamps,
+} from "../video-bundle";
 import { type Implementer, parseLimit, requireTrack, toFault } from "./_shared";
 
 const OPERATOR_ONLY_FIELDS: (keyof TrackUpdate)[] = ["isrc", "logId", "note", "videoUrl"];
@@ -795,6 +800,17 @@ export function adminTracksHandlers(os: Implementer) {
               apiMessage: "List the artifact `fields` you want to upload",
             },
             message: "List the artifact `fields` you want to upload",
+            status: 400,
+          });
+        }
+
+        if (requested.length > MAX_PRESIGN_VIDEO_FIELDS) {
+          throw new ORPCError("BAD_REQUEST", {
+            data: {
+              apiCode: "too_many_fields",
+              apiMessage: `List at most ${MAX_PRESIGN_VIDEO_FIELDS} artifact \`fields\` per request`,
+            },
+            message: `List at most ${MAX_PRESIGN_VIDEO_FIELDS} artifact \`fields\` per request`,
             status: 400,
           });
         }

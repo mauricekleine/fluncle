@@ -1636,6 +1636,31 @@ describe("oRPC presign_track_video_uploads (POST .../video/uploads)", () => {
     expect(response?.status).toBe(400);
     expect(((await readJson(response)) as { code: string }).code).toBe("no_fields");
   });
+
+  it("signs a request AT the field cap and 400s one past it without signing", async () => {
+    const { MAX_PRESIGN_VIDEO_FIELDS } = await import("./video-bundle");
+    const { handleOrpc } = await import("./orpc");
+    const fields = (length: number) => Array.from({ length }, () => "footage");
+
+    getTrackByIdOrLogId.mockResolvedValueOnce(TRACK);
+    presignUploads.mockResolvedValueOnce([]);
+    const atCap = await handleOrpc(
+      post("/video/uploads", AGENT_TOKEN, { fields: fields(MAX_PRESIGN_VIDEO_FIELDS) }),
+    );
+
+    expect(atCap?.status).toBe(200);
+    expect(presignUploads).toHaveBeenCalledTimes(1);
+    expect(presignUploads.mock.calls[0]?.[1]).toHaveLength(MAX_PRESIGN_VIDEO_FIELDS);
+
+    getTrackByIdOrLogId.mockResolvedValueOnce(TRACK);
+    const pastCap = await handleOrpc(
+      post("/video/uploads", AGENT_TOKEN, { fields: fields(MAX_PRESIGN_VIDEO_FIELDS + 1) }),
+    );
+
+    expect(pastCap?.status).toBe(400);
+    expect(((await readJson(pastCap)) as { code: string }).code).toBe("too_many_fields");
+    expect(presignUploads).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("oRPC finalize_track_video (POST .../video/finalize)", () => {
