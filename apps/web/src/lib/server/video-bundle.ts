@@ -2,6 +2,8 @@ import { type VideoArtifact, VIDEO_ARTIFACTS } from "@fluncle/contracts/video-bu
 
 export type { VideoArtifact };
 
+export const MAX_PRESIGN_VIDEO_FIELDS = Object.keys(VIDEO_ARTIFACTS).length * 2;
+
 export function artifactByField(field: string): VideoArtifact | undefined {
   return Object.values(VIDEO_ARTIFACTS).find((artifact) => artifact.field === field);
 }
