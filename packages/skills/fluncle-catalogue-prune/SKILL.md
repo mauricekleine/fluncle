@@ -94,7 +94,7 @@ The shared track delete also clears every due-work row for that track in the sam
 
 **Export `CF_CACHE_PURGE_TOKEN` before a confirmed run** (`op read "op://$FLUNCLE_1PASSWORD_ENV_ITEM/CF_CACHE_PURGE_TOKEN"`). The Worker serves detail pages to crawlers from its edge cache for up to 7 days, and only its own write paths purge them, so `purge.ts`, `purge-artists.ts`, `purge-albums.ts`, both modes of `split-artist.ts`, `merge-artist.ts` and `restore-from-rollback.ts` purge the track, album, artist and label pages they change. Merge and split resolve existing targets before writing; restore resolves them after re-insertion, including surviving parents absent from the rollback. Without the token (or if the purge fails) the write still succeeds, prints `EDGE CACHE NOT PURGED`, and writes the URLs to `$PRUNE_OUT_DIR/edge-cache-purge-urls.txt`; finish with `bun run --cwd apps/web cache:purge --urls-file <that file>`.
 
-Track deletion also queues public aggregate and artist qualification repairs in the same database batch. The projection maintenance timer drains those repairs and advances the release hub order epoch before rebuilding anchors.
+Track deletion also queues public aggregate and artist qualification repairs in the same database batch. The projection maintenance timer drains those repairs and advances the release hub order epoch before rebuilding anchors. Delete at most 10,000 tracks before `fluncle admin projections get --json` shows the public aggregate repairs drained: above that many pending repairs, public pages count the whole `tracks` table on every request.
 
 ### 5 — Verify
 

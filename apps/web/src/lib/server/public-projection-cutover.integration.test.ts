@@ -14,6 +14,7 @@ import { releasedByTodaySql } from "./release-day";
 import { createIntegrationDb } from "./integration-db";
 import { readKeyHistogram } from "./key-histogram";
 import {
+  MAX_PUBLIC_AGGREGATE_READ_REPAIRS,
   PUBLIC_AGGREGATE_DURATION_GENERATION_KEY,
   PUBLIC_AGGREGATE_VISIBILITY_VERSION_KEY,
   readProjectedAggregateBuckets,
@@ -77,6 +78,32 @@ async function insertTrack(
 async function mutate(id: string, statements: InStatement[]): Promise<void> {
   await db.batch(
     [...statements, ...markPublicTrackSourceChangedStatements(id, "source-write", { now: NOW })],
+    "write",
+  );
+}
+
+async function insertPendingTracks(
+  from: number,
+  count: number,
+  buckets: { key: null | string; releaseDate: null | string },
+): Promise<void> {
+  const now = NOW.toISOString();
+  const ids = `with recursive ids(n) as (
+    select ${from} union all select n + 1 from ids where n + 1 < ${from + count})`;
+  await db.batch(
+    [
+      {
+        args: [buckets.releaseDate, buckets.key],
+        sql: `insert into tracks (track_id, title, artists_json, duration_ms, release_date, key)
+          ${ids} select 'debt-' || n, 'Night Flight', '["Artist"]', 270000, ?, ? from ids`,
+      },
+      {
+        args: [now, now],
+        sql: `insert into projection_repairs
+            (projection, subject_type, subject_id, source_epoch, source_version, created_at, updated_at)
+          ${ids} select 'public_aggregates', 'track', 'debt-' || n, 1000000 + n, 'bulk', ?, ? from ids`,
+      },
+    ],
     "write",
   );
 }
@@ -231,31 +258,38 @@ describe("exact projected aggregates under bounded repair debt", () => {
   it.each([
     { key: "Am", label: "populated", releaseDate: "2024-01-01" },
     { key: null, label: "null", releaseDate: null },
-  ])("accepts one repair page and rejects larger debt with $label buckets", async (buckets) => {
-    if (buckets.key === null) {
-      for (const id of ["retitle", "delete", "move"]) {
-        await mutate(id, [
-          {
-            args: [id],
-            sql: `update tracks set key = null, release_date = null where track_id = ?`,
-          },
-        ]);
+  ])(
+    "stays exact beyond one repair page and rejects debt over the limit with $label buckets",
+    async (buckets) => {
+      if (buckets.key === null) {
+        for (const id of ["retitle", "delete", "move"]) {
+          await mutate(id, [
+            {
+              args: [id],
+              sql: `update tracks set key = null, release_date = null where track_id = ?`,
+            },
+          ]);
+        }
+        await repairPublicProjectionChunk(db, {
+          limit: 100,
+          now: () => NOW,
+          projection: "public_aggregates",
+        });
+        expect((await db.execute(`select bucket from public_aggregate_counts`)).rows).toEqual([]);
       }
-      await repairPublicProjectionChunk(db, {
-        limit: 100,
-        now: () => NOW,
-        projection: "public_aggregates",
-      });
-      expect((await db.execute(`select bucket from public_aggregate_counts`)).rows).toEqual([]);
-    }
-    for (let index = 0; index < MAX_PUBLIC_PROJECTION_CHUNK_SIZE; index += 1) {
-      await insertTrack(`debt-${index}`, buckets);
-    }
-    await expectExactProjection();
-    await insertTrack("overflow", buckets);
-    await expectUnavailable();
-    expect(await readDefaultTracksHubTotal(db)).toBe(await liveTotal());
-  });
+      await insertPendingTracks(0, MAX_PUBLIC_PROJECTION_CHUNK_SIZE + 1, buckets);
+      await expectExactProjection();
+      await insertPendingTracks(
+        MAX_PUBLIC_PROJECTION_CHUNK_SIZE + 1,
+        MAX_PUBLIC_AGGREGATE_READ_REPAIRS - MAX_PUBLIC_PROJECTION_CHUNK_SIZE - 1,
+        buckets,
+      );
+      await expectExactProjection();
+      await insertPendingTracks(MAX_PUBLIC_AGGREGATE_READ_REPAIRS, 1, buckets);
+      await expectUnavailable();
+      expect(await readDefaultTracksHubTotal(db)).toBe(await liveTotal());
+    },
+  );
 
   it("returns empty buckets when bounded debt removes all bucketed members", async () => {
     for (const id of ["retitle", "delete", "move"]) {
