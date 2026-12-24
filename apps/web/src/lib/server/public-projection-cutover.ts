@@ -190,7 +190,7 @@ const PUBLIC_AGGREGATE_VISIBILITY_READY = `exists (select 1 from settings visibi
 const PUBLIC_AGGREGATE_DURATION_READY = `${AGGREGATE_READY}
   and ${PUBLIC_AGGREGATE_VISIBILITY_READY}`;
 
-const MAX_PUBLIC_AGGREGATE_READ_REPAIRS = 500;
+export const MAX_PUBLIC_AGGREGATE_READ_REPAIRS = 10_000;
 
 const PUBLIC_AGGREGATE_PENDING_SUBJECTS = `select subject_id
   from projection_repairs indexed by projection_repairs_order_idx
