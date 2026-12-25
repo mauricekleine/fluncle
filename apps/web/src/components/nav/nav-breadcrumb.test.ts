@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { artistTitleLine } from "@/lib/log-prose";
+import { trackBreadcrumbsJsonLd } from "@/lib/log-schema";
 import { entityCrumbLabel, resolveCrumbs } from "./nav-breadcrumb";
 
 describe("resolveCrumbs", () => {
@@ -68,6 +70,25 @@ describe("resolveCrumbs", () => {
     expect(resolveCrumbs("/account")).toEqual([{ label: "Your account" }]);
   });
 
+  it("hangs a track off /tracks by its artist and title", () => {
+    expect(resolveCrumbs("/track/mb_000036f1", "Sonic — fatal crash test")).toEqual([
+      { label: "Tracks", to: "/tracks" },
+      { label: "Sonic — fatal crash test" },
+    ]);
+  });
+
+  it("links the hub alone when the leaf is an opaque key with no known name", () => {
+    expect(resolveCrumbs("/track/mb_000036f1-26bb")).toEqual([{ label: "Tracks", to: "/tracks" }]);
+    expect(resolveCrumbs("/identity/GBAYE0000001")).toEqual([
+      { label: "Identity", to: "/identity" },
+    ]);
+  });
+
+  it("names the reference pages", () => {
+    expect(resolveCrumbs("/identity")).toEqual([{ label: "Identity" }]);
+    expect(resolveCrumbs("/reach")).toEqual([{ label: "Reach" }]);
+  });
+
   it("hangs a docs page off /docs", () => {
     expect(resolveCrumbs("/docs/cli")).toEqual([{ label: "Docs", to: "/docs" }, { label: "Cli" }]);
   });
@@ -76,6 +97,26 @@ describe("resolveCrumbs", () => {
 describe("entityCrumbLabel", () => {
   it("names the leaf crumb from a found entity page, so the trail matches its JSON-LD", () => {
     expect(entityCrumbLabel({ name: "SGN:LTD", slug: "sgn-ltd", status: "found" })).toBe("SGN:LTD");
+  });
+
+  it("names a found track the way its own BreadcrumbList does", () => {
+    const label = entityCrumbLabel({
+      status: "found",
+      track: { artists: [{ name: "Sonic" }, { name: "Silver" }], title: "Fatal Crash Test" },
+    });
+    const list = trackBreadcrumbsJsonLd(
+      artistTitleLine({ artists: ["Sonic", "Silver"], title: "Fatal Crash Test" }),
+    ).itemListElement as Array<{ name: string }>;
+
+    expect(label).toBe("Sonic, Silver — Fatal Crash Test");
+    expect(list.at(-1)?.name).toBe(label);
+    expect(entityCrumbLabel({ status: "found", track: { title: "No artists" } })).toBeUndefined();
+  });
+
+  it("leaves a finding under its coordinate, whose loader data names artists as strings", () => {
+    expect(
+      entityCrumbLabel({ status: "found", track: { artists: ["Sonic"], title: "One" } }),
+    ).toBeUndefined();
   });
 
   it("falls back to the slug for anything that is not a found, named entity", () => {

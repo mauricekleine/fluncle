@@ -380,7 +380,7 @@ export type MusicGroupArtist = {
   bio?: string;
 
   discogsUrl?: string;
-  imageUrl: string;
+  imageUrl?: string;
 
   lastfmUrl?: string;
   mbid?: string;
@@ -432,7 +432,7 @@ export function musicGroupJsonLd(
 
     ...(artist.bio ? { description: artist.bio } : {}),
     genre: "Drum and Bass",
-    image: artist.imageUrl,
+    ...(artist.imageUrl ? { image: artist.imageUrl } : {}),
     name: artist.name,
     ...(sameAs.length > 0 ? { sameAs } : {}),
 
