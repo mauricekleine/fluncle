@@ -7,6 +7,7 @@ export const Route = createFileRoute("/docs.md/$")({
         const splat = params._splat ?? "";
         const slugs = splat ? splat.split("/") : [];
 
+        const { renderDocsMarkdown } = await import("@/lib/docs-markdown");
         const { docsSource } = await import("@/lib/docs-source");
         const page = docsSource.getPage(slugs);
 
@@ -16,7 +17,7 @@ export const Route = createFileRoute("/docs.md/$")({
 
         const title = page.data.title ?? "";
         const description = page.data.description ?? "";
-        const body = await page.data.getText("processed");
+        const body = await renderDocsMarkdown(await page.data.getText("processed"));
 
         const markdown = [`# ${title}`, description, body]
           .filter((part) => part.length > 0)

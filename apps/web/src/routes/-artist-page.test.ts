@@ -561,4 +561,25 @@ describe("the artist page spends high fetch priority on one image", () => {
     expect(high[0]).toContain("artist-masthead-avatar");
     expect(head).toContain("artists/drift.jpg");
   });
+
+  it("preloads nothing and claims no portrait when the artist has neither photo nor finding", async () => {
+    getPublicArtistBySlug.mockResolvedValue(ARTIST);
+    getPublicArtistSocials.mockResolvedValue([]);
+    getPublicArtistAliasNames.mockResolvedValue([]);
+    getArtistNeighbours.mockResolvedValue([]);
+    getFindingsByArtist.mockResolvedValue([]);
+    countArtistFindings.mockResolvedValue(0);
+    listArtistCatalogue.mockResolvedValue(THIN_CATALOGUE);
+
+    const data = await resolveArtistPageData("drift", "recent", 1);
+    const head = Route.options.head?.({ loaderData: data } as never) as
+      | { links?: Array<{ rel?: string }> }
+      | undefined;
+
+    expect(head?.links?.filter((link) => link.rel === "preload")).toEqual([]);
+    expect(musicGroupFromHead(data)).not.toHaveProperty("image");
+    expect(headMeta(data).find((entry) => entry.property === "og:image")?.content).toMatch(
+      /\/fluncle-cover\.png$/,
+    );
+  });
 });

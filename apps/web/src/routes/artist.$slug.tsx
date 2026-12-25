@@ -178,12 +178,12 @@ function artistHead(loaderData: ArtistPageData | undefined) {
     });
 
   const coverFinding = findings[0];
-  const imageUrl =
+  const ownImageUrl =
     artistImageUrl ??
-    (coverFinding ? albumCoverAtSize(coverFinding.albumImageUrl, "large") : undefined) ??
-    `${siteUrl}/fluncle-cover.png`;
+    (coverFinding ? albumCoverAtSize(coverFinding.albumImageUrl, "large") : undefined);
+  const imageUrl = ownImageUrl ?? `${siteUrl}/fluncle-cover.png`;
 
-  const heroImageUrl = albumCoverAtSize(imageUrl, "medium");
+  const heroImageUrl = albumCoverAtSize(artistImageUrl, "medium");
   const leadPreload: CoverPreloadLink | undefined =
     leadGridCoverPreload(findings) ??
     (heroImageUrl
@@ -195,7 +195,7 @@ function artistHead(loaderData: ArtistPageData | undefined) {
       alternateNames,
       bio,
       discogsUrl,
-      imageUrl,
+      imageUrl: ownImageUrl,
       lastfmUrl,
       mbid,
       name,

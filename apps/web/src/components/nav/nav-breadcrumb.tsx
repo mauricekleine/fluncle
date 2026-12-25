@@ -3,8 +3,9 @@ import { CaretRightIcon } from "@phosphor-icons/react";
 import { type ReactNode } from "react";
 import { siteUrl } from "@/lib/fluncle-links";
 import { serializeJsonLd } from "@/lib/json-ld";
+import { artistTitleLine } from "@/lib/log-prose";
 
-const SEGMENTS: Record<string, { index?: string; label: string }> = {
+const SEGMENTS: Record<string, { index?: string; label: string; opaqueLeaf?: true }> = {
   about: { label: "About" },
   account: { label: "Your account" },
   album: { index: "/albums", label: "Albums" },
@@ -15,6 +16,7 @@ const SEGMENTS: Record<string, { index?: string; label: string }> = {
   docs: { label: "Docs" },
   fresh: { label: "Fresh" },
   galaxies: { label: "Galaxies" },
+  identity: { label: "Identity", opaqueLeaf: true },
   label: { index: "/labels", label: "Labels" },
   labels: { label: "Labels" },
   log: { label: "Log" },
@@ -22,11 +24,13 @@ const SEGMENTS: Record<string, { index?: string; label: string }> = {
   mixtapes: { label: "Mixtapes" },
   newsletter: { label: "Newsletter" },
   privacy: { label: "Privacy" },
+  reach: { label: "Reach" },
   recommendations: { label: "Recommendations" },
   search: { label: "Search" },
   status: { label: "Status" },
   stories: { label: "Stories" },
   terms: { label: "Terms" },
+  track: { index: "/tracks", label: "Tracks", opaqueLeaf: true },
   tracks: { label: "Tracks" },
 };
 
@@ -48,9 +52,35 @@ export function entityCrumbLabel(loaderData: unknown): string | undefined {
     return undefined;
   }
 
-  const { name, status } = loaderData as { name?: unknown; status?: unknown };
+  const { name, status, track } = loaderData as {
+    name?: unknown;
+    status?: unknown;
+    track?: unknown;
+  };
 
-  return status === "found" && typeof name === "string" && name.trim() ? name : undefined;
+  if (status !== "found") {
+    return undefined;
+  }
+
+  return typeof name === "string" && name.trim() ? name : trackCrumbLabel(track);
+}
+
+function trackCrumbLabel(track: unknown): string | undefined {
+  if (typeof track !== "object" || track === null) {
+    return undefined;
+  }
+
+  const { artists, title } = track as { artists?: unknown; title?: unknown };
+
+  if (!Array.isArray(artists) || typeof title !== "string" || !title.trim()) {
+    return undefined;
+  }
+
+  const names = artists.flatMap((artist: { name?: unknown } | null) =>
+    typeof artist?.name === "string" ? [artist.name] : [],
+  );
+
+  return names.length > 0 ? artistTitleLine({ artists: names, title }) : undefined;
 }
 
 export function resolveCrumbs(pathname: string, leafLabel?: string, tail?: string): Crumb[] {
@@ -73,13 +103,16 @@ export function resolveCrumbs(pathname: string, leafLabel?: string, tail?: strin
       : [{ label: known.label }];
   }
 
+  const hub = { label: known.label, to: known.index ?? `/${root}` };
+
+  if (known.opaqueLeaf && !leafLabel) {
+    return [hub];
+  }
+
   const raw = decodeURIComponent(segments.slice(1).join("/"));
   const numbered = root === "newsletter" && /^\d+$/.test(raw);
 
-  return [
-    { label: known.label, to: known.index ?? `/${root}` },
-    { label: leafLabel ?? (numbered ? `#${raw}` : humanizeSlug(raw)) },
-  ];
+  return [hub, { label: leafLabel ?? (numbered ? `#${raw}` : humanizeSlug(raw)) }];
 }
 
 export function NavBreadcrumb({
@@ -98,22 +131,21 @@ export function NavBreadcrumb({
     return undefined;
   }
 
-  const breadcrumbList =
-    crumbs.length > 1
-      ? undefined
-      : {
-          "@context": "https://schema.org",
-          "@type": "BreadcrumbList",
-          itemListElement: [
-            { "@type": "ListItem", item: `${siteUrl}/`, name: "Fluncle", position: 1 },
-            ...crumbs.map((crumb, index) => ({
-              "@type": "ListItem",
-              name: crumb.label,
-              position: index + 2,
-              ...(crumb.to ? { item: `${siteUrl}${crumb.to}` } : {}),
-            })),
-          ],
-        };
+  const breadcrumbList = crumbs.some((crumb) => crumb.to)
+    ? undefined
+    : {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", item: `${siteUrl}/`, name: "Fluncle", position: 1 },
+          ...crumbs.map((crumb, index) => ({
+            "@type": "ListItem",
+            name: crumb.label,
+            position: index + 2,
+            ...(crumb.to ? { item: `${siteUrl}${crumb.to}` } : {}),
+          })),
+        ],
+      };
 
   return (
     <nav aria-label="Breadcrumb" className="nav-breadcrumb">
@@ -122,7 +154,9 @@ export function NavBreadcrumb({
           <li key={crumb.label}>
             <CaretRightIcon aria-hidden="true" className="nav-breadcrumb-sep" weight="bold" />
             {crumb.to ? (
-              <NavLink to={crumb.to as never}>{crumb.label}</NavLink>
+              <NavLink activeOptions={{ exact: true }} to={crumb.to as never}>
+                {crumb.label}
+              </NavLink>
             ) : (
               <span aria-current="page" className="nav-breadcrumb-tail">
                 {crumb.label}

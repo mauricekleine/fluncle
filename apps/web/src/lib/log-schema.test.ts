@@ -318,6 +318,12 @@ describe("musicGroupJsonLd (the artist page schema)", () => {
     ]);
   });
 
+  it("omits image when the artist has no picture of their own", () => {
+    expect(musicGroupJsonLd({ ...artist, imageUrl: undefined }, findings)).not.toHaveProperty(
+      "image",
+    );
+  });
+
   it("emits the findings as a MusicRecording ItemList with log URLs", () => {
     expect(jsonLd.track).toMatchObject({
       "@type": "ItemList",
