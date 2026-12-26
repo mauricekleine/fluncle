@@ -24,16 +24,19 @@ export async function distributeYoutube(
 
   let offset = 0;
   let attempts = 0;
+  let lastFailure: unknown;
   let videoId: string | undefined;
 
   while (videoId === undefined) {
     attempts += 1;
 
     if (attempts > MAX_UPLOAD_ATTEMPTS) {
-      throw new CliError(
+      const failure = new CliError(
         "youtube_upload_failed",
         `YouTube upload did not complete after ${MAX_UPLOAD_ATTEMPTS} attempts`,
       );
+      failure.cause = lastFailure;
+      throw failure;
     }
 
     onProgress?.(
@@ -49,14 +52,10 @@ export async function distributeYoutube(
       offset,
       sessionUri: session.sessionUri,
       videoPath,
+    }).catch((error: unknown) => {
+      lastFailure = error;
+      return null;
     });
-
-    if (upload?.response.status === 404 || upload?.response.status === 410) {
-      onProgress?.("Upload session expired, re-initiating");
-      session = await initiate(mixtapeId, contentLength, contentType);
-      offset = 0;
-      continue;
-    }
 
     let result = upload ?? (await queryStatus(session, contentLength));
     if (result.response.status === 401) {
@@ -66,6 +65,13 @@ export async function distributeYoutube(
     }
 
     const { response } = result;
+    if (upload && (response.status === 404 || response.status === 410)) {
+      onProgress?.("Upload session expired, re-initiating");
+      session = await initiate(mixtapeId, contentLength, contentType);
+      offset = 0;
+      continue;
+    }
+
     if (response.status === 200 || response.status === 201) {
       if (typeof result.videoId !== "string" || !result.videoId) {
         throw new CliError(
@@ -180,7 +186,7 @@ async function putChunk(args: {
     headers["Content-Range"] = `bytes ${offset}-${contentLength - 1}/${contentLength}`;
   }
 
-  return sendPut(sessionUri, { body: body.stream(), headers }, offset).catch(() => null);
+  return sendPut(sessionUri, { body: body.stream(), headers }, offset);
 }
 
 function queryStatus(session: { accessToken: string; sessionUri: string }, contentLength: number) {

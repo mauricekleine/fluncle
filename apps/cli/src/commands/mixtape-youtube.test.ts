@@ -107,6 +107,42 @@ describe("distributeYoutube", () => {
     });
   });
 
+  test.each([404, 410])(
+    "opens a new session after a rejected PUT and a %i probe",
+    async (status) => {
+      const { admin, path, upload } = fixture;
+      admin
+        .mockResolvedValueOnce({ accessToken: "fixture", sessionUri })
+        .mockResolvedValueOnce({ accessToken: "renewed" })
+        .mockResolvedValueOnce({ accessToken: "renewed", sessionUri: sessionUri + "/new" });
+      upload
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockResolvedValueOnce(new Response(null, { status }))
+        .mockResolvedValueOnce(Response.json({ id: "video" }));
+
+      expect((await distributeYoutube("mix", path)).videoId).toBe("video");
+      expect(upload.mock.calls[2]?.[0]).toBe(sessionUri + "/new");
+      expect(await new Response(upload.mock.calls[2]?.[1]?.body).text()).toBe("0123456789");
+      expect(admin).toHaveBeenCalledTimes(4);
+    },
+  );
+
+  test("preserves the last upload failure when retries run out", async () => {
+    const { admin, path, upload } = fixture;
+    const failure = new Error("read failed");
+    for (let attempt = 0; attempt < 6; attempt++) {
+      upload
+        .mockRejectedValueOnce(failure)
+        .mockResolvedValueOnce(new Response(null, { status: 308 }));
+    }
+    await expect(distributeYoutube("mix", path)).rejects.toMatchObject({
+      cause: failure,
+      code: "youtube_upload_failed",
+    });
+    expect(admin).toHaveBeenCalledTimes(1);
+    expect(upload).toHaveBeenCalledTimes(12);
+  });
+
   test.each(["disconnect", "401"])(
     "starts at byte zero when the status after %s has no Range",
     async (cause) => {
