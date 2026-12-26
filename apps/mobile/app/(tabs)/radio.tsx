@@ -101,7 +101,7 @@ export default function RadioScreen() {
     claimAudioFocus();
     configureRadioAudioSession();
     setPhase("tuning");
-    void radio.tune();
+    void radio.retry();
   }, [radio]);
 
   const stop = useCallback(() => {
@@ -160,13 +160,13 @@ export default function RadioScreen() {
   }, [phase, playhead, radio]);
 
   useEffect(() => {
-    if (phase !== "playing") {
+    if (phase === "idle") {
       return;
     }
 
     const sub = AppState.addEventListener("change", (next) => {
       if (next === "active" && focusedRef.current) {
-        void radio.tune();
+        void radio.retry();
       }
     });
 

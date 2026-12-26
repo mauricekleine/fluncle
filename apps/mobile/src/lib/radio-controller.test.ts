@@ -96,7 +96,7 @@ try {
   void radio.tick();
   void radio.poll();
   void radio.tune();
-  assertEqual(calls, 7, "slow handoffs survive ticks, polls and foregrounding without overlap");
+  assertEqual(calls, 7, "slow handoffs survive ticks, polls and repeated syncs without overlap");
   slowReply.resolve(sample("slow"));
   await slow;
   assertEqual(plays.at(-1), "slow", "a healthy slow response still plays");
@@ -137,6 +137,44 @@ try {
   respond = async () => sample("c");
   await radio.tick();
   assertEqual(plays.at(-1), "c", "the next handoff still follows the live clock");
+
+  now = 100_000;
+  respond = async () => sample("first", "second");
+  await radio.tune();
+  now += 1000;
+  const stamped = { ...sample("second", "third"), receivedAt: now + 5000 };
+  stamped.slot.offsetMs = 400;
+  respond = async () => {
+    now += 5000;
+    return stamped;
+  };
+  await radio.tick();
+  now = 113_000;
+  respond = async () => sample("third");
+  await radio.tick();
+  assertEqual(plays.at(-1), "third", "response transit must not extend buffered playback");
+
+  const stuck = Promise.withResolvers<RadioSlotFetch>();
+  let aborted = false;
+  const retryRadio = createRadioController(
+    (signal) => {
+      if (aborted) {
+        return Promise.resolve(sample("reconnected"));
+      }
+      signal.addEventListener("abort", () => {
+        aborted = true;
+      });
+      return stuck.promise;
+    },
+    (head) => plays.push(head.track.trackId),
+    () => errors++,
+  );
+  const first = retryRadio.tune();
+  await retryRadio.retry();
+  assertEqual(aborted, true, "a listener can replace a hung request");
+  stuck.resolve(sample("old"));
+  await first;
+  assertEqual(plays.at(-1), "reconnected", "a late reply cannot reverse a retry");
 } finally {
   Date.now = wallClock;
   Object.defineProperty(performance, "now", monotonicClock);

@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FeedItem, type RadioNowPlaying, type TrackListItem } from "@fluncle/contracts";
 import { orpc } from "@/api/orpc";
@@ -129,14 +129,29 @@ export function useMixableTracks(params: {
 
 export type RadioSlotFetch = { receivedAt: number; sentAt: number; slot: RadioNowPlaying };
 
+const RADIO_REQUEST_TIMEOUT_MS = 30_000;
+
 export function useRadioSlotFetcher() {
   const queryClient = useQueryClient();
+  const cancellation = useRef<Promise<void> | undefined>(undefined);
 
   return useCallback(
     async (signal: AbortSignal): Promise<RadioSlotFetch> => {
       const options = orpc.get_radio_now_playing.queryOptions();
-      const cancel = () =>
-        void queryClient.cancelQueries({ exact: true, queryKey: options.queryKey });
+      if (cancellation.current) {
+        await cancellation.current;
+        if (signal.aborted) {
+          throw new Error("Radio request cancelled");
+        }
+        cancellation.current = undefined;
+      }
+      const cancel = () => {
+        cancellation.current = queryClient.cancelQueries({
+          exact: true,
+          queryKey: options.queryKey,
+        });
+      };
+      let deadline: ReturnType<typeof setTimeout> | undefined;
       signal.addEventListener("abort", cancel);
       try {
         let sentAt = Date.now();
@@ -144,6 +159,7 @@ export function useRadioSlotFetcher() {
           ...options,
           gcTime: 0,
           queryFn: (context) => {
+            deadline = setTimeout(cancel, RADIO_REQUEST_TIMEOUT_MS);
             sentAt = Date.now();
             return options.queryFn(context);
           },
@@ -152,6 +168,7 @@ export function useRadioSlotFetcher() {
 
         return { receivedAt: Date.now(), sentAt, slot: res.nowPlaying };
       } finally {
+        clearTimeout(deadline);
         signal.removeEventListener("abort", cancel);
       }
     },

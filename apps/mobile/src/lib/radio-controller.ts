@@ -56,6 +56,11 @@ export function createRadioController(
         return;
       }
 
+      if (request.kind === "refresh" && head && slot.currentTrack.trackId === head.track.trackId) {
+        head = { ...head, next: slot.nextTrack };
+        return;
+      }
+
       skew = smoothSkew(skew, radioSkewSample(slot.serverEpochMs, sentAt, receivedAt));
 
       if (
@@ -71,10 +76,6 @@ export function createRadioController(
         segmentStartServerMs: serverNow() - slot.offsetMs,
         track: slot.currentTrack,
       };
-      if (request.kind === "refresh" && slot.currentTrack.trackId === head?.track.trackId) {
-        head = live;
-        return;
-      }
       start(live);
     } catch {
       if (pending === request && request.kind === "sync") {
@@ -96,8 +97,20 @@ export function createRadioController(
     return load("sync");
   }
 
+  function retry() {
+    cancel();
+    return tune();
+  }
+
   function tick() {
     if (!head) {
+      return;
+    }
+
+    if (retryAt) {
+      if (!pending && performance.now() >= retryAt) {
+        return tune();
+      }
       return;
     }
 
@@ -120,9 +133,7 @@ export function createRadioController(
       return load("refresh");
     }
 
-    if (performance.now() >= retryAt) {
-      return tune();
-    }
+    return tune();
   }
 
   function poll() {
@@ -131,5 +142,5 @@ export function createRadioController(
     }
   }
 
-  return { cancel, poll, serverNow, stop, tick, tune };
+  return { cancel, poll, retry, serverNow, stop, tick, tune };
 }
