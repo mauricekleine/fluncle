@@ -154,6 +154,41 @@ try {
   await radio.tick();
   assertEqual(plays.at(-1), "third", "response transit must not extend buffered playback");
 
+  for (const repeated of [false, true]) {
+    const sequence: string[] = [];
+    const reply = Promise.withResolvers<RadioSlotFetch>();
+    now = 200_000;
+    respond = async () => sample("one", "two");
+    const loop = createRadioController(
+      () => respond(),
+      (head) => sequence.push(head.track.trackId),
+      () => errors++,
+    );
+    await loop.tune();
+    now += 1000;
+    respond = () => reply.promise;
+    const pending = loop.tick();
+    const sentAt = now;
+    now += repeated ? 24_000 : 13_000;
+    void loop.tick();
+    const result = sample("two", "one");
+    result.sentAt = sentAt;
+    result.slot.serverEpochMs = repeated ? now : sentAt;
+    result.slot.offsetMs = 400;
+    reply.resolve(result);
+    await pending;
+    if (repeated) {
+      assertEqual(sequence.join(), "one,two,two", "a new loop can play the same track ID");
+    } else {
+      assertEqual(sequence.join(), "one,two", "an expired refresh cannot replay its segment");
+      respond = async () => {
+        throw new Error("unavailable");
+      };
+      await loop.tick();
+      assertEqual(sequence.join(), "one,two,one", "a late refresh still supplies the next track");
+    }
+  }
+
   const stuck = Promise.withResolvers<RadioSlotFetch>();
   let aborted = false;
   const retryRadio = createRadioController(

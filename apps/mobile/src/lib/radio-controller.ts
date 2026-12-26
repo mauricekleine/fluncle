@@ -11,6 +11,7 @@ const RETRY_DELAY_MS = 8_000;
 
 export type Playhead = {
   segmentStartServerMs: number;
+  slotStartEpochMs: number;
   track: TrackListItem;
   next?: TrackListItem;
 };
@@ -56,7 +57,12 @@ export function createRadioController(
         return;
       }
 
-      if (request.kind === "refresh" && head && slot.currentTrack.trackId === head.track.trackId) {
+      if (
+        kind === "refresh" &&
+        head &&
+        slot.currentTrack.trackId === head.track.trackId &&
+        slot.serverEpochMs < head.slotStartEpochMs + segmentMs(head.track.observationDurationMs)
+      ) {
         head = { ...head, next: slot.nextTrack };
         return;
       }
@@ -74,6 +80,7 @@ export function createRadioController(
       const live = {
         next: slot.nextTrack,
         segmentStartServerMs: serverNow() - slot.offsetMs,
+        slotStartEpochMs: slot.serverEpochMs - slot.offsetMs,
         track: slot.currentTrack,
       };
       start(live);
@@ -128,6 +135,7 @@ export function createRadioController(
     if (!pending && decision === "advance" && head.next) {
       start({
         segmentStartServerMs: head.segmentStartServerMs + duration,
+        slotStartEpochMs: head.slotStartEpochMs + duration,
         track: head.next,
       });
       return load("refresh");
