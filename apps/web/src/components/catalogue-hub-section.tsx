@@ -1,5 +1,5 @@
 import { CaretLeftIcon, CaretRightIcon } from "@phosphor-icons/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const HUB_LETTERS = ["#", ..."abcdefghijklmnopqrstuvwxyz".split("")] as const;
 
@@ -63,20 +63,23 @@ export function HubYearLane({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [affordances, setAffordances] = useState({ canScrollLeft: false, canScrollRight: false });
 
-  const measure = useCallback(() => {
-    const el = scrollerRef.current;
-
-    if (el) {
-      setAffordances(laneScrollAffordances(el));
-    }
-  }, []);
-
   useEffect(() => {
     const el = scrollerRef.current;
 
     if (!el) {
       return;
     }
+
+    const measure = () => {
+      const next = laneScrollAffordances(el);
+
+      setAffordances((current) =>
+        current.canScrollLeft === next.canScrollLeft &&
+        current.canScrollRight === next.canScrollRight
+          ? current
+          : next,
+      );
+    };
 
     measure();
     el.addEventListener("scroll", measure, { passive: true });
@@ -87,7 +90,7 @@ export function HubYearLane({
       el.removeEventListener("scroll", measure);
       observer.disconnect();
     };
-  }, [measure]);
+  }, [years]);
 
   if (years.length === 0) {
     return undefined;
