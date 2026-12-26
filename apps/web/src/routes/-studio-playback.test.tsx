@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import { RecordingCueRail } from "@/components/admin/recording-cue-rail";
 import { StudioEnergyLane } from "@/components/admin/studio-energy-lane";
 import { FakeEvent, installFakeDom } from "@/test/fake-dom";
-import { Route } from "./studio.$recordingId";
+import { Route } from "./admin/studio.$recordingId";
 
 vi.mock("@/components/admin/admin-shell", () => ({
   AdminShell: ({ children }: { children: ReactNode }) => children,
