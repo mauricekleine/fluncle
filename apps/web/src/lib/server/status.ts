@@ -38,9 +38,9 @@ export type StatusEventRow = {
   status: ServiceHealthStatus;
 };
 
-export type ServiceCheckHistory = {
-  oldest: string;
-  ticks: ServiceHealthStatus[];
+export type ServiceCheckSampleRow = {
+  at?: string;
+  status: ServiceHealthStatus;
 };
 
 export type StatusCronConfig = {
@@ -296,7 +296,7 @@ export async function getRecentStatusEvents(limit = 15): Promise<StatusEventRow[
   return typedRows<StatusEventRow>(result.rows);
 }
 
-export async function getServiceCheckSamples(): Promise<Record<string, ServiceCheckHistory>> {
+export async function getServiceCheckSamples(): Promise<Record<string, ServiceCheckSampleRow[]>> {
   const db = await getDb();
   const result = await db.execute(
     `select service, min(at) as oldest, group_concat(status) as ticks
@@ -314,7 +314,9 @@ export async function getServiceCheckSamples(): Promise<Record<string, ServiceCh
       .filter((row) => isPublicStatusService(row.service))
       .map(({ oldest, service, ticks }) => [
         service,
-        { oldest, ticks: ticks.split(",") as ServiceHealthStatus[] },
+        (ticks.split(",") as ServiceHealthStatus[]).map((status, index) =>
+          index === 0 ? { at: oldest, status } : { status },
+        ),
       ]),
   );
 }

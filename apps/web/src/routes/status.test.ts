@@ -2,7 +2,7 @@ import { cronSurfaces, publicStatusCronSurfaces } from "@fluncle/registry";
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { getStatusCronConfig, type ServiceHealthStatus } from "@/lib/server/status";
+import { getStatusCronConfig, type ServiceCheckSampleRow } from "@/lib/server/status";
 import {
   INFRA_SERVICE_LABELS,
   INFRA_SERVICE_SUBTITLES,
@@ -77,7 +77,7 @@ describe("/status report age", () => {
       createElement(ServiceRow, {
         cronConfig,
         now,
-        samples: undefined,
+        samples: [],
         service: {
           checked_at: null,
           latency_ms: null,
@@ -98,9 +98,10 @@ describe("/status report age", () => {
 });
 
 describe("/status uptime", () => {
-  function renderHistory(ticks: ServiceHealthStatus[]) {
+  const oldest = "2026-07-30T10:00:00.000Z";
+
+  function renderHistory(samples: ServiceCheckSampleRow[]) {
     const now = "2026-07-30T12:00:00.000Z";
-    const samples = { oldest: "2026-07-30T10:00:00.000Z", ticks };
     return renderToStaticMarkup(
       createElement(ServiceRow, {
         cronConfig,
@@ -119,7 +120,11 @@ describe("/status uptime", () => {
   }
 
   it("pads short histories on the left and highlights only the latest check", () => {
-    const html = renderHistory(["down", "degraded", "ok"]);
+    const html = renderHistory([
+      { at: oldest, status: "down" },
+      { status: "degraded" },
+      { status: "ok" },
+    ]);
     expect(html.match(/min-w-px/g)).toHaveLength(90);
     expect(html.match(/bg-muted-foreground\/10/g)).toHaveLength(87);
     expect(html.match(/animate-pulse/g)).toHaveLength(1);
@@ -130,8 +135,18 @@ describe("/status uptime", () => {
     expect(html).toContain("2h ago");
   });
 
+  it("renders the same history when an older loader timestamps every check", () => {
+    const first = { at: oldest, status: "down" } as const;
+    expect(renderHistory([first, { status: "ok" }])).toBe(
+      renderHistory([first, { at: "2026-07-30T11:00:00.000Z", status: "ok" }]),
+    );
+  });
+
   it("shows the latest 90 checks but counts all stored checks for uptime", () => {
-    const html = renderHistory(["down", ...Array<ServiceHealthStatus>(90).fill("ok")]);
+    const html = renderHistory([
+      { at: oldest, status: "down" },
+      ...Array<ServiceCheckSampleRow>(90).fill({ status: "ok" }),
+    ]);
     expect(html.match(/min-w-px/g)).toHaveLength(90);
     expect(html).not.toContain("bg-destructive");
     expect(html).toContain("98.9% uptime");

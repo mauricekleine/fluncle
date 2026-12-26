@@ -24,8 +24,8 @@ it("returns only public history in time order, keeping insertion order for simul
       });
 
       expect(await getServiceCheckSamples()).toEqual({
-        db: { oldest: later, ticks: ["ok"] },
-        web: { oldest, ticks: ["ok", "down", "degraded"] },
+        db: [{ at: later, status: "ok" }],
+        web: [{ at: oldest, status: "ok" }, { status: "down" }, { status: "degraded" }],
       });
     } finally {
       db.close();
