@@ -431,6 +431,11 @@ const (
 	screenMessage       screen = "message"
 )
 
+type statusBoard struct {
+	headline string
+	lines    []string
+}
+
 type model struct {
 	app            *app
 	boot           bootCommand
@@ -456,7 +461,7 @@ type model struct {
 	note           string
 	contact        string
 	message        string
-	status         *statusReport
+	status         *statusBoard
 	live           *liveState
 	loading        bool
 	err            string
@@ -828,7 +833,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = msg.err.Error()
 			return m, nil
 		}
-		m.status = msg.report
+		if m.screen == screenStatus {
+			m.status = prepareStatusBoard(msg.report)
+		}
 	case liveMsg:
 		// Best-effort footer state; re-arm the periodic refresh so the line clears
 		// when a set ends without the user navigating.
@@ -1773,20 +1780,16 @@ func (m model) renderStatus() string {
 	if m.err != "" {
 		return errorView("System status", m.err)
 	}
-	if m.status == nil || len(m.status.Services) == 0 {
+	if m.status == nil {
 		return statusView("System status", "Nothing's reported in from the services yet. Quiet sector.")
 	}
 
-	services := sortServiceStatuses(m.status.Services)
-	body := m.statusBodyLines()
+	body := m.status.lines
 	vp := m.statusViewport()
 	scroll := clamp(m.scroll, 0, m.statusMaxScroll())
 
-	end := scroll + vp
-	if end > len(body) {
-		end = len(body)
-	}
-	visible := append([]string{}, body[scroll:end]...)
+	end := min(scroll+vp, len(body))
+	visible := body[scroll:end:end]
 
 	// Show a scroll cue only when the board is taller than one screenful, in the
 	// deep instrument register (no exclamation marks, VOICE.md §6). Mirrors the
@@ -1806,7 +1809,7 @@ func (m model) renderStatus() string {
 	}
 
 	help := helpLine("↑/↓ j/k scroll", "q back", "ctrl+c quit")
-	return scaffold("System status", overallStatusHeadline(services), visible, help)
+	return scaffold("System status", m.status.headline, visible, help)
 }
 
 // handleStatusKey scrolls the System status service board (its full cron.*
@@ -1816,6 +1819,7 @@ func (m model) renderStatus() string {
 func (m model) handleStatusKey(key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "q", "esc", "backspace", "b":
+		m.status = nil
 		m.screen = screenMenu
 		m.selected = 0
 		m.scroll = 0
@@ -1835,15 +1839,11 @@ func (m model) handleStatusKey(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// statusBodyLines is the service board as visual rows — one block per probed
-// service (a "Web · up 3d" header, an optional detail line, a blank between
-// blocks), the unit the scroll window operates on. Empty until the report lands,
-// so the scroll math reads zero-extent while loading. Mirrors aboutBodyLines.
-func (m model) statusBodyLines() []string {
-	if m.status == nil || len(m.status.Services) == 0 {
+func prepareStatusBoard(report *statusReport) *statusBoard {
+	if report == nil || len(report.Services) == 0 {
 		return nil
 	}
-	services := sortServiceStatuses(m.status.Services)
+	services := sortServiceStatuses(report.Services)
 	body := make([]string, 0, len(services)*3)
 	for index, service := range services {
 		if index > 0 {
@@ -1854,7 +1854,7 @@ func (m model) statusBodyLines() []string {
 		header := rowTitleStyle.Render(serviceStatusLabel(service.Service)) +
 			labelStyle.Render(" · ") +
 			statusWordStyle(service.Status).Render(serviceStatusWord(service.Status))
-		if since := humanizeServiceSince(service.Since, m.status.GeneratedAt, service.Status); since != "" {
+		if since := humanizeServiceSince(service.Since, report.GeneratedAt, service.Status); since != "" {
 			header += labelStyle.Render(" · " + since)
 		}
 		body = append(body, header)
@@ -1871,7 +1871,14 @@ func (m model) statusBodyLines() []string {
 			body = append(body, labelStyle.Render(detail))
 		}
 	}
-	return body
+	return &statusBoard{headline: overallStatusHeadline(services), lines: body}
+}
+
+func (m model) statusBodyLines() []string {
+	if m.status == nil {
+		return nil
+	}
+	return m.status.lines
 }
 
 // statusViewport is how many service-board rows fit: the terminal height minus
@@ -1891,7 +1898,7 @@ func (m model) statusViewport() int {
 }
 
 func (m model) statusMaxScroll() int {
-	return clamp(len(m.statusBodyLines())-m.statusViewport(), 0, len(m.statusBodyLines()))
+	return max(0, len(m.statusBodyLines())-m.statusViewport())
 }
 
 func (m model) renderInstall() string {

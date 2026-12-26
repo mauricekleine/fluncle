@@ -25,8 +25,8 @@ func TestStatusMsgSetsReport(t *testing.T) {
 	if m.loading {
 		t.Error("statusMsg left loading set")
 	}
-	if m.status == nil || len(m.status.Services) != 1 {
-		t.Fatal("statusMsg did not set the report")
+	if got := m.View().Content; strings.Count(got, "200 in 733ms") != 1 {
+		t.Fatalf("expected one report row in the status view\n%s", got)
 	}
 }
 
@@ -54,17 +54,15 @@ func TestStatusMsgError(t *testing.T) {
 // since field, and the probe message — in the recovered-instrument register
 // (no exclamation marks, VOICE.md §6).
 func TestRenderStatusBoard(t *testing.T) {
-	m := newModel(&app{}, 80, 24)
-	m.screen = screenStatus
-	m.status = &statusReport{
+	m := statusModel(&statusReport{
 		GeneratedAt: "2026-06-25T06:11:06Z",
 		Services: []serviceStatus{
 			{Service: "web", Status: "ok", Message: "200 in 733ms", Since: "2026-06-22T06:11:06Z"},
 			{Service: "onion", Status: "down", Message: "unreachable", Since: "2026-06-25T05:11:06Z"},
 		},
-	}
+	}, 24)
 
-	out := m.renderStatus()
+	out := m.View().Content
 	for _, want := range []string{"Web", "operational", "up 3d", "Tor onion", "down 1h", "200 in 733ms"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status board missing %q\n%s", want, out)
@@ -81,11 +79,9 @@ func TestRenderStatusBoard(t *testing.T) {
 
 // An empty report reads as a quiet sector, not a crash.
 func TestRenderStatusEmpty(t *testing.T) {
-	m := newModel(&app{}, 80, 24)
-	m.screen = screenStatus
-	m.status = &statusReport{GeneratedAt: "2026-06-25T06:11:06Z"}
+	m := statusModel(&statusReport{GeneratedAt: "2026-06-25T06:11:06Z"}, 24)
 
-	out := m.renderStatus()
+	out := m.View().Content
 	if !strings.Contains(out, "Quiet sector") {
 		t.Errorf("empty report did not read as a quiet sector\n%s", out)
 	}
@@ -94,15 +90,14 @@ func TestRenderStatusEmpty(t *testing.T) {
 // A synthesized never-reported row has no `since` timestamp. Its header states
 // the status once; the detail line carries the absence.
 func TestRenderStatusNeverReported(t *testing.T) {
-	m := newModel(&app{}, 80, 24)
-	m.status = &statusReport{
+	m := statusModel(&statusReport{
 		GeneratedAt: "2026-07-30T12:00:00Z",
 		Services: []serviceStatus{
 			{Service: "self-deploy-sonar", Status: "degraded", Message: "never reported"},
 		},
-	}
+	}, 24)
 
-	body := stripANSI(strings.Join(m.statusBodyLines(), "\n"))
+	body := stripANSI(m.View().Content)
 	if !strings.Contains(body, "self-deploy-sonar · degraded") {
 		t.Errorf("never-reported row missing its status header\n%s", body)
 	}
