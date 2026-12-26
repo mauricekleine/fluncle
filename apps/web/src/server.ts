@@ -29,8 +29,10 @@ import { handleSentryTunnel, isSentryTunnelRequest } from "./lib/server/sentry-t
 const serverEntry = createServerEntry({
   fetch(request) {
     nameRequestSegment(request.method, workerRequestRoute(request));
-    const response = runWithDatabaseRequestScope(async () =>
-      withSecurityHeaders(request, withPresenceRobots(request, await dispatch(request))),
+    const response = runWithDatabaseRequestScope(
+      async () =>
+        withSecurityHeaders(request, withPresenceRobots(request, await dispatch(request))),
+      waitUntil,
     );
 
     waitUntil(response.catch(() => undefined));

@@ -738,6 +738,45 @@ describe("request transaction admission", () => {
   });
 });
 
+describe("request lifetime", () => {
+  it("keeps the request open until queries left behind by a failed sibling return their slots", async () => {
+    const slow = Promise.withResolvers<{ rows: never[] }>();
+    const slowBatch = Promise.withResolvers<never[]>();
+    execute.mockRejectedValueOnce(new Error("rate limited")).mockReturnValueOnce(slow.promise);
+    batch.mockReturnValueOnce(slowBatch.promise);
+    transaction.mockResolvedValue({ close: vi.fn() });
+    const kept: Promise<unknown>[] = [];
+    let settled = false;
+
+    const { tx, siblings } = await runWithDatabaseRequestScope(
+      async () => {
+        const db = await getDb();
+        const reads = [db.execute("select 1"), db.execute("select 2"), db.batch(["select 3"])];
+        await expect(Promise.all(reads)).rejects.toThrow("rate limited");
+        return { siblings: reads.slice(1), tx: await db.transaction("write") };
+      },
+      (promise) => {
+        kept.push(promise);
+      },
+    );
+    const everyOperation = Promise.all(kept).then(() => {
+      settled = true;
+    });
+
+    expect(kept).toHaveLength(4);
+    expect(workerDatabaseConcurrencyGate.snapshot().aggregateInFlight).toBe(3);
+
+    slow.resolve({ rows: [] });
+    slowBatch.resolve([]);
+    await Promise.all(siblings);
+    expect(settled).toBe(false);
+
+    tx.close();
+    await everyOperation;
+    expect(workerDatabaseConcurrencyGate.snapshot().aggregateInFlight).toBe(0);
+  });
+});
+
 describe("getDb instrumentation", () => {
   it("returns the client's execute result unchanged and spans a string query", async () => {
     const result = { rows: [{ id: 1 }] };

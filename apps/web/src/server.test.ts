@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { takeWaitUntilPromises } from "./test/cloudflare-workers-stub";
+import { enterDatabaseRequestOperation } from "./lib/server/database-request-scope";
 import { noteTransientDatabaseFailure } from "./lib/server/db";
 import { BROWSER_SENTRY_DSN, SENTRY_TUNNEL_PATH } from "./lib/sentry-config";
 import {
@@ -849,4 +850,27 @@ describe("trailing-slash entity paths", () => {
       );
     },
   );
+});
+
+describe("request lifetime", () => {
+  it("stays open for a database operation that outlives the response", async () => {
+    let finish = () => {};
+    hoisted.routerFetch.mockImplementationOnce(async () => {
+      finish = enterDatabaseRequestOperation().release;
+      return hoisted.makeRouterResponse();
+    });
+    let settled = false;
+
+    await dispatch("https://www.fluncle.com/");
+    const kept = Promise.all(takeWaitUntilPromises()).then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(settled).toBe(false);
+
+    finish();
+    await kept;
+  });
 });

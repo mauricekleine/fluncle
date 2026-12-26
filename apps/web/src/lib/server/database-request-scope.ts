@@ -13,6 +13,7 @@ type DatabaseRequestScope = {
   observedMaximum: number;
   transactions: Map<WorkerDatabaseConcurrencyGate, RequestTransactionAdmission>;
   values: Map<symbol, unknown>;
+  waitUntil: (promise: Promise<unknown>) => void;
 };
 
 export type DatabaseRequestOperationLease = {
@@ -68,7 +69,10 @@ export function clearRequestScopedSettingsMemo(): void {
   getRequestScopedSettingsMemo()?.clear();
 }
 
-export function runWithDatabaseRequestScope<Result>(run: () => Result): Result {
+export function runWithDatabaseRequestScope<Result>(
+  run: () => Result,
+  waitUntil: (promise: Promise<unknown>) => void = () => undefined,
+): Result {
   if (databaseRequestScope.getStore() !== undefined) {
     return run();
   }
@@ -80,6 +84,7 @@ export function runWithDatabaseRequestScope<Result>(run: () => Result): Result {
       observedMaximum: 0,
       transactions: new Map(),
       values: new Map(),
+      waitUntil,
     },
     run,
   );
@@ -214,6 +219,8 @@ export function enterDatabaseRequestOperation(): DatabaseRequestOperationLease {
 
   scope.inFlight += 1;
   scope.observedMaximum = Math.max(scope.observedMaximum, scope.inFlight);
+  const settled = Promise.withResolvers<void>();
+  scope.waitUntil(settled.promise);
 
   let released = false;
   return {
@@ -224,6 +231,7 @@ export function enterDatabaseRequestOperation(): DatabaseRequestOperationLease {
       }
       released = true;
       scope.inFlight -= 1;
+      settled.resolve();
     },
   };
 }
