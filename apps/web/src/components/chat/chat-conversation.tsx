@@ -53,7 +53,6 @@ export function ChatConversation({
 
   transportApi: string;
 }) {
-  const [draft, setDraft] = useState("");
   const { notation } = useKeyNotation();
 
   const transport = useMemo(
@@ -70,19 +69,6 @@ export function ChatConversation({
 
   const findingsByLogId = useMemo(() => collectChatFindings(messages), [messages]);
   const previewRows = useMemo(() => toPreviewRows(findingsByLogId), [findingsByLogId]);
-
-  function send(event: FormEvent) {
-    event.preventDefault();
-
-    const content = draft.trim();
-
-    if (!content || busy) {
-      return;
-    }
-
-    setDraft("");
-    void sendMessage({ text: content });
-  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -127,36 +113,65 @@ export function ChatConversation({
         </MessageScroller>
       </MessageScrollerProvider>
 
-      <form
-        className="mx-auto flex w-full max-w-2xl shrink-0 items-end gap-2 border-t border-border px-3 py-3 sm:px-4"
-        onSubmit={send}
-      >
-        <Textarea
-          className="max-h-40 min-h-10 resize-none"
-          disabled={busy}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              send(event);
-            }
-          }}
-          placeholder={placeholder}
-          rows={1}
-          value={draft}
-        />
-        <Button
-          aria-label="Send"
-          disabled={busy || draft.trim().length === 0}
-          size="icon"
-          type="submit"
-        >
-          <ArrowUpIcon />
-        </Button>
-      </form>
+      <ChatComposer busy={busy} placeholder={placeholder} sendMessage={sendMessage} />
 
       <MixPreviewBar notation={notation} tracks={previewRows} />
     </div>
+  );
+}
+
+function ChatComposer({
+  busy,
+  placeholder,
+  sendMessage,
+}: {
+  busy: boolean;
+  placeholder: string;
+  sendMessage: (message: { text: string }) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState("");
+
+  function send(event: FormEvent) {
+    event.preventDefault();
+
+    const content = draft.trim();
+
+    if (!content || busy) {
+      return;
+    }
+
+    setDraft("");
+    void sendMessage({ text: content });
+  }
+
+  return (
+    <form
+      className="mx-auto flex w-full max-w-2xl shrink-0 items-end gap-2 border-t border-border px-3 py-3 sm:px-4"
+      onSubmit={send}
+    >
+      <Textarea
+        className="max-h-40 min-h-10 resize-none"
+        disabled={busy}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            send(event);
+          }
+        }}
+        placeholder={placeholder}
+        rows={1}
+        value={draft}
+      />
+      <Button
+        aria-label="Send"
+        disabled={busy || draft.trim().length === 0}
+        size="icon"
+        type="submit"
+      >
+        <ArrowUpIcon />
+      </Button>
+    </form>
   );
 }
 
