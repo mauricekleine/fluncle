@@ -10,13 +10,20 @@ import {
   getClipPost,
   isDripPaused,
   listClipPosts,
-  nextDripSlot,
   postedClipPostsAwaitingUrl,
   setClipPostStatus,
   setDripPaused,
   upsertClipPost,
 } from "../clip-social";
-import { createClip, deleteClip, getClip, listClips, markClipCutDone, updateClip } from "../clips";
+import {
+  createClip,
+  deleteClip,
+  getClip,
+  listClips,
+  markClipCutDone,
+  scheduleClips,
+  updateClip,
+} from "../clips";
 import { logEvent } from "../log";
 import { postizSetReleaseId, pushInstagramReel, resolveSocialUrl } from "../postiz";
 import { clipDownloadUrls } from "../../studio-clips";
@@ -707,16 +714,8 @@ export function adminMixtapesHandlers(os: Implementer) {
     .use(operatorGuard)
     .handler(async ({ input }) => {
       try {
-        let scheduled = 0;
-
-        for (const clipId of input.clipIds) {
-          const scheduledFor = await nextDripSlot();
-          const built = await buildClipCaption(clipId);
-          await upsertClipPost({ caption: built.builtCaption, clipId, scheduledFor });
-          scheduled += 1;
-        }
-
-        return { ok: true as const, scheduled };
+        await scheduleClips(input.clipIds);
+        return { ok: true as const, scheduled: input.clipIds.length };
       } catch (error) {
         throw apiFault(error);
       }

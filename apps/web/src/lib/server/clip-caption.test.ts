@@ -26,25 +26,30 @@ const state = vi.hoisted(() => ({
 }));
 
 const getClip = vi.hoisted(() => vi.fn(async () => state.clip));
-const getRecording = vi.hoisted(() => vi.fn(async () => state.recording));
-const getRecordingCues = vi.hoisted(() => vi.fn(async () => state.recordingCues));
-
 const execute = vi.hoisted(() =>
-  vi.fn(async (query: { args: unknown[]; sql: string }) => {
-    if (query.sql.includes("from findings") && query.sql.includes("track_id in")) {
-      const rows = (query.args as string[])
-        .filter((trackId) => state.logIdByFinding[trackId])
-        .map((trackId) => ({ log_id: state.logIdByFinding[trackId], track_id: trackId }));
-
-      return { rows };
+  vi.fn(async (query: { sql: string }) => {
+    if (query.sql.includes("from recordings")) {
+      return {
+        rows: [
+          {
+            duration_ms: state.recording.durationMs,
+            id: state.clip.recordingId,
+            log_id: state.recording.logId,
+          },
+        ],
+      };
     }
-
-    return { rows: [] };
+    return {
+      rows: state.recordingCues.map((cue) => ({
+        ...cue,
+        log_id: cue.finding_id ? state.logIdByFinding[cue.finding_id] : null,
+        recording_id: state.clip.recordingId,
+      })),
+    };
   }),
 );
 
 vi.mock("./clips", () => ({ getClip }));
-vi.mock("./recordings", () => ({ getRecording, getRecordingCues }));
 vi.mock("./db", () => ({
   getDb: async () => ({ execute }),
   typedRow: <T extends object>(rows: T[]) => rows[0],
@@ -57,8 +62,6 @@ beforeEach(() => {
   state.recordingCues = [];
   state.logIdByFinding = {};
   getClip.mockClear();
-  getRecording.mockClear();
-  getRecordingCues.mockClear();
   execute.mockClear();
 });
 
@@ -78,7 +81,7 @@ describe("buildClipCaption", () => {
     expect(built.coordinates).toEqual(["fluncle://019.F.1A"]);
     expect(built.builtCaption).toBe("rolling out\n\nfluncle://019.F.1A");
 
-    expect(getRecordingCues).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledTimes(1);
   });
 
   it("un-promoted, window over ONE finding → that finding's coordinate", async () => {

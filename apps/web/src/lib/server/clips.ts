@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { type ClipDTO } from "@fluncle/contracts/orpc";
-import { buildCaptionForClip } from "./clip-caption-builder";
-import { nextDripSlot, upsertClipPost } from "./clip-social";
+import { buildCaptionForClip, captionForClip, loadCaptionRecordings } from "./clip-caption-builder";
+import {
+  clipPostStatement,
+  computeNextDripSlot,
+  dripTail,
+  nextDripSlot,
+  upsertClipPost,
+} from "./clip-social";
 import { getDb, typedRow, typedRows } from "./db";
 import { logEvent } from "./log";
 import { getRecording } from "./recordings";
@@ -95,12 +101,13 @@ function assertWindow(inMs: number, outMs: number): void {
   }
 }
 
+const CLIP_SELECT = `select id, recording_id, in_ms, out_ms, x_offset, caption, status, created_at, updated_at from mixtape_clips`;
+
 async function getClipRow(clipId: string): Promise<ClipRow> {
   const db = await getDb();
   const result = await db.execute({
     args: [clipId],
-    sql: `select id, recording_id, in_ms, out_ms, x_offset, caption, status, created_at, updated_at
-          from mixtape_clips where id = ? limit 1`,
+    sql: `${CLIP_SELECT} where id = ? limit 1`,
   });
   const row = typedRow<ClipRow>(result.rows);
 
@@ -113,6 +120,59 @@ async function getClipRow(clipId: string): Promise<ClipRow> {
 
 export async function getClip(clipId: string): Promise<ClipDTO> {
   return rowToClip(await getClipRow(clipId));
+}
+
+const scheduleBatchSize = 100;
+
+export async function scheduleClips(clipIds: string[]): Promise<void> {
+  if (!clipIds.length) {
+    return;
+  }
+
+  const db = await getDb();
+  const tx = await db.transaction("write");
+  let invalid: ApiError | undefined;
+  try {
+    let tail = await dripTail(tx);
+    for (let offset = 0; offset < clipIds.length && !invalid; offset += scheduleBatchSize) {
+      const ids = clipIds.slice(offset, offset + scheduleBatchSize);
+      const result = await tx.execute({
+        args: ids,
+        sql: `${CLIP_SELECT} where id in (${ids.map(() => "?").join(", ")})`,
+      });
+      const clips = typedRows<ClipRow>(result.rows).map(rowToClip);
+      const byId = new Map(clips.map((clip) => [clip.id, clip]));
+      const recordings = await loadCaptionRecordings(tx, clips);
+      const posts = [];
+      for (const clipId of ids) {
+        const clip = byId.get(clipId);
+        if (!clip) {
+          invalid = new ApiError("clip_not_found", "Clip not found", 404);
+          break;
+        }
+        const recording = clip.recordingId ? recordings.get(clip.recordingId) : undefined;
+        if (clip.recordingId && !recording) {
+          invalid = new ApiError("recording_not_found", "Recording not found", 404);
+          break;
+        }
+        tail = computeNextDripSlot(tail, Date.now());
+        const caption = captionForClip(clip, recording).builtCaption;
+        posts.push(clipPostStatement({ caption, clipId, scheduledFor: tail }));
+      }
+      if (posts.length) {
+        await tx.batch(posts);
+      }
+    }
+    await tx.commit();
+  } finally {
+    if (!tx.closed) {
+      await tx.rollback();
+    }
+  }
+
+  if (invalid) {
+    throw invalid;
+  }
 }
 
 export async function markClipCutDone(clipId: string): Promise<ClipDTO> {
@@ -226,8 +286,7 @@ export async function listClips(
   const db = await getDb();
   const result = await db.execute({
     args,
-    sql: `select id, recording_id, in_ms, out_ms, x_offset, caption, status, created_at, updated_at
-          from mixtape_clips ${where} order by created_at desc, id desc`,
+    sql: `${CLIP_SELECT} ${where} order by created_at desc, id desc`,
   });
 
   return typedRows<ClipRow>(result.rows).map(rowToClip);

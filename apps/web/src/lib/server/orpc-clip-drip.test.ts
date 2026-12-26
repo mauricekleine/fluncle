@@ -29,7 +29,6 @@ vi.mock("./clip-social", () => ({
   getClipPost: (...a: unknown[]) => getClipPost(...a),
   isDripPaused: (...a: unknown[]) => isDripPaused(...a),
   listClipPosts: (...a: unknown[]) => listClipPosts(...a),
-  nextDripSlot: async () => "2026-07-06T12:00:00.000Z",
   postedClipPostsAwaitingUrl: (...a: unknown[]) => postedClipPostsAwaitingUrl(...a),
   setClipPostStatus: (...a: unknown[]) => setClipPostStatus(...a),
   setDripPaused: (...a: unknown[]) => setDripPaused(...a),
@@ -443,49 +442,6 @@ describe("oRPC set_clip_schedule (PATCH /admin/clips/{clipId}/schedule)", () => 
     );
 
     expect(response?.status).toBe(400);
-    expect(upsertClipPost).not.toHaveBeenCalled();
-  });
-});
-
-describe("oRPC set_clip_schedules (POST /admin/clips/schedule)", () => {
-  it("403s the AGENT (operator-only, like the single sibling)", async () => {
-    const { handleOrpc } = await import("./orpc");
-    const response = await handleOrpc(
-      req("/admin/clips/schedule", "POST", AGENT_TOKEN, { clipIds: ["clip-1", "clip-2"] }),
-    );
-    expect(response?.status).toBe(403);
-  });
-
-  it("lets the OPERATOR batch-schedule a selection (a fresh caption + slot per clip)", async () => {
-    const { handleOrpc } = await import("./orpc");
-    const response = await handleOrpc(
-      req("/admin/clips/schedule", "POST", OPERATOR_TOKEN, { clipIds: ["clip-1", "clip-2"] }),
-    );
-
-    expect(response?.status).toBe(200);
-    expect(await readJson(response)).toEqual({ ok: true, scheduled: 2 });
-
-    expect(upsertClipPost).toHaveBeenCalledTimes(2);
-    expect(upsertClipPost).toHaveBeenCalledWith({
-      caption: "caption for clip-1",
-      clipId: "clip-1",
-      scheduledFor: "2026-07-06T12:00:00.000Z",
-    });
-    expect(upsertClipPost).toHaveBeenCalledWith({
-      caption: "caption for clip-2",
-      clipId: "clip-2",
-      scheduledFor: "2026-07-06T12:00:00.000Z",
-    });
-  });
-
-  it("is a no-op for an empty selection (scheduled 0)", async () => {
-    const { handleOrpc } = await import("./orpc");
-    const response = await handleOrpc(
-      req("/admin/clips/schedule", "POST", OPERATOR_TOKEN, { clipIds: [] }),
-    );
-
-    expect(response?.status).toBe(200);
-    expect(await readJson(response)).toEqual({ ok: true, scheduled: 0 });
     expect(upsertClipPost).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,5 @@
 import { type ClipSocialPost, type ClipSocialStatus } from "@fluncle/contracts";
+import { type Transaction } from "@libsql/client";
 import { getDb, typedRow, typedRows } from "./db";
 import { getSetting, setSetting } from "./settings";
 
@@ -56,8 +57,7 @@ export function computeNextDripSlot(
   return new Date(base + Math.round(gap)).toISOString();
 }
 
-export async function nextDripSlot(): Promise<string> {
-  const db = await getDb();
+export async function dripTail(db: Pick<Transaction, "execute">): Promise<string | undefined> {
   const result = await db.execute({
     args: [CLIP_DRIP_PLATFORM],
     sql: `select max(scheduled_for) as tail
@@ -66,18 +66,22 @@ export async function nextDripSlot(): Promise<string> {
   });
   const row = typedRow<{ tail: string | null }>(result.rows);
 
-  return computeNextDripSlot(row?.tail ?? undefined, Date.now());
+  return row?.tail ?? undefined;
 }
 
-export async function upsertClipPost(input: {
+export async function nextDripSlot(): Promise<string> {
+  return computeNextDripSlot(await dripTail(await getDb()), Date.now());
+}
+
+type ClipPostInput = {
   caption?: string;
   clipId: string;
   scheduledFor: string;
-}): Promise<void> {
-  const now = new Date().toISOString();
-  const db = await getDb();
+};
 
-  await db.execute({
+export function clipPostStatement(input: ClipPostInput) {
+  const now = new Date().toISOString();
+  return {
     args: [
       crypto.randomUUID(),
       input.clipId,
@@ -86,21 +90,23 @@ export async function upsertClipPost(input: {
       input.caption ?? null,
       now,
       now,
-      input.scheduledFor,
-      input.caption ?? null,
-      now,
     ],
     sql: `insert into mixtape_clip_social_posts
             (id, clip_id, platform, status, scheduled_for, postiz_id, posted_url, caption, created_at, updated_at)
           values (?, ?, ?, 'scheduled', ?, null, null, ?, ?, ?)
           on conflict(clip_id, platform) do update set
             status = 'scheduled',
-            scheduled_for = ?,
-            caption = ?,
+            scheduled_for = excluded.scheduled_for,
+            caption = excluded.caption,
             postiz_id = null,
             posted_url = null,
-            updated_at = ?`,
-  });
+            updated_at = excluded.updated_at`,
+  };
+}
+
+export async function upsertClipPost(input: ClipPostInput): Promise<void> {
+  const db = await getDb();
+  await db.execute(clipPostStatement(input));
 }
 
 export async function setClipPostStatus(

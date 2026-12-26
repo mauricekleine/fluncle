@@ -18,6 +18,12 @@ The Studio editor is keyed on a **recording** (loaded via `get_recording`). The 
 
 `RecordingCueRail` authors recording cues. `/admin/clips` is the cross-recording clip library and exposes scheduled distribution.
 
+### Batch scheduling
+
+`set_clip_schedules` takes the write lock before reading the Instagram queue tail and caption sources. Each selection entry advances the schedule by 23 to 25 hours in input order. Repeated IDs count each time and keep their last slot. A missing clip or recording commits only the preceding entries and returns 404.
+
+Database failures before commit roll back the whole selection, including earlier batches. If the commit reply is lost, the schedule may already be saved. Check the queue before retrying. Sending the same selection again moves those clips after the current tail.
+
 ## Set-video staging (the recording-upload leg)
 
 Stage the set rendition once with `recordings create --video`; `distribute` pushes only YouTube video and Mixcloud audio.
