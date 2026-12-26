@@ -49,7 +49,7 @@ function galaxiesHead(loaderData: GalaxyPane[] | undefined) {
   };
 }
 
-// oxlint-disable-next-line sort-keys -- TanStack canonical property order (loader before head); see AGENTS.md
+// oxlint-disable-next-line sort-keys -- TanStack canonical property order (loader before head); see docs/development.md
 export const Route = createFileRoute("/galaxies/")({
   loader: async (): Promise<GalaxyPane[]> => {
     const panes = await fetchGalaxyPanes();

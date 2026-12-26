@@ -40,8 +40,8 @@ Default prod `https://www.fluncle.com`. For a pre-merge PR, smoke its Cloudflare
 - **CLI commands are plural + canonical.** Probe the canonical plural command (`tracks get`).
 - **`record_health` POSTs abort transiently during a Worker redeploy** — a `/status` blip right after a merge is the deploy settling, not an outage; re-check after ~1 minute.
 - **Auth-gated UI can't be probed headless** — the admin API returning `401` is the proxy signal; flag the UI itself as eyeball-only.
-- A contract-owned path is served by oRPC because `server.ts` mounts oRPC ahead of TanStack — the basis for the "never 404" assertion (the oRPC-default principle lives in `AGENTS.md` Architecture).
+- A contract-owned path is served by oRPC because `server.ts` mounts oRPC ahead of TanStack — the basis for the "never 404" assertion (the oRPC-default principle lives in `docs/development.md` Architecture).
 
 ## Report
 
-A pass/fail table grouped by surface kind, leading with any `404` / unexpected status as the investigate list. Resolve each anomaly to "regression" or "expected (which gotcha)" before calling it clean — an unexplained `404` is never a pass. Use `/status` for service-health context and the canonical oRPC architecture in `AGENTS.md` for routing context.
+A pass/fail table grouped by surface kind, leading with any `404` / unexpected status as the investigate list. Resolve each anomaly to "regression" or "expected (which gotcha)" before calling it clean — an unexplained `404` is never a pass. Use `/status` for service-health context and the canonical oRPC architecture in `docs/development.md` for routing context.

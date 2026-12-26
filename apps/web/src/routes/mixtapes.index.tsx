@@ -14,7 +14,7 @@ const title = "Drum & bass mixtapes, mixed from the findings · Fluncle";
 const description =
   "Fluncle's own DJ mixtapes: drum & bass sets mixed from his findings, each one a checkpoint on the voyage with its own Log ID.";
 
-// oxlint-disable-next-line sort-keys -- TanStack canonical property order (loader before head); see AGENTS.md
+// oxlint-disable-next-line sort-keys -- TanStack canonical property order (loader before head); see docs/development.md
 export const Route = createFileRoute("/mixtapes/")({
   component: MixtapesPage,
   loader: () => fetchMixtapes(),

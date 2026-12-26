@@ -5,16 +5,16 @@ description: Use when working in the Fluncle repository on the Bun/Turborepo mon
 
 # Fluncle Operator
 
-`AGENTS.md` is the canonical source for architecture and quality checks. Refer to those sections directly here to keep one maintained definition.
+`docs/development.md` is the canonical source for architecture and quality checks. Refer to those sections directly here to keep one maintained definition.
 
-What this skill adds is the per-surface routing below and the gotchas AGENTS.md is too high-level to carry.
+What this skill adds is the per-surface routing below and the gotchas `AGENTS.md` and `docs/development.md` are too high-level to carry.
 
 ## Route by task
 
 - CLI behavior or JSON contracts: read `references/cli-contract.md`.
 - Raycast commands, local install, or stale-command issues: read `references/raycast.md`.
 - VPS install or standalone binary deployment: read `references/vps-deploy.md`.
-- Public web app or admin surfaces: `AGENTS.md` → Architecture. New HTTP surfaces go on oRPC contract ops (`packages/contracts/src/orpc/**`, registered in the `apps/web/src/lib/server/orpc/**` router); the `apps/web/src/routes/api` file routes are only the documented carve-outs.
+- Public web app or admin surfaces: `docs/development.md` → Architecture. New HTTP surfaces go on oRPC contract ops (`packages/contracts/src/orpc/**`, registered in the `apps/web/src/lib/server/orpc/**` router); the `apps/web/src/routes/api` file routes are only the documented carve-outs.
 - Local config and env profiles, all of it uncommitted: `apps/web/.dev.vars` is the web app's local env (template at `apps/web/.dev.vars.tpl`), `apps/web/.dev/` holds the per-worktree libSQL database (see [docs/local-database.md](../../../docs/local-database.md)), and the CLI reads its own operator profiles from `~/.config/fluncle/.env.<profile>` outside the repo (`--env local` / `--env production`).
 
 ## Known Gotchas

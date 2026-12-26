@@ -52,7 +52,7 @@ Every knob is an `Environment=` line on the unit, passed into the container by t
 
 `LABEL_TRIAGE_CLAUDE_MODEL` (default `opus`) and `LABEL_TRIAGE_CLAUDE_EFFORT` (default `medium`) are read too, but not set on the unit. The unit's `TimeoutStartSec` covers two waves of batch timeouts plus the reads and the recording; the sweep's test fails if a knob change outgrows it.
 
-**The threshold counts only never-looked labels, deliberately.** Counting the whole undecided pile would fire every day forever, because the stuck core never shrinks. Stale labels ride ALONG once a round fires (a conflation fixed upstream in MusicBrainz resolves only if something looks again); they never trigger a round by themselves. The worklist is never-looked first, then stalest, and a round takes at most `MAX_LABELS` of it; the rest are carried and fire the next day's round.
+**The threshold counts only never-looked labels, deliberately.** Counting the whole undecided pile would fire every day forever, because the stuck core never shrinks. Stale labels ride ALONG once a round fires (a conflation fixed upstream in MusicBrainz resolves only if something looks again); they never trigger a round by themselves. The worklist is never-looked first, then stalest, and a round takes at most `LABEL_TRIAGE_MAX_LABELS` of it; the rest are carried and fire the next day's round.
 
 ## What a round costs
 
