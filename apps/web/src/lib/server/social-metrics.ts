@@ -1,3 +1,4 @@
+import { type InStatement } from "@libsql/client/web";
 import { getDb, typedRows } from "./db";
 import { readOptionalEnv } from "./env";
 import { readSocialReferrers, type SocialReferralsResult } from "./demand";
@@ -19,6 +20,8 @@ export const SNAPSHOT_BUDGET = 25;
 export const RECENT_WINDOW_DAYS = 14;
 
 const POSTIZ_ANALYTICS_DAYS = 7;
+
+const VIDEO_SNAPSHOT_BATCH_SIZE = 50;
 
 export type SnapshotCandidate = {
   externalId: string;
@@ -227,6 +230,25 @@ async function appendSnapshot(
   return result.rowsAffected > 0;
 }
 
+async function appendVideoSnapshots(statements: InStatement[]): Promise<number> {
+  if (statements.length === 0) {
+    return 0;
+  }
+
+  const db = await getDb();
+  let inserted = 0;
+
+  for (let i = 0; i < statements.length; i += VIDEO_SNAPSHOT_BATCH_SIZE) {
+    const results = await db.batch(statements.slice(i, i + VIDEO_SNAPSHOT_BATCH_SIZE), "write");
+
+    for (const result of results) {
+      inserted += result.rowsAffected;
+    }
+  }
+
+  return inserted;
+}
+
 async function listTikTokPosts(): Promise<Array<{ trackId: string; url: string }>> {
   const db = await getDb();
   const result = await db.execute({
@@ -241,14 +263,9 @@ async function listTikTokPosts(): Promise<Array<{ trackId: string; url: string }
   }));
 }
 
-async function appendTikTokSnapshot(
-  trackId: string,
-  video: TikTokVideoMetrics,
-  now: Date,
-): Promise<boolean> {
-  const db = await getDb();
+function buildTikTokSnapshot(trackId: string, video: TikTokVideoMetrics, now: Date): InStatement {
   const iso = now.toISOString();
-  const result = await db.execute({
+  return {
     args: [
       crypto.randomUUID(),
       trackId,
@@ -267,9 +284,7 @@ async function appendTikTokSnapshot(
              views, likes, comments, shares, created_at)
           values (?, ?, ?, ?, 'tiktok_display', ?, ?, ?, ?, ?, ?, ?)
           on conflict(external_id, source, captured_day) do nothing`,
-  });
-
-  return result.rowsAffected > 0;
+  };
 }
 
 async function snapshotTikTokVideos(
@@ -302,6 +317,8 @@ async function snapshotTikTokVideos(
     }
   }
 
+  const statements: InStatement[] = [];
+
   for (const video of videos) {
     const trackId = trackByVideoId.get(video.id);
 
@@ -313,10 +330,10 @@ async function snapshotTikTokVideos(
 
     summary.matched += 1;
 
-    if (await appendTikTokSnapshot(trackId, video, now)) {
-      summary.inserted += 1;
-    }
+    statements.push(buildTikTokSnapshot(trackId, video, now));
   }
+
+  summary.inserted = await appendVideoSnapshots(statements);
 
   return summary;
 }
@@ -336,14 +353,9 @@ async function listYouTubePosts(): Promise<Array<{ trackId: string; url: string 
   }));
 }
 
-async function appendYouTubeSnapshot(
-  trackId: string,
-  video: YouTubeVideoMetrics,
-  now: Date,
-): Promise<boolean> {
-  const db = await getDb();
+function buildYouTubeSnapshot(trackId: string, video: YouTubeVideoMetrics, now: Date): InStatement {
   const iso = now.toISOString();
-  const result = await db.execute({
+  return {
     args: [
       crypto.randomUUID(),
       trackId,
@@ -365,9 +377,7 @@ async function appendYouTubeSnapshot(
              watch_time_seconds, created_at)
           values (?, ?, ?, ?, 'youtube_analytics', ?, ?, ?, ?, ?, ?, ?, ?, ?)
           on conflict(external_id, source, captured_day) do nothing`,
-  });
-
-  return result.rowsAffected > 0;
+  };
 }
 
 async function snapshotYouTubeVideos(
@@ -411,6 +421,8 @@ async function snapshotYouTubeVideos(
     skipped,
   };
 
+  const statements: InStatement[] = [];
+
   for (const video of videos) {
     const trackId = trackByVideoId.get(video.id);
 
@@ -418,10 +430,10 @@ async function snapshotYouTubeVideos(
       continue;
     }
 
-    if (await appendYouTubeSnapshot(trackId, video, now)) {
-      summary.inserted += 1;
-    }
+    statements.push(buildYouTubeSnapshot(trackId, video, now));
   }
+
+  summary.inserted = await appendVideoSnapshots(statements);
 
   return summary;
 }

@@ -1,5 +1,5 @@
 import { type Client } from "@libsql/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 
 const holder = vi.hoisted(() => ({ db: undefined as Client | undefined }));
 
@@ -773,5 +773,114 @@ describe("recordSocialMetrics — the YouTube Analytics half", () => {
     });
     expect(summary.inserted).toBe(1);
     expect(await metricsRowCount("postiz-ok")).toBe(1);
+  });
+});
+
+describe("native snapshot writes", () => {
+  async function seedVideos(count: number) {
+    const ids = Array.from({ length: count }, (_, i) => String(10000000000 + i));
+
+    for (const id of ids) {
+      await seedTikTokPost({ trackId: id, videoId: id });
+      await seedYouTubePost({ trackId: id, videoId: id });
+    }
+
+    return ids.map((id) => ({ comments: null, id, likes: 1, shares: 2, views: 3 }));
+  }
+
+  it("bounds write calls at the collector limits on capture and replay", async () => {
+    const videos = await seedVideos(200);
+    await db.execute("update social_posts set external_id = id");
+    const execute = vi.spyOn(db, "execute");
+    const batch = vi.spyOn(db, "batch");
+
+    for (const replay of [false, true]) {
+      execute.mockClear();
+      batch.mockClear();
+      const summary = await recordSocialMetrics({
+        collectTikTokVideos: async () => videos,
+        collectYouTubeVideos: async (ids) => ids.map((id) => youtubeMetric(id)),
+        fetchAnalytics: async () => ({ kind: "metrics", metrics: metrics() }),
+        now: NOW,
+        readReferrers: async () => NO_REFERRALS,
+      });
+
+      expect(summary.inserted).toBe(replay ? 0 : 25);
+      expect(summary.tiktok.inserted).toBe(replay ? 0 : 200);
+      expect(summary.youtube.inserted).toBe(replay ? 0 : 200);
+      expect(execute.mock.calls.length + batch.mock.calls.length).toBeLessThanOrEqual(36);
+      for (const [statements, mode] of batch.mock.calls) {
+        expect(mode).toBe("write");
+        expect(statements.length).toBeLessThanOrEqual(50);
+      }
+    }
+  });
+
+  it("rolls back only the rejected chunk, continues to YouTube and fills gaps on retry", async () => {
+    const videos = await seedVideos(103);
+    await db.execute(`create trigger reject_video before insert on social_metrics
+      when new.source = 'tiktok_display' and new.external_id = '10000000052'
+      begin select raise(abort, 'rejected'); end`);
+    const run = () =>
+      recordSocialMetrics({
+        collectTikTokVideos: async () => videos,
+        collectYouTubeVideos: async (ids) => ids.map((id) => youtubeMetric(id)),
+        now: NOW,
+        readReferrers: async () => NO_REFERRALS,
+      });
+
+    const failed = await run();
+    expect(failed.tiktok).toMatchObject({ configured: null, failed: 1, inserted: null });
+    expect(failed.youtube.inserted).toBe(103);
+    const saved = await db.execute(
+      "select external_id from social_metrics where source = 'tiktok_display' order by rowid",
+    );
+    expect(saved.rows.map((row) => row.external_id)).toEqual(videos.slice(0, 50).map((v) => v.id));
+
+    await db.execute("drop trigger reject_video");
+    const retry = await run();
+    expect(retry.tiktok.inserted).toBe(53);
+    expect(retry.youtube.inserted).toBe(0);
+  });
+
+  it("reports a lost acknowledgement as failure and skips committed rows on retry", async () => {
+    const videos = await seedVideos(51);
+    const batch = db.batch.bind(db);
+    vi.spyOn(db, "batch").mockImplementationOnce(async (statements, mode) => {
+      await batch(statements, mode);
+      throw new Error("lost acknowledgement");
+    });
+    const run = () =>
+      recordSocialMetrics({
+        collectTikTokVideos: async () => videos,
+        collectYouTubeVideos: async () => null,
+        now: NOW,
+        readReferrers: async () => NO_REFERRALS,
+      });
+
+    expect((await run()).tiktok).toMatchObject({ failed: 1, inserted: null });
+    expect((await run()).tiktok).toMatchObject({ failed: 0, inserted: 1 });
+  });
+
+  it("keeps the first duplicate across chunks and counts only new daily rows", async () => {
+    const videos = await seedVideos(51);
+    const first = videos[0];
+    assert.isDefined(first);
+    const summary = await recordSocialMetrics({
+      collectTikTokVideos: async () => [...videos, { ...first, views: 100 }],
+      collectYouTubeVideos: async () => [youtubeMetric(first.id)],
+      now: NOW,
+      readReferrers: async () => NO_REFERRALS,
+    });
+
+    expect(summary.tiktok).toMatchObject({ fetched: 52, inserted: 51, matched: 52, skipped: 0 });
+    expect(summary.youtube.inserted).toBe(1);
+    const saved = await db.execute({
+      args: [first.id],
+      sql: "select views, captured_at, created_at from social_metrics where source = 'tiktok_display' and external_id = ?",
+    });
+    expect(saved.rows).toEqual([
+      { captured_at: NOW.toISOString(), created_at: NOW.toISOString(), views: 3 },
+    ]);
   });
 });
