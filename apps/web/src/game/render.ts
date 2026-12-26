@@ -1,5 +1,6 @@
 import {
   ATLAS_MARGIN,
+  type AtlasMarkState,
   THREAD_STEP,
   atlasCaption,
   atlasMarkState,
@@ -53,6 +54,12 @@ type HitRect = {
   w: number;
   x: number;
   y: number;
+};
+
+type AtlasMap = {
+  image: HTMLCanvasElement;
+  marks: { angle: number; state: AtlasMarkState; x: number; y: number }[];
+  scale: number;
 };
 
 export type AtlasView = {
@@ -206,6 +213,7 @@ export function createRenderer(container: HTMLElement): Renderer {
   let width = 480;
   let height = INTERNAL_HEIGHT;
   let lastNow = 0;
+  let atlasMap: AtlasMap | undefined;
   let spotifyRect: HitRect | undefined;
   let volumeRect: HitRect | undefined;
 
@@ -245,6 +253,7 @@ export function createRenderer(container: HTMLElement): Renderer {
 
     height = Math.max(180, Math.floor(cssHeight / scale));
     width = Math.max(160, Math.min(768, Math.floor(cssWidth / scale)));
+    atlasMap = undefined;
     canvas.width = width;
     canvas.height = height;
     canvas.style.width = `${width * scale}px`;
@@ -272,24 +281,32 @@ export function createRenderer(container: HTMLElement): Renderer {
       return;
     }
 
-    if (view.phase === "play" && sim.phase === "orbiting") {
+    if (view.atlas) {
+      if (sim.phase !== "orbiting") {
+        drawStreaks(dt, sim.ship.speed / 70, view.steer, horizon);
+        drawShip(view);
+      }
+
+      drawLogCard(view);
+      drawVolumeToggle(view);
+      drawAtlas(view);
+    } else if (view.phase === "play" && sim.phase === "orbiting") {
       drawOrbitScene(view);
       drawFilmTexture(view.nowS, 1);
       drawHud(view);
-
-      if (view.atlas) {
-        drawAtlas(view);
-      }
-
-      if (view.paused) {
-        drawPause(view);
-      }
-
-      drawFilmTexture(view.nowS, 0.3);
-
-      return;
+    } else {
+      drawFlight(view, dt, horizon);
     }
 
+    if (view.paused) {
+      drawPause(view);
+    }
+
+    drawFilmTexture(view.nowS, 0.3);
+  }
+
+  function drawFlight(view: RenderView, dt: number, horizon: number): void {
+    const { sim } = view;
     const speedFactor = view.phase === "boot" ? 0.4 + view.bootT * 3 : sim.ship.speed / 70;
 
     drawDistantStars(sim.ship.heading, view.nowS);
@@ -315,16 +332,6 @@ export function createRenderer(container: HTMLElement): Renderer {
     if (view.towedT > 0) {
       drawTowed(view);
     }
-
-    if (view.atlas) {
-      drawAtlas(view);
-    }
-
-    if (view.paused) {
-      drawPause(view);
-    }
-
-    drawFilmTexture(view.nowS, 0.3);
   }
 
   function makeDistantStars(): DistantStar[] {
@@ -1367,19 +1374,38 @@ export function createRenderer(container: HTMLElement): Renderer {
     ctx.textAlign = "left";
   }
 
-  function drawAtlas(view: RenderView): void {
-    const { sim } = view;
-    const stars = sim.stars;
+  function drawAtlasMap(
+    stars: SimState["stars"],
+    toX: (worldX: number) => number,
+    toY: (worldY: number) => number,
+    scale: number,
+  ): void {
+    const cached = atlasMap;
+
+    if (
+      cached &&
+      cached.scale === scale &&
+      cached.marks.length === stars.length &&
+      cached.marks.every((mark, index) => {
+        const star = stars[index];
+
+        return (
+          star !== undefined &&
+          mark.x === star.x &&
+          mark.y === star.y &&
+          mark.angle === star.angle &&
+          mark.state === atlasMarkState(star)
+        );
+      })
+    ) {
+      ctx.drawImage(cached.image, 0, 0);
+      return;
+    }
 
     ctx.fillStyle = palette.deepField;
     ctx.fillRect(0, 0, width, height);
 
     const threadEnd = atlasThreadEnd(stars);
-    const scale = atlasScale(atlasWorldRadius(stars, sim.ship), width, height, ATLAS_MARGIN);
-    const cx = width / 2;
-    const cy = height / 2;
-    const toX = (worldX: number): number => cx + worldX * scale;
-    const toY = (worldY: number): number => cy + worldY * scale;
 
     ctx.strokeStyle = palette.creamDim;
     ctx.globalAlpha = 0.55;
@@ -1440,6 +1466,41 @@ export function createRenderer(container: HTMLElement): Renderer {
 
       pixelDiamond(starX, starY, 1, palette.creamBright);
     }
+
+    const image = cached?.image ?? document.createElement("canvas");
+
+    if (!cached) {
+      image.width = width;
+      image.height = height;
+    }
+
+    const snapshot = image.getContext("2d");
+
+    if (snapshot) {
+      snapshot.drawImage(canvas, 0, 0);
+      atlasMap = {
+        image,
+        marks: stars.map((star) => ({
+          angle: star.angle,
+          state: atlasMarkState(star),
+          x: star.x,
+          y: star.y,
+        })),
+        scale,
+      };
+    }
+  }
+
+  function drawAtlas(view: RenderView): void {
+    const { sim } = view;
+    const stars = sim.stars;
+    const scale = atlasScale(atlasWorldRadius(stars, sim.ship), width, height, ATLAS_MARGIN);
+    const cx = width / 2;
+    const cy = height / 2;
+    const toX = (worldX: number): number => cx + worldX * scale;
+    const toY = (worldY: number): number => cy + worldY * scale;
+
+    drawAtlasMap(stars, toX, toY, scale);
 
     ctx.save();
     ctx.translate(Math.round(toX(sim.ship.x)), Math.round(toY(sim.ship.y)));

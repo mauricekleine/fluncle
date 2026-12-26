@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   ATLAS_MARGIN,
@@ -13,6 +13,8 @@ import {
 } from "./atlas";
 import { CLEAR_SPACE, placeStars, spiralRadius } from "./placement";
 import { applyLifetimeMarkers } from "./progress";
+import { createRenderer, type RenderView } from "./render";
+import { createSim } from "./sim";
 import { type GameTrack, type Star } from "./types";
 
 function track(logId: string, index: number): GameTrack {
@@ -124,4 +126,92 @@ describe("atlas caption", () => {
   it("stays honest when the sector is empty", () => {
     expect(atlasCaption([])).toBe("No findings charted yet.");
   });
+});
+
+it("reuses the atlas spiral while keeping hover and changing marks live", () => {
+  const lineTo = vi.fn();
+  const fillText = vi.fn();
+  const drawImage = vi.fn();
+  const context = new Proxy<Record<PropertyKey, unknown>>(
+    {
+      createRadialGradient: () => ({ addColorStop: vi.fn() }),
+      drawImage,
+      fillText,
+      lineTo,
+      measureText: () => ({ actualBoundingBoxAscent: 8, width: 10 }),
+    },
+    { get: (target, key) => target[key] ?? (() => undefined) },
+  );
+  vi.stubGlobal("document", {
+    createElement: () => ({
+      appendChild: vi.fn(),
+      clientHeight: 270,
+      clientWidth: 480,
+      getContext: () => context,
+      style: {},
+    }),
+  });
+  vi.stubGlobal("Image", class {});
+  vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+
+  try {
+    const renderer = createRenderer(document.createElement("div"));
+    const stars = placeStars(TRACKS);
+    const tip = starByLogId(stars, "037.2.8Z");
+    const view: RenderView = {
+      atlas: {},
+      bootT: 1,
+      endT: 0,
+      muted: true,
+      nowS: 1,
+      paused: false,
+      phase: "play",
+      radar: [],
+      sim: createSim(stars),
+      steer: 0,
+      telemetry: [],
+      touch: false,
+      towedT: 0,
+    };
+    const draw = (): number => {
+      drawImage.mockClear();
+      lineTo.mockClear();
+      fillText.mockClear();
+      renderer.draw(view);
+      return lineTo.mock.calls.length;
+    };
+
+    expect(draw()).toBeGreaterThan(500);
+    expect(draw()).toBeLessThan(10);
+
+    expect(drawImage).toHaveBeenCalledWith(
+      expect.objectContaining({ height: 270, width: 480 }),
+      0,
+      0,
+    );
+
+    const scale = atlasScale(atlasWorldRadius(stars, view.sim.ship), 480, 270, ATLAS_MARGIN);
+
+    view.atlas = { pointer: { x: 240 + tip.x * scale, y: 135 + tip.y * scale } };
+    expect(draw()).toBeLessThan(10);
+    expect(fillText).toHaveBeenCalledWith(
+      `fluncle://${tip.logId}`,
+      expect.any(Number),
+      expect.any(Number),
+    );
+
+    tip.lifetimeLogged = true;
+    expect(draw()).toBeGreaterThan(500);
+    expect(draw()).toBeLessThan(10);
+    tip.lifetimeLogged = false;
+    expect(draw()).toBeGreaterThan(500);
+    tip.collected = true;
+    expect(draw()).toBeGreaterThan(500);
+    renderer.resize(600, 270);
+    expect(draw()).toBeGreaterThan(500);
+    view.sim.ship.x = 100_000;
+    expect(draw()).toBeGreaterThan(500);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
