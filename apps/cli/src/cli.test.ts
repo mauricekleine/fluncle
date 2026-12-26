@@ -151,6 +151,55 @@ describe("fluncle CLI parsing and JSON output", () => {
 `);
   });
 
+  testCli("recent requests only one finding for --limit 1", async () => {
+    const requests: string[] = [];
+    const track = { trackId: "first" };
+
+    await withStubApi(
+      (_req, url) => {
+        requests.push(url.pathname + url.search);
+        return Response.json({ nextCursor: "more", totalCount: 2, tracks: [track] });
+      },
+      async (baseUrl) => {
+        const result = await runCli(["recent", "--limit", "1", "--json"], {
+          FLUNCLE_API_BASE_URL: baseUrl,
+        });
+
+        expect(result.exitCode).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual({ ok: true, tracks: [track] });
+        expect(requests).toEqual(["/api/v1/findings?limit=1"]);
+      },
+    );
+  });
+
+  testCli("recent follows cursors and caps the last page at the remaining count", async () => {
+    const first = [
+      ...Array.from({ length: 47 }, (_, i) => ({ trackId: String(i) })),
+      { id: "mix", type: "mixtape" },
+    ];
+    const last = { trackId: "last" };
+    const requests: Record<string, string>[] = [];
+
+    await withStubApi(
+      (_req, url) => {
+        requests.push(Object.fromEntries(url.searchParams));
+        if (requests.length === 1) {
+          return Response.json({ nextCursor: "a+/=", totalCount: 50, tracks: first });
+        }
+        return Response.json({ totalCount: 50, tracks: [last, { trackId: "extra" }] });
+      },
+      async (baseUrl) => {
+        const result = await runCli(["recent", "--limit", "49", "--json"], {
+          FLUNCLE_API_BASE_URL: baseUrl,
+        });
+
+        expect(result.exitCode).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual({ ok: true, tracks: [...first, last] });
+        expect(requests).toEqual([{ limit: "48" }, { cursor: "a+/=", limit: "1" }]);
+      },
+    );
+  });
+
   testCli("admin tracks queue validates --limit before fetching", async () => {
     const result = await runCli(["admin", "tracks", "queue", "--limit", "0", "--json"]);
 

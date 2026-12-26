@@ -40,23 +40,17 @@ export async function recentCommand(limit: number): Promise<RecentItem[]> {
   let cursor: string | undefined;
 
   do {
-    const params = new URLSearchParams({ limit: String(pageSize) });
+    const page = await fetchRecentPage(cursor, Math.min(pageSize, limit - results.length));
 
-    if (cursor) {
-      params.set("cursor", cursor);
-    }
-
-    const response = await publicApiGet<TracksResponse>(`/api/v1/findings?${params.toString()}`);
-
-    for (const apiTrack of response.tracks) {
-      results.push(mapTrack(apiTrack));
+    for (const item of page.tracks) {
+      results.push(item);
 
       if (results.length >= limit) {
         return results;
       }
     }
 
-    cursor = response.nextCursor;
+    cursor = page.nextCursor;
   } while (cursor);
 
   return results;
