@@ -296,6 +296,65 @@ describe("toggleSavedTrack when the device cannot hold the save", () => {
   });
 });
 
+describe("sync while signed in", () => {
+  async function start(failures: number) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const target = new EventTarget();
+    vi.stubGlobal("window", Object.assign(target, { localStorage: win.localStorage }));
+    const { server, store } = await load();
+    store.replaceSavedTracks(Array.from({ length: 90 }, (_, i) => local(String(i))));
+    const fake = fakeServer();
+    let attempts = 0;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/csrf") && ++attempts <= failures) {
+        return new Response(null, { status: 503 });
+      }
+      return fake.fetchImpl(path, init);
+    });
+    const stop = server.syncSavedTracksWhileSignedIn("user-1", vi.fn());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attempts).toBe(2);
+    expect(fake.posts()).toBe(0);
+    return { attempts: () => attempts, fake, server, stop, store, target };
+  }
+
+  it.each([2, 4])(
+    "recovers all batches after %i failures without an online event",
+    async (count) => {
+      const { fake, server, stop, store } = await start(count);
+      await vi.advanceTimersByTimeAsync(4 * server.MERGE_BATCH_PAUSE_MS);
+      expect(fake.posts()).toBe(90);
+      expect(store.savedTracks().every((row) => row.sync === "synced")).toBe(true);
+      stop();
+    },
+  );
+
+  it("bounds retries during a persistent outage and cancels them on unmount", async () => {
+    const { attempts, server, stop, target } = await start(Infinity);
+    await vi.advanceTimersByTimeAsync(4 * server.MERGE_BATCH_PAUSE_MS);
+    expect(attempts()).toBe(6);
+    target.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attempts()).toBe(8);
+    stop();
+    target.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(4 * server.MERGE_BATCH_PAUSE_MS);
+    expect(attempts()).toBe(8);
+  });
+
+  it("reconnects before the timer and avoids a second merge", async () => {
+    const { attempts, fake, server, stop, target } = await start(2);
+    target.dispatchEvent(new Event("online"));
+    target.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.posts()).toBe(30);
+    await vi.advanceTimersByTimeAsync(4 * server.MERGE_BATCH_PAUSE_MS);
+    expect(attempts()).toBe(3);
+    expect(fake.posts()).toBe(90);
+    stop();
+  });
+});
+
 describe("mergeOnSignIn", () => {
   it("pulls the account into the device, pushes the device's own saves, and runs once", async () => {
     win.store.set(KEY, JSON.stringify([local("device-only"), local("both")]));

@@ -330,3 +330,44 @@ export async function mergeOnSignIn(
 
   return { outcome: "stopped", pulled, pushed, remaining: unpushed(skip).length };
 }
+
+export function syncSavedTracksWhileSignedIn(userId: string, refresh: () => void): () => void {
+  setSavedTracksUser(userId);
+  let current = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const delays = [2_000, MERGE_BATCH_PAUSE_MS];
+  const onBatch = () => {
+    if (current) {
+      refresh();
+    }
+  };
+
+  function sync(): void {
+    clearTimeout(timer);
+    void mergeOnSignIn(userId, fetch, { onBatch }).then((result) => {
+      if (!current) {
+        return;
+      }
+
+      if (result.outcome === "merged") {
+        refresh();
+      } else if (
+        result.outcome === "unavailable" &&
+        savedTracks().some((row) => row.sync === "local")
+      ) {
+        const delay = delays.shift();
+        if (delay !== undefined) {
+          timer = setTimeout(sync, delay);
+        }
+      }
+    });
+  }
+
+  sync();
+  window.addEventListener("online", sync);
+  return () => {
+    current = false;
+    clearTimeout(timer);
+    window.removeEventListener("online", sync);
+  };
+}
