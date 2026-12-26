@@ -1,4 +1,4 @@
-import { type Client, createClient } from "@libsql/client";
+import { type Client, createClient, type InArgs, type InStatement } from "@libsql/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -411,6 +411,64 @@ describe("public search duration boundary", () => {
   });
 });
 
+function statementSql(statement: InStatement | [string, InArgs?]): string {
+  if (Array.isArray(statement)) {
+    return statement[0];
+  }
+
+  return typeof statement === "string" ? statement : statement.sql;
+}
+
+describe("live text search reads", () => {
+  it.each(["Netsky", "Hospital Records", "Second Nature"])(
+    "stops before prefix and full-text work for %s",
+    async (q) => {
+      const batch = vi.spyOn(db, "batch");
+      const execute = vi.spyOn(db, "execute");
+      const result = await searchArchiveLive({ deferModel: true, q });
+
+      expect(result.kind).toBe("entity");
+      expect(result.results.length).toBeGreaterThan(0);
+      expect(batch).toHaveBeenCalledExactlyOnceWith(expect.any(Array), "read");
+      const sql = [
+        ...batch.mock.calls.flatMap(([statements]) => statements.map(statementSql)),
+        ...execute.mock.calls.map(([statement]) => statementSql(statement)),
+      ];
+      expect(sql.join(" ")).not.toMatch(/tracks_fts|\blike\s+\?/i);
+      expect(translateQuery).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["nets", "netsky cloud"])("groups exact and text reads separately for %s", async (q) => {
+    const batch = vi.spyOn(db, "batch");
+    const execute = vi.spyOn(db, "execute");
+    const beforeModel = vi.fn();
+    const beforeVector = vi.fn();
+    const result = await searchArchiveLive({ beforeModel, beforeVector, deferModel: true, q });
+
+    expect(result.kind).toBe("token");
+    expect(result.degraded).toBe(false);
+    expect(result.modelDeferred).toBe(q === "nets" ? undefined : true);
+    expect(result.entities[0]?.slug).toBe("netsky");
+    expect(result.results.some((hit) => hit.trackId === "certified-netsky")).toBe(true);
+    expect(batch.mock.calls.map(([, mode]) => mode)).toEqual(["read", "read"]);
+    expect(execute).not.toHaveBeenCalled();
+    expect(beforeModel).not.toHaveBeenCalled();
+    expect(beforeVector).not.toHaveBeenCalled();
+    expect(translateQuery).not.toHaveBeenCalled();
+  });
+
+  it("propagates a failed lookup without searching a lower tier", async () => {
+    const batch = vi.spyOn(db, "batch").mockRejectedValueOnce(new Error("lookup dropped"));
+
+    await expect(searchArchiveLive({ deferModel: true, q: "nets" })).rejects.toThrow(
+      "lookup dropped",
+    );
+    expect(batch).toHaveBeenCalledOnce();
+    expect(translateQuery).not.toHaveBeenCalled();
+  });
+});
+
 describe("tier 2 — an exact entity name", () => {
   it("jumps to the artist page, offers the artist, and lists their tracks under it", async () => {
     const result = await searchArchive({ q: "Netsky" });
@@ -793,17 +851,16 @@ describe("the catalogue rule — findings are named, the rest is not", () => {
 describe("ranked reads hydrate the page, not every match", () => {
   async function rankedStatementsDuring(run: () => Promise<unknown>): Promise<string[]> {
     const executeSpy = vi.spyOn(db, "execute");
+    const batchSpy = vi.spyOn(db, "batch");
     try {
       await run();
-      return executeSpy.mock.calls
-        .map((call) => {
-          const arg = call[0] as string | { sql: string };
-
-          return typeof arg === "string" ? arg : arg.sql;
-        })
-        .filter((sql) => sql.trimStart().startsWith("with ranked as materialized"));
+      return [
+        ...executeSpy.mock.calls.map(([statement]) => statementSql(statement)),
+        ...batchSpy.mock.calls.flatMap(([statements]) => statements.map(statementSql)),
+      ].filter((sql) => sql.trimStart().startsWith("with ranked as materialized"));
     } finally {
       executeSpy.mockRestore();
+      batchSpy.mockRestore();
     }
   }
 
@@ -814,7 +871,7 @@ describe("ranked reads hydrate the page, not every match", () => {
   const PER_ROW_COLUMNS = ["as sonic_seed", "as galaxy_name", "embedding_blob"];
 
   it.each([
-    ["the FTS token tier", () => searchArchive({ q: "Hospital Records" })],
+    ["the FTS token tier", () => searchArchive({ q: "hospi" })],
     [
       "the filter tier",
       async () => {

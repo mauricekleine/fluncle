@@ -24,7 +24,9 @@ const execute = vi.hoisted(() => vi.fn());
 vi.mock("./db", async () => {
   const actual = await vi.importActual<typeof import("./db")>("./db");
 
-  return { ...actual, getDb: async () => ({ execute }) };
+  const batch = (statements: unknown[]) => Promise.all(statements.map((query) => execute(query)));
+
+  return { ...actual, getDb: async () => ({ batch, execute }) };
 });
 
 const translateQuery = vi.hoisted(() => vi.fn<(q: string) => Promise<unknown>>());

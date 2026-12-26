@@ -1,3 +1,4 @@
+import { type ResultSet } from "@libsql/client";
 import { type SearchEntity, type SearchFilters, type SearchHit } from "@fluncle/contracts/orpc";
 import { slugify } from "@fluncle/contracts/util/galaxy-slug";
 import { publicTrackWhere } from "../../db/public-track-visibility";
@@ -130,13 +131,8 @@ function empty(kind: SearchResult["kind"] = "empty"): SearchResult {
   return { degraded: false, entities: [], kind, results: [] };
 }
 
-export async function ftsSearchRows(
-  match: string,
-  limit: number,
-  submissionCandidates = false,
-): Promise<SearchRow[]> {
-  const db = await getDb();
-  const result = await db.execute({
+function ftsStatement(match: string, limit: number, submissionCandidates = false): Clause {
+  return {
     args: [match, limit],
     sql: hydrateRankedSql(
       `select tracks.track_id as track_id, bm25(tracks_fts) as score
@@ -149,13 +145,18 @@ export async function ftsSearchRows(
        limit ?`,
       `${CERTIFIED_FIRST}, ranked.score asc, ranked.track_id asc`,
     ),
-  });
-
-  return typedRows<SearchRow>(result.rows);
+  };
 }
 
-async function ftsSearch(match: string, limit: number): Promise<SearchHit[]> {
-  return (await ftsSearchRows(match, limit)).map(toHit);
+export async function ftsSearchRows(
+  match: string,
+  limit: number,
+  submissionCandidates = false,
+): Promise<SearchRow[]> {
+  const db = await getDb();
+  const result = await db.execute(ftsStatement(match, limit, submissionCandidates));
+
+  return typedRows<SearchRow>(result.rows);
 }
 
 type EntityRow = {
@@ -326,40 +327,24 @@ function entityImageUrl(kind: SearchEntity["kind"], row: EntityRow): string | un
   return row.image_url ?? undefined;
 }
 
-async function matchEntities(
-  kind: SearchEntity["kind"],
-  query: string,
-  mode: EntityMatchMode,
-  limit = ENTITY_LIMIT,
-): Promise<SearchEntity[]> {
-  const statement = entityMatchStatement(kind, query, mode, limit);
+const ENTITY_KINDS = ["artist", "label", "album", "galaxy", "mixtape"] as const;
 
-  if (!statement) {
-    return [];
-  }
+function entityStatements(query: string, mode: EntityMatchMode): Clause[] {
+  const limit = mode === "exact" ? 1 : ENTITY_LIMIT;
 
-  const db = await getDb();
-  const result = await db.execute(statement);
-
-  return typedRows<EntityRow>(result.rows).map((row) => ({
-    imageUrl: entityImageUrl(kind, row),
-    kind,
-    name: row.name,
-    slug: row.slug,
-    ...(kind === "galaxy" || kind === "mixtape" ? { url: entityUrl(kind, row.slug) } : {}),
-  }));
+  return ENTITY_KINDS.flatMap((kind) => entityMatchStatement(kind, query, mode, limit) ?? []);
 }
 
-async function prefixEntities(query: string): Promise<SearchEntity[]> {
-  const [artists, labels, albums, galaxies, mixtapes] = await Promise.all([
-    matchEntities("artist", query, "prefix"),
-    matchEntities("label", query, "prefix"),
-    matchEntities("album", query, "prefix"),
-    matchEntities("galaxy", query, "prefix"),
-    matchEntities("mixtape", query, "prefix"),
-  ]);
-
-  return [...artists, ...labels, ...albums, ...galaxies, ...mixtapes];
+function entityMatches(results: ResultSet[]): SearchEntity[] {
+  return ENTITY_KINDS.flatMap((kind, index) =>
+    typedRows<EntityRow>(results[index]?.rows ?? []).map((row) => ({
+      imageUrl: entityImageUrl(kind, row),
+      kind,
+      name: row.name,
+      slug: row.slug,
+      ...(kind === "galaxy" || kind === "mixtape" ? { url: entityUrl(kind, row.slug) } : {}),
+    })),
+  );
 }
 
 function entityRedirect(entity: SearchEntity): string {
@@ -373,14 +358,17 @@ async function resolveEntity(query: string): Promise<SearchResult | null> {
     return null;
   }
 
-  const [artists, labels, albums, galaxies, mixtapes] = await Promise.all([
-    matchEntities("artist", needle, "exact", 1),
-    matchEntities("label", needle, "exact", 1),
-    matchEntities("album", needle, "exact", 1),
-    matchEntities("galaxy", needle, "exact", 1),
-    matchEntities("mixtape", needle, "exact", 1),
-  ]);
-  const entity = artists[0] ?? labels[0] ?? albums[0] ?? galaxies[0] ?? mixtapes[0];
+  const db = await getDb();
+  const albumSlug = slugify(needle);
+  const [labelProbe, albumProbe, ...matches] = await db.batch(
+    [
+      labelNameProbeStatement(needle),
+      { args: [albumSlug || null], sql: `select name from albums where slug = ? limit 1` },
+      ...entityStatements(needle, "exact"),
+    ],
+    "read",
+  );
+  const [entity] = entityMatches(matches);
 
   if (entity) {
     if (entity.kind === "galaxy" || entity.kind === "mixtape") {
@@ -410,10 +398,7 @@ async function resolveEntity(query: string): Promise<SearchResult | null> {
     };
   }
 
-  const db = await getDb();
-  const label = typedRow<{ name: string }>(
-    (await db.execute(labelNameProbeStatement(needle))).rows,
-  );
+  const label = typedRow<{ name: string }>(labelProbe?.rows ?? []);
 
   if (label) {
     return {
@@ -423,17 +408,7 @@ async function resolveEntity(query: string): Promise<SearchResult | null> {
     };
   }
 
-  const albumSlug = slugify(needle);
-  const album = albumSlug
-    ? typedRow<{ name: string }>(
-        (
-          await db.execute({
-            args: [albumSlug],
-            sql: `select name from albums where slug = ? limit 1`,
-          })
-        ).rows,
-      )
-    : undefined;
+  const album = typedRow<{ name: string }>(albumProbe?.rows ?? []);
 
   if (album) {
     return {
@@ -966,14 +941,9 @@ async function runArtistSonic(
 }
 
 async function exactNamesakes(query: string): Promise<SearchEntity[]> {
-  const needle = query.trim().toLowerCase();
-  const groups = await Promise.all(
-    (["artist", "label", "album", "galaxy", "mixtape"] as const).map((kind) =>
-      matchEntities(kind, needle, "exact", 1),
-    ),
-  );
+  const db = await getDb();
 
-  return groups.flat();
+  return entityMatches(await db.batch(entityStatements(query, "exact"), "read"));
 }
 
 async function runStyle(
@@ -1076,14 +1046,32 @@ function parseSpotifyTrackId(q: string): string | null {
   return SPOTIFY_TRACK_REFERENCE.exec(q)?.[1] ?? null;
 }
 
-async function textFallback(q: string, limit: number, degraded: boolean): Promise<SearchResult> {
-  const match = toFtsMatch(q, "or");
-  const [results, entities] = await Promise.all([
-    match ? ftsSearch(match, limit) : Promise.resolve([]),
-    prefixEntities(tokenize(q)[0] ?? ""),
-  ]);
+async function textSearch(
+  match: string | null,
+  prefix: string,
+  limit: number,
+  degraded: boolean,
+): Promise<SearchResult> {
+  if (!match) {
+    return { ...empty("token"), degraded };
+  }
 
-  return { degraded, entities, kind: "token", results };
+  const db = await getDb();
+  const [tracks, ...matches] = await db.batch(
+    [ftsStatement(match, limit), ...entityStatements(prefix, "prefix")],
+    "read",
+  );
+
+  return {
+    degraded,
+    entities: entityMatches(matches),
+    kind: "token",
+    results: typedRows<SearchRow>(tracks?.rows ?? []).map(toHit),
+  };
+}
+
+function textFallback(q: string, limit: number, degraded: boolean): Promise<SearchResult> {
+  return textSearch(toFtsMatch(q, "or"), tokenize(q)[0] ?? "", limit, degraded);
 }
 
 export async function searchArchive(options: {
@@ -1173,13 +1161,7 @@ export async function searchArchive(options: {
   }
 
   if (isBareToken(q)) {
-    const match = toFtsMatch(q);
-    const [results, entities] = await Promise.all([
-      match ? ftsSearch(match, limit) : Promise.resolve([]),
-      prefixEntities(q),
-    ]);
-
-    return { degraded: false, entities, kind: "token", results };
+    return textSearch(toFtsMatch(q), q, limit, false);
   }
 
   const sonicPhrase = parseSonicPhrase(q);
