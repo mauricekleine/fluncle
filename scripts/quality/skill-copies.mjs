@@ -56,13 +56,15 @@ function compareCopies(name, source, installed) {
   });
 }
 
-export function findSkillCopyDrift(root = repositoryRoot()) {
+function collectSkillCopyDrift(root = repositoryRoot()) {
   const lockPath = join(root, LOCK_PATH);
   if (!existsSync(lockPath)) {
-    return [];
+    return { findings: [], missingSourceNames: [], relinkNames: [] };
   }
   const { skills } = JSON.parse(readFileSync(lockPath, "utf8"));
   const findings = [];
+  const missingSourceNames = [];
+  const relinkNames = [];
   for (const [name, entry] of Object.entries(skills).sort(([a], [b]) => a.localeCompare(b))) {
     if (entry.sourceType !== "local") {
       continue;
@@ -71,17 +73,28 @@ export function findSkillCopyDrift(root = repositoryRoot()) {
     const installed = join(root, INSTALLED_ROOT, name);
     if (!existsSync(source)) {
       findings.push(`${name}: source ${entry.source} is missing`);
+      missingSourceNames.push(name);
     } else if (!existsSync(installed)) {
       findings.push(`${name}: ${INSTALLED_ROOT}/${name} is missing`);
+      relinkNames.push(name);
     } else if (lstatSync(installed).isSymbolicLink()) {
       if (realpathSync(installed) !== realpathSync(source)) {
         findings.push(`${name}: ${INSTALLED_ROOT}/${name} links outside its source`);
+        relinkNames.push(name);
       }
     } else {
-      findings.push(...compareCopies(name, source, installed));
+      const copyFindings = compareCopies(name, source, installed);
+      if (copyFindings.length > 0) {
+        findings.push(...copyFindings);
+        relinkNames.push(name);
+      }
     }
   }
-  return findings;
+  return { findings, missingSourceNames, relinkNames };
+}
+
+export function findSkillCopyDrift(root = repositoryRoot()) {
+  return collectSkillCopyDrift(root).findings;
 }
 
 export function runSkillCopiesGate(
@@ -90,25 +103,34 @@ export function runSkillCopiesGate(
     process.stdout.write(text);
   },
 ) {
-  const findings = findSkillCopyDrift(root);
+  const { findings, missingSourceNames, relinkNames } = collectSkillCopyDrift(root);
   if (findings.length === 0) {
     write(`skills: every local skill's ${INSTALLED_ROOT} copy matches its source\n`);
     return 0;
   }
-  const names = [...new Set(findings.map((finding) => finding.split(":")[0]))];
-  write(
-    [
-      `skills: ${findings.length} installed-copy mismatches`,
-      ...findings.map((finding) => `- ${finding}`),
+  const lines = [
+    `skills: ${findings.length} installed-copy mismatches`,
+    ...findings.map((finding) => `- ${finding}`),
+  ];
+  if (missingSourceNames.length > 0) {
+    lines.push(
+      "",
+      `Restore the missing source directory under packages/skills first (carrying over any files from the ${INSTALLED_ROOT} copy before symlinking):`,
+      ...missingSourceNames.map((name) => `  packages/skills/${name}`),
+    );
+  }
+  if (relinkNames.length > 0) {
+    lines.push(
       "",
       `Edit the source under packages/skills, carrying over any edit made only to the ${INSTALLED_ROOT} copy, then symlink ${INSTALLED_ROOT} to the source:`,
-      ...names.map(
+      ...relinkNames.map(
         (name) =>
           `  rm -rf ${INSTALLED_ROOT}/${name} && ln -s ../../packages/skills/${name} ${INSTALLED_ROOT}/${name}`,
       ),
-      "",
-    ].join("\n"),
-  );
+    );
+  }
+  lines.push("");
+  write(lines.join("\n"));
   return 1;
 }
 
