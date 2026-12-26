@@ -1,4 +1,4 @@
-import { type Client } from "@libsql/client";
+import { type Client, type InStatement, type ResultSet } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const holder = vi.hoisted(() => ({ db: undefined as Client | undefined }));
@@ -27,6 +27,10 @@ const NOW = new Date("2026-07-17T12:00:00.000Z");
 const API_KEY = "sa-test-key";
 
 let db: Client;
+
+function planDetails(plan: ResultSet): string {
+  return plan.rows.map((row) => (typeof row.detail === "string" ? row.detail : "")).join(" | ");
+}
 
 async function seedArtist(id: string, slug: string, mbid: null | string): Promise<void> {
   await db.execute({
@@ -235,9 +239,7 @@ describe("recordDemand — the rewrite", () => {
 
   it("reads the scored count off the partial demand-score index alone", async () => {
     const plan = await db.execute(`explain query plan ${TRACKS_SCORED_SQL}`);
-    const detail = plan.rows
-      .map((row) => (typeof row.detail === "string" ? row.detail : ""))
-      .join(" | ");
+    const detail = planDetails(plan);
 
     expect(detail).toContain("tracks_demand_score_idx");
     expect(detail).not.toMatch(/track_artists|labels/);
@@ -335,6 +337,45 @@ describe("recordDemand — the rewrite", () => {
     expect(await demandRank("n_other")).toBe(1);
     expect(await demandRank("n_done")).toBe(1);
     expect(summary.frontierPromoted).toBe(2);
+
+    await clearRepairs();
+    const empty = await recordDemand({ fetchImpl: saFetch([]), now: NOW });
+    expect(empty.frontierPromoted).toBe(0);
+    expect(await demandRank("n_label")).toBe(1);
+    expect(await demandRank("musicbrainz:artist:mb_artist_a")).toBe(1);
+    expect(await repairedCrawlSources()).toEqual(["artist:mb_artist_a", "label:label-l"]);
+  });
+
+  const artistSeek = "sqlite_autoindex_crawl_frontier_1 (id=?)";
+  const labelSeek = "crawl_frontier_label_idx (label_slug=?)";
+
+  it.each([
+    { paths: ["/artist/a", "/label/l"], seeks: [artistSeek, labelSeek] },
+    { paths: ["/artist/a"], seeks: [artistSeek] },
+    { paths: ["/label/l"], seeks: [labelSeek] },
+  ])("seeks promotion candidates by entity for $paths", async ({ paths, seeks }) => {
+    await seedArtist("art_a", "a", "mb_a");
+    await seedLabel("lab_l", "l");
+    const execute = vi.spyOn(db, "execute");
+    await recordDemand({
+      fetchImpl: saFetch(paths.map((value) => ({ pageviews: 1, value }))),
+      now: NOW,
+    });
+
+    const reads: InStatement[] = execute.mock.calls.map(([statement]) => statement);
+    const promotion = reads.find(
+      (read) => typeof read !== "string" && read.sql.includes("demand_rank <> 0"),
+    );
+    if (!promotion || typeof promotion === "string") {
+      throw new Error("Missing frontier promotion read");
+    }
+    const plan = await db.execute({ ...promotion, sql: `explain query plan ${promotion.sql}` });
+    const details = planDetails(plan);
+
+    expect(details).not.toMatch(/SCAN crawl_frontier|crawl_frontier_pick_idx/);
+    for (const seek of seeks) {
+      expect(details).toContain(seek);
+    }
   });
 
   it("no key = a clean no-op: the demand columns are left untouched", async () => {
@@ -504,9 +545,7 @@ describe("recordDemand — the rewrite", () => {
       args: statement.args,
       sql: `explain query plan ${statement.sql}`,
     });
-    const details = plan.rows
-      .map((row) => (typeof row.detail === "string" ? row.detail : ""))
-      .join(" | ");
+    const details = planDetails(plan);
 
     expect(details).not.toMatch(/SCAN (tracks|track_artists|labels)\b/);
     expect(details).toContain("SEARCH track_artists USING INDEX track_artists_artist_id_idx");

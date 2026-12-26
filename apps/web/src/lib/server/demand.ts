@@ -375,10 +375,14 @@ export async function recordDemand(
   const writeTime = now.toISOString();
   const sourceVersion = `demand-rewrite:${crypto.randomUUID()}`;
   const wantedNodeIds = demandedArtistMbids.map((mbid) => `musicbrainz:artist:${mbid}`);
-  const wantedPending = `state = 'pending' and (
-      label_slug in (${placeholders(demandedLabelSlugs.length)})
-      or id in (${placeholders(wantedNodeIds.length)})
-    )`;
+  const matches: string[] = [];
+  if (demandedLabelSlugs.length > 0) {
+    matches.push(`label_slug in (${placeholders(demandedLabelSlugs.length)})`);
+  }
+  if (wantedNodeIds.length > 0) {
+    matches.push(`id in (${placeholders(wantedNodeIds.length)})`);
+  }
+  const wantedNodes = matches.join(" or ") || "0";
   const wantedArgs = [...demandedLabelSlugs, ...wantedNodeIds];
   const [scoreChangesResult, demotedResult, promotedNodesResult] = await Promise.all([
     db.execute(
@@ -390,12 +394,12 @@ export async function recordDemand(
     db.execute({
       args: wantedArgs,
       sql: `select id, kind, external_id, label_slug from crawl_frontier
-            where demand_rank = 0 and (${wantedPending}) is not true`,
+            where demand_rank = 0 and (state = 'pending' and (${wantedNodes})) is not true`,
     }),
     db.execute({
       args: wantedArgs,
       sql: `select id, kind, external_id, label_slug from crawl_frontier
-            where demand_rank <> 0 and ${wantedPending}`,
+            where demand_rank <> 0 and +state = 'pending' and (${wantedNodes})`,
     }),
   ]);
 
