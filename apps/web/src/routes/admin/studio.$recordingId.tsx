@@ -19,7 +19,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { readError } from "@/lib/read-error";
 import { ensureAdmin } from "@/lib/admin-guard";
 import { AdminShell } from "@/components/admin/admin-shell";
@@ -174,10 +174,37 @@ function StudioEditorBody({
   initialRecording: RecordingDTO;
   title: string;
 }) {
+  const { durationSeconds, seek, togglePlay, videoRef, videoSize } = useVideo();
+  const getCurrentSeconds = useCallback(() => videoRef.current?.currentTime ?? 0, [videoRef]);
+
+  return (
+    <StudioWorkspace
+      durationSeconds={durationSeconds}
+      getCurrentSeconds={getCurrentSeconds}
+      initialRecording={initialRecording}
+      seek={seek}
+      title={title}
+      togglePlay={togglePlay}
+      videoSize={videoSize}
+    />
+  );
+}
+
+const StudioWorkspace = memo(function StudioWorkspace({
+  durationSeconds,
+  getCurrentSeconds,
+  initialRecording,
+  seek,
+  title,
+  togglePlay,
+  videoSize,
+}: Pick<ReturnType<typeof useVideo>, "durationSeconds" | "seek" | "togglePlay" | "videoSize"> & {
+  getCurrentSeconds: () => number;
+  initialRecording: RecordingDTO;
+  title: string;
+}) {
   const queryClient = useQueryClient();
   const recordingId = initialRecording.id;
-
-  const { currentSeconds, durationSeconds, seek, togglePlay, videoSize } = useVideo();
 
   const [band, setBand] = useState<Band | null>(null);
 
@@ -208,7 +235,6 @@ function StudioEditorBody({
   });
 
   const durationMs = Math.round(durationSeconds * 1000);
-  const currentMs = Math.round(currentSeconds * 1000);
 
   const seekFraction = useCallback(
     (fraction: number) => {
@@ -230,10 +256,8 @@ function StudioEditorBody({
 
   const suggestionRegions: TimelineRegion[] = [];
 
-  const playheadFraction = msToFraction(currentMs, durationMs);
-
   const markAtPlayhead = useCallback(() => {
-    const window = defaultBandAt(currentMs, clipLengthMs, durationMs);
+    const window = defaultBandAt(Math.round(getCurrentSeconds() * 1000), clipLengthMs, durationMs);
     setBand({
       inFraction: msToFraction(window.inMs, durationMs),
       outFraction: msToFraction(window.outMs, durationMs),
@@ -241,27 +265,29 @@ function StudioEditorBody({
     setLiveMessage(
       `Marked ${formatClock(window.inMs / 1000)} to ${formatClock(window.outMs / 1000)}`,
     );
-  }, [clipLengthMs, currentMs, durationMs]);
+  }, [clipLengthMs, durationMs, getCurrentSeconds]);
 
   const setInToPlayhead = useCallback(() => {
+    const currentSeconds = getCurrentSeconds();
+    const inFraction = msToFraction(Math.round(currentSeconds * 1000), durationMs);
     setBand((prev) => {
-      const inFraction = playheadFraction;
       const outFraction = prev ? Math.max(prev.outFraction, inFraction) : inFraction;
 
       return { inFraction, outFraction };
     });
     setLiveMessage(`In point ${formatClock(currentSeconds)}`);
-  }, [currentSeconds, playheadFraction]);
+  }, [durationMs, getCurrentSeconds]);
 
   const setOutToPlayhead = useCallback(() => {
+    const currentSeconds = getCurrentSeconds();
+    const outFraction = msToFraction(Math.round(currentSeconds * 1000), durationMs);
     setBand((prev) => {
-      const outFraction = playheadFraction;
       const inFraction = prev ? Math.min(prev.inFraction, outFraction) : outFraction;
 
       return { inFraction, outFraction };
     });
     setLiveMessage(`Out point ${formatClock(currentSeconds)}`);
-  }, [currentSeconds, playheadFraction]);
+  }, [durationMs, getCurrentSeconds]);
 
   const resetFraming = useCallback(() => {
     framingTouched.current = false;
@@ -391,11 +417,12 @@ function StudioEditorBody({
 
   const markCueTrack = useCallback(
     (id: string) => {
+      const currentMs = Math.round(getCurrentSeconds() * 1000);
       saveTracklist.mutate(markCue(tracklist, id, currentMs));
       setSelectedCueId(id);
       setLiveMessage(`Cued at ${formatClock(currentMs / 1000)}`);
     },
-    [currentMs, saveTracklist, tracklist],
+    [getCurrentSeconds, saveTracklist, tracklist],
   );
 
   const clearCueTrack = useCallback(
@@ -466,17 +493,14 @@ function StudioEditorBody({
           togglePlay();
           break;
         case "ArrowLeft":
+        case "ArrowRight": {
           event.preventDefault();
-          seek(currentSeconds - SEEK_STEP_SECONDS);
-          setLiveMessage(
-            `Playhead ${formatClock(Math.max(0, currentSeconds - SEEK_STEP_SECONDS))}`,
-          );
+          const delta = event.key === "ArrowLeft" ? -SEEK_STEP_SECONDS : SEEK_STEP_SECONDS;
+          const next = Math.max(0, getCurrentSeconds() + delta);
+          seek(next);
+          setLiveMessage(`Playhead ${formatClock(next)}`);
           break;
-        case "ArrowRight":
-          event.preventDefault();
-          seek(currentSeconds + SEEK_STEP_SECONDS);
-          setLiveMessage(`Playhead ${formatClock(currentSeconds + SEEK_STEP_SECONDS)}`);
-          break;
+        }
         case "[":
           event.preventDefault();
           setInToPlayhead();
@@ -523,7 +547,7 @@ function StudioEditorBody({
     [
       clearCueTrack,
       createClip,
-      currentSeconds,
+      getCurrentSeconds,
       markAtPlayhead,
       markCueTrack,
       moveSelection,
@@ -641,7 +665,6 @@ function StudioEditorBody({
               band={band ? { aFraction: band.inFraction, bFraction: band.outFraction } : null}
               clips={clips ?? []}
               cues={cueTicks}
-              currentMs={currentMs}
               durationMs={durationMs}
               envelope={undefined}
               onBandPaint={(a, b) =>
@@ -695,7 +718,7 @@ function StudioEditorBody({
       </div>
     </div>
   );
-}
+});
 
 function ClipRow({
   clip,

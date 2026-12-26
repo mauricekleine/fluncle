@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef } from "react";
+import { useVideo } from "@/components/video";
 import {
   type StudioEnvelope,
   type TimelineRegion,
@@ -69,7 +70,6 @@ export function StudioEnergyLane({
   band,
   clips,
   cues,
-  currentMs,
   durationMs,
   envelope,
   onBandPaint,
@@ -81,7 +81,6 @@ export function StudioEnergyLane({
 
   cues?: CueTick[];
 
-  currentMs: number;
   durationMs: number;
   envelope: StudioEnvelope | undefined;
 
@@ -102,8 +101,6 @@ export function StudioEnergyLane({
 
     return areaPath(maxPool(envelope.energy, CURVE_COLUMNS));
   }, [envelope]);
-
-  const playheadFraction = msToFraction(currentMs, durationMs);
 
   const fractionFromEvent = useCallback((event: React.PointerEvent): number | null => {
     const lane = laneRef.current;
@@ -209,7 +206,7 @@ export function StudioEnergyLane({
             <>
               <defs>
                 <clipPath id="studio-played">
-                  <rect height={VIEW_H} width={VIEW_W * playheadFraction} x="0" y="0" />
+                  <PlayedRect durationMs={durationMs} />
                 </clipPath>
               </defs>
               <path className="studio-lane-curve" d={curvePath} />
@@ -267,8 +264,26 @@ export function StudioEnergyLane({
           />
         ))}
 
-        <span className="studio-playhead" style={{ left: `${playheadFraction * 100}%` }} />
+        <LanePlayhead durationMs={durationMs} />
       </div>
     </div>
   );
+}
+
+function usePlayheadFraction(durationMs: number) {
+  const { currentSeconds } = useVideo();
+
+  return msToFraction(Math.round(currentSeconds * 1000), durationMs);
+}
+
+function PlayedRect({ durationMs }: { durationMs: number }) {
+  const fraction = usePlayheadFraction(durationMs);
+
+  return <rect height={VIEW_H} width={VIEW_W * fraction} x="0" y="0" />;
+}
+
+function LanePlayhead({ durationMs }: { durationMs: number }) {
+  const fraction = usePlayheadFraction(durationMs);
+
+  return <span className="studio-playhead" style={{ left: `${fraction * 100}%` }} />;
 }
