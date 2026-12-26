@@ -374,6 +374,77 @@ describe("crawl admission phases", () => {
     expect(blockReads).toHaveLength(1);
   });
 
+  it("reads the disabled-label skip gate once for a whole prepared batch", async () => {
+    const labels = [
+      ["allowed-label", "disabled"],
+      ["disabled-a", "disabled"],
+      ["disabled-b", "disabled"],
+      ["undecided-label", "undecided"],
+    ] as const;
+    const releases = [
+      ["release-allowed", 2, "allowed-label"],
+      ["release-disabled-a", 2, "disabled-a"],
+      ["release-disabled-b", 2, "disabled-b"],
+      ["release-near", 1, "disabled-a"],
+      ["release-undecided", 2, "undecided-label"],
+      ["release-unknown", 2, null],
+    ] as const;
+    await db.execute("delete from crawl_due_work");
+    await db.execute("delete from crawl_frontier");
+    await db.batch(
+      [
+        ...labels.map(([slug, seedState]) => ({
+          args: [slug, slug, slug, seedState, timestamp, timestamp],
+          sql: `insert into labels (id, slug, name, seed_state, created_at, updated_at)
+            values (?, ?, ?, ?, ?, ?)`,
+        })),
+        {
+          args: [timestamp, timestamp],
+          sql: `insert into artist_rules
+            (id, label_id, artist_mbid, artist_name, verdict, source, created_at, updated_at)
+            values ('rule-allowed', 'allowed-label', 'artist-allowed', 'Allowed', 'allow',
+              'operator', ?, ?)`,
+        },
+        ...releases.flatMap(([externalId, hop, slug]) => [
+          {
+            args: [
+              `musicbrainz:release:${externalId}`,
+              externalId,
+              hop,
+              slug,
+              timestamp,
+              timestamp,
+            ],
+            sql: `insert into crawl_frontier
+              (id, kind, source, external_id, hop, release_label_slug, created_at, updated_at)
+              values (?, 'release', 'musicbrainz', ?, ?, ?, ?, ?)`,
+          },
+          markCrawlNodeRepairStatement(`musicbrainz:release:${externalId}`, crypto.randomUUID()),
+        ]),
+      ],
+      "write",
+    );
+    const execute = vi.spyOn(db, "execute");
+
+    const prepared = await prepareCrawlPhase({ limit: MAX_CRAWL_PREPARE_LIMIT, maxHop: 2 });
+
+    const plans = Object.fromEntries(
+      prepared.items.map((item) => [item.nodeId, item.fetchPlan.kind]),
+    );
+    expect(plans).toEqual({
+      "musicbrainz:release:release-allowed": "single",
+      "musicbrainz:release:release-disabled-a": "none",
+      "musicbrainz:release:release-disabled-b": "none",
+      "musicbrainz:release:release-near": "single",
+      "musicbrainz:release:release-undecided": "single",
+      "musicbrainz:release:release-unknown": "single",
+    });
+    const gateReads = execute.mock.calls.filter(([statement]) =>
+      /from labels as label\s+where label\.slug (?:=|in)/.test(executedSql(statement)),
+    );
+    expect(gateReads).toHaveLength(1);
+  });
+
   it("settles an existing blocked backlog in bounded resumable passes", async () => {
     await db.execute({
       args: [timestamp, timestamp],
