@@ -6,11 +6,13 @@ import {
   type TrackListItem,
 } from "@fluncle/contracts";
 import { galaxySlug } from "@fluncle/contracts/util/galaxy-slug";
+import { bestAlbumCoverUrl } from "../media";
 import { ApiError } from "./api-error";
 import { getDb, typedRow, typedRows } from "./db";
 import { cosineSimilarity, readEmbeddingBlob } from "./embedding";
 import {
   type BoardTrackListItem,
+  FINDINGS_FROM,
   getFindingsByGalaxyRanked,
   getGalaxyAuditionMembers,
   toPublicTrackListItem,
@@ -303,41 +305,88 @@ export async function getGalaxyLensPage(
 
 export type GalaxyPane = GalaxyListItem & { covers: string[] };
 
-export async function listGalaxyPanes(coverCap: number): Promise<GalaxyPane[]> {
-  const named = await loadNamedGalaxyRows();
+type GalaxyPaneRow = {
+  album_image_url: string | null;
+  image_key: string | null;
+  image_state: string | null;
+  image_updated_at: string | null;
+  member_count: number;
+  name: string;
+  slug: string;
+  track_id: string | null;
+};
 
-  if (!named.fullyNamed) {
-    return [];
+export async function listGalaxyPanes(coverCap: number): Promise<GalaxyPane[]> {
+  const db = await getDb();
+  const result = await db.execute({
+    args: [Math.max(0, coverCap)],
+    sql: `with visible as materialized (
+            select g.rowid as ordinal, g.id, g.name, g.slug,
+                   (select count(*) from findings where galaxy_id = g.id) as member_count,
+                   vector32(case
+                     when ?1 = 0 or not exists (
+                       select 1 from ${FINDINGS_FROM}
+                       cross join track_embeddings e on e.track_id = tracks.track_id
+                       where findings.galaxy_id = g.id and findings.log_id is not null
+                     ) then '[]'
+                     when json_valid(g.centroid_json) is not 1 then '[]'
+                     when json_type(g.centroid_json) <> 'array' then '[]'
+                     when exists (select 1 from json_each(g.centroid_json) where type not in ('integer', 'real'))
+                       then (select json_group_array(g.centroid_json -> key)
+                             from json_each(g.centroid_json) where type in ('integer', 'real'))
+                     else g.centroid_json
+                   end) as probe
+            from galaxies g
+            where g.retired_at is null and g.name <> '' and g.slug <> ''
+              and not exists (
+                select 1 from galaxies where retired_at is null and (name is null or slug is null)
+              )
+          )
+          select v.name, v.slug, v.member_count, t.track_id, t.album_image_url,
+                 a.image_key, a.image_state, a.image_updated_at
+          from visible v
+          left join json_each((
+            select json_group_array(track_id) from (
+              select tracks.track_id, case when e.embedding_blob is not null
+                     then vector_distance_cos(e.embedding_blob, v.probe) end as distance
+              from ${FINDINGS_FROM}
+              left join track_embeddings e on e.track_id = tracks.track_id
+              where findings.galaxy_id = v.id and findings.log_id is not null
+              order by (e.embedding_blob is null), distance, tracks.track_id
+              limit ?1
+            )
+          )) ranked
+          left join tracks t on t.track_id = ranked.value
+          left join albums a on a.id = t.album_id
+          order by v.ordinal, ranked.key`,
+  });
+
+  const panes = new Map<string, GalaxyPane>();
+  for (const row of typedRows<GalaxyPaneRow>(result.rows)) {
+    let pane = panes.get(row.slug);
+    if (!pane) {
+      pane = { covers: [], memberCount: Number(row.member_count), name: row.name, slug: row.slug };
+      panes.set(row.slug, pane);
+    }
+
+    if (!row.track_id?.trim()) {
+      continue;
+    }
+
+    const cover = bestAlbumCoverUrl({
+      imageKey: row.image_key,
+      imageState: row.image_state,
+      imageUpdatedAt: row.image_updated_at,
+      spotifyUrl: row.album_image_url,
+    });
+    if (cover) {
+      pane.covers.push(cover);
+    }
   }
 
-  const panes = await Promise.all(
-    named.rows.map(async (row) => {
-      const name = row.name;
-      const slug = row.slug;
-
-      if (!name || !slug) {
-        return undefined;
-      }
-
-      const members = await getFindingsByGalaxyRanked(
-        row.id,
-        parseCentroid(row.centroid_json),
-        coverCap,
-        0,
-      );
-
-      return {
-        covers: members.flatMap((member) => (member.albumImageUrl ? [member.albumImageUrl] : [])),
-        memberCount: named.counts.get(row.id) ?? 0,
-        name,
-        slug,
-      };
-    }),
+  return [...panes.values()].sort(
+    (a, b) => b.memberCount - a.memberCount || a.name.localeCompare(b.name),
   );
-
-  return panes
-    .flatMap((pane) => (pane ? [pane] : []))
-    .sort((a, b) => b.memberCount - a.memberCount || a.name.localeCompare(b.name));
 }
 
 async function loadNamedGalaxyRows(): Promise<{
