@@ -42,7 +42,7 @@ export async function distributeYoutube(
         : `Uploading video → YouTube`,
     );
 
-    const result = await putChunk({
+    const upload = await putChunk({
       accessToken: session.accessToken,
       contentLength,
       contentType,
@@ -51,26 +51,42 @@ export async function distributeYoutube(
       videoPath,
     });
 
-    if (result.kind === "done") {
+    if (upload?.response.status === 404 || upload?.response.status === 410) {
+      onProgress?.("Upload session expired, re-initiating");
+      session = await initiate(mixtapeId, contentLength, contentType);
+      offset = 0;
+      continue;
+    }
+
+    let result = upload ?? (await queryStatus(session, contentLength));
+    if (result.response.status === 401) {
+      onProgress?.("Access token expired, re-minting and resuming");
+      session = { accessToken: await mintToken(), sessionUri: session.sessionUri };
+      result = await queryStatus(session, contentLength);
+    }
+
+    const { response } = result;
+    if (response.status === 200 || response.status === 201) {
+      if (typeof result.videoId !== "string" || !result.videoId) {
+        throw new CliError(
+          "youtube_no_video_id",
+          "YouTube returned no video id on upload completion",
+        );
+      }
       videoId = result.videoId;
       break;
     }
 
-    if (result.kind === "incomplete") {
+    if (result.offset !== undefined && result.offset >= 0 && result.offset < contentLength) {
       offset = result.offset;
       continue;
     }
 
-    if (result.kind === "reauth") {
-      onProgress?.("Access token expired, re-minting and resuming");
-      session = { accessToken: await mintToken(), sessionUri: session.sessionUri };
-      offset = await queryOffset(session.sessionUri, session.accessToken, contentLength);
-      continue;
-    }
-
-    onProgress?.("Upload session expired, re-initiating");
-    session = await initiate(mixtapeId, contentLength, contentType);
-    offset = 0;
+    const detail = (await response.text().catch(() => "")).slice(0, 400);
+    throw new CliError(
+      "youtube_put_failed",
+      `YouTube upload PUT failed (${response.status} ${response.statusText})${detail ? `: ${detail}` : ""}`,
+    );
   }
 
   onProgress?.("Recording the YouTube link");
@@ -124,11 +140,24 @@ async function mintToken(): Promise<string> {
   return response.accessToken;
 }
 
-type PutResult =
-  | { kind: "done"; videoId: string }
-  | { kind: "incomplete"; offset: number }
-  | { kind: "reauth" }
-  | { kind: "reinit" };
+async function sendPut(sessionUri: string, init: RequestInit, unconfirmedOffset = 0) {
+  const response = await fetch(sessionUri, { ...init, method: "PUT" });
+  if (response.status === 308) {
+    const range = response.headers.get("Range");
+    return { offset: range === null ? unconfirmedOffset : nextOffset(range, -1), response };
+  }
+  if (response.status !== 200 && response.status !== 201) {
+    return { response };
+  }
+
+  const video = (await response.json().catch((error: unknown) => {
+    if (error instanceof SyntaxError) {
+      return null;
+    }
+    throw error;
+  })) as YoutubeVideoResource | null;
+  return { response, videoId: video?.id };
+}
 
 async function putChunk(args: {
   accessToken: string;
@@ -137,7 +166,7 @@ async function putChunk(args: {
   offset: number;
   sessionUri: string;
   videoPath: string;
-}): Promise<PutResult> {
+}) {
   const { accessToken, contentLength, contentType, offset, sessionUri, videoPath } = args;
 
   const body = Bun.file(videoPath).slice(offset);
@@ -151,62 +180,17 @@ async function putChunk(args: {
     headers["Content-Range"] = `bytes ${offset}-${contentLength - 1}/${contentLength}`;
   }
 
-  const response = await fetch(sessionUri, { body: body.stream(), headers, method: "PUT" });
-
-  if (response.status === 200 || response.status === 201) {
-    const video = (await response.json().catch(() => ({}))) as YoutubeVideoResource;
-
-    if (!video.id) {
-      throw new CliError(
-        "youtube_no_video_id",
-        "YouTube returned no video id on upload completion",
-      );
-    }
-
-    return { kind: "done", videoId: video.id };
-  }
-
-  if (response.status === 308) {
-    return { kind: "incomplete", offset: nextOffset(response.headers.get("Range"), offset) };
-  }
-
-  if (response.status === 401) {
-    return { kind: "reauth" };
-  }
-
-  if (response.status === 404 || response.status === 410) {
-    return { kind: "reinit" };
-  }
-
-  const detail = (await response.text().catch(() => "")).slice(0, 400);
-  throw new CliError(
-    "youtube_put_failed",
-    `YouTube upload PUT failed (${response.status} ${response.statusText})${detail ? `: ${detail}` : ""}`,
-  );
+  return sendPut(sessionUri, { body: body.stream(), headers }, offset).catch(() => null);
 }
 
-async function queryOffset(
-  sessionUri: string,
-  accessToken: string,
-  contentLength: number,
-): Promise<number> {
-  const response = await fetch(sessionUri, {
+function queryStatus(session: { accessToken: string; sessionUri: string }, contentLength: number) {
+  return sendPut(session.sessionUri, {
     headers: {
-      Authorization: `Bearer ${accessToken}`,
+      Authorization: `Bearer ${session.accessToken}`,
+      "Content-Length": "0",
       "Content-Range": `bytes */${contentLength}`,
     },
-    method: "PUT",
   });
-
-  if (response.status === 200 || response.status === 201) {
-    return contentLength;
-  }
-
-  if (response.status === 308) {
-    return nextOffset(response.headers.get("Range"), 0);
-  }
-
-  return 0;
 }
 
 export function nextOffset(rangeHeader: string | null, fallback: number): number {
@@ -214,7 +198,7 @@ export function nextOffset(rangeHeader: string | null, fallback: number): number
     return fallback;
   }
 
-  const match = rangeHeader.match(/bytes=0-(\d+)/);
+  const match = rangeHeader.match(/^bytes=0-(\d+)$/);
 
   if (!match) {
     return fallback;

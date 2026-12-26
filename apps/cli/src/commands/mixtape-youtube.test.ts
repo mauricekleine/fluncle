@@ -1,21 +1,39 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as api from "../api";
 import { distributeYoutube, nextOffset } from "./mixtape-youtube";
 
-test("streams the full video and replays only unconfirmed bytes until YouTube completes", async () => {
+const sessionUri = "https://upload.test/session";
+
+function uploadFixture() {
   const dir = mkdtempSync(join(tmpdir(), "fluncle-youtube-"));
   const path = join(dir, "video.mp4");
-  const sessionUri = "https://upload.test/session";
   const admin = spyOn(api, "adminApiPost").mockResolvedValue({
     accessToken: "fixture",
     sessionUri,
   });
   const upload = spyOn(globalThis, "fetch");
-  try {
-    writeFileSync(path, "0123456789");
+  writeFileSync(path, "0123456789");
+  return { admin, dir, path, upload };
+}
+
+describe("distributeYoutube", () => {
+  let fixture: ReturnType<typeof uploadFixture>;
+
+  beforeEach(() => {
+    fixture = uploadFixture();
+  });
+
+  afterEach(() => {
+    fixture.upload.mockRestore();
+    fixture.admin.mockRestore();
+    rmSync(fixture.dir, { force: true, recursive: true });
+  });
+
+  test("streams the full video and replays only unconfirmed bytes until YouTube completes", async () => {
+    const { admin, path, upload } = fixture;
     upload
       .mockResolvedValueOnce(new Response(null, { headers: { Range: "bytes=0-2" }, status: 308 }))
       .mockResolvedValueOnce(new Response(null, { status: 308 }))
@@ -44,11 +62,99 @@ test("streams the full video and replays only unconfirmed bytes until YouTube co
     expect(admin).toHaveBeenLastCalledWith("/api/v1/admin/mixtapes/mix/youtube/finalize", {
       videoId: "video",
     });
-  } finally {
-    upload.mockRestore();
-    admin.mockRestore();
-    rmSync(dir, { force: true, recursive: true });
-  }
+  });
+
+  test("checks the session after a lost PUT and resumes from the confirmed byte", async () => {
+    const { admin, path, upload } = fixture;
+    upload
+      .mockResolvedValueOnce(new Response(null, { headers: { Range: "bytes=0-2" }, status: 308 }))
+      .mockRejectedValueOnce(new Error("connection reset"))
+      .mockResolvedValueOnce(new Response(null, { headers: { Range: "bytes=0-6" }, status: 308 }))
+      .mockResolvedValueOnce(Response.json({ id: "video" }));
+
+    await distributeYoutube("mix", path);
+
+    const requests = upload.mock.calls.map(([, init]) => init);
+    expect(requests.map((init) => new Headers(init?.headers).get("Content-Range"))).toEqual([
+      null,
+      "bytes 3-9/10",
+      "bytes */10",
+      "bytes 7-9/10",
+    ]);
+    expect(requests[2]?.body).toBeUndefined();
+    expect(new Headers(requests[2]?.headers).get("Content-Length")).toBe("0");
+    expect(await new Response(requests[3]?.body).text()).toBe("789");
+    expect(admin).toHaveBeenCalledTimes(2);
+  });
+
+  test("records the status response ID when the last PUT succeeded before disconnecting", async () => {
+    const { admin, path, upload } = fixture;
+    admin
+      .mockResolvedValueOnce({ accessToken: "fixture", sessionUri })
+      .mockResolvedValueOnce({ accessToken: "renewed" });
+    upload
+      .mockRejectedValueOnce(new Error("connection reset"))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ id: "completed" }, { status: 201 }));
+
+    expect((await distributeYoutube("mix", path)).videoId).toBe("completed");
+    expect(upload).toHaveBeenCalledTimes(3);
+    const probe = upload.mock.calls[2]?.[1];
+    expect(probe?.body).toBeUndefined();
+    expect(new Headers(probe?.headers).get("Authorization")).toBe("Bearer renewed");
+    expect(admin).toHaveBeenLastCalledWith("/api/v1/admin/mixtapes/mix/youtube/finalize", {
+      videoId: "completed",
+    });
+  });
+
+  test.each(["disconnect", "401"])(
+    "starts at byte zero when the status after %s has no Range",
+    async (cause) => {
+      const { path, upload } = fixture;
+      upload.mockResolvedValueOnce(
+        new Response(null, { headers: { Range: "bytes=0-2" }, status: 308 }),
+      );
+      if (cause === "401") {
+        upload.mockResolvedValueOnce(new Response(null, { status: 401 }));
+      } else {
+        upload.mockRejectedValueOnce(new Error("connection reset"));
+      }
+      upload
+        .mockResolvedValueOnce(new Response(null, { status: 308 }))
+        .mockResolvedValueOnce(Response.json({ id: "video" }));
+
+      await distributeYoutube("mix", path);
+
+      const probe = upload.mock.calls[2]?.[1];
+      expect(new Headers(probe?.headers).get("Content-Range")).toBe("bytes */10");
+      const replay = upload.mock.calls[3]?.[1];
+      expect(new Headers(replay?.headers).get("Content-Range")).toBeNull();
+      expect(new Headers(replay?.headers).get("Content-Length")).toBe("10");
+      expect(await new Response(replay?.body).text()).toBe("0123456789");
+    },
+  );
+
+  test.each([
+    { code: "youtube_put_failed", response: new Response(null, { status: 410 }) },
+    {
+      code: "youtube_put_failed",
+      response: new Response(null, { headers: { Range: "bytes=0-9" }, status: 308 }),
+    },
+    {
+      code: "youtube_put_failed",
+      response: new Response(null, { headers: { Range: "bytes=0-3,5-8" }, status: 308 }),
+    },
+    { code: "youtube_no_video_id", response: Response.json({}) },
+  ])(
+    "stops without replay or finalization when status is ambiguous (%#)",
+    async ({ code, response }) => {
+      const { admin, path, upload } = fixture;
+      upload.mockRejectedValueOnce(new Error("connection reset")).mockResolvedValueOnce(response);
+      await expect(distributeYoutube("mix", path)).rejects.toMatchObject({ code });
+      expect(upload).toHaveBeenCalledTimes(2);
+      expect(admin).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe("nextOffset", () => {
