@@ -141,14 +141,16 @@ function limitCut(rows: { releaseDate?: string }[], limit: number): string | und
   return rows.length > limit ? (rows[limit]?.releaseDate ?? "") : undefined;
 }
 
-function trimToCoverage(
-  findings: FreshFinding[],
-  catalogue: FreshCatalogueItem[],
+function trimToCoverage<F extends { releaseDate?: string }, C extends { releaseDate: string }>(
+  findings: F[],
+  catalogue: C[],
   limits: { catalogue: number; findings: number },
-): { catalogue: FreshCatalogueItem[]; coverage: FreshCoverage; findings: FreshFinding[] } {
-  const cuts = [limitCut(findings, limits.findings), limitCut(catalogue, limits.catalogue)].filter(
-    (cut): cut is string => cut !== undefined,
-  );
+  overflowDays: (string | null | undefined)[] = [
+    limitCut(findings, limits.findings),
+    limitCut(catalogue, limits.catalogue),
+  ],
+): { catalogue: C[]; coverage: FreshCoverage; findings: F[] } {
+  const cuts = overflowDays.filter((cut): cut is string => cut != null);
 
   if (cuts.length === 0) {
     return { catalogue, coverage: { kind: "complete" }, findings };
@@ -186,6 +188,10 @@ function trimToCoverage(
   };
 }
 
+const FRESH_RANGE = `tracks.release_date >= ? and ${datedReleaseByTodaySql("tracks.release_date")}
+  order by tracks.release_date desc, tracks.track_id desc limit ?`;
+const FRESH_CATALOGUE_RANGE = `tracks.is_catalogue = 1 and ${publicTrackWhere("tracks")} and ${FRESH_RANGE}`;
+
 export async function listFreshReleases(
   now: Date = new Date(),
   options?: { catalogueLimit?: number },
@@ -205,9 +211,7 @@ export async function listFreshReleases(
                    (select renderable_track_count from albums where albums.id = tracks.album_id) as album_track_count
             from ${FINDINGS_FROM}
             ${LEAD_ARTIST_JOIN}
-            where tracks.release_date >= ? and ${datedReleaseByTodaySql("tracks.release_date")}
-            order by tracks.release_date desc, tracks.track_id desc
-            limit ?`,
+            where ${FRESH_RANGE}`,
     }),
 
     db.execute({
@@ -227,11 +231,7 @@ export async function listFreshReleases(
                    ${LEAD_ARTIST_SELECT}
             from tracks
             ${LEAD_ARTIST_JOIN}
-            where tracks.is_catalogue = 1
-              and ${publicTrackWhere("tracks")}
-              and tracks.release_date >= ? and ${datedReleaseByTodaySql("tracks.release_date")}
-            order by tracks.release_date desc, tracks.track_id desc
-            limit ?`,
+            where ${FRESH_CATALOGUE_RANGE}`,
     }),
   ]);
 
@@ -345,46 +345,99 @@ export function clampFreshLimit(limit?: number): number {
   return Math.max(1, Math.min(FRESH_TRACKS_MAX, Math.floor(limit)));
 }
 
-export async function listFreshTracks(options?: {
-  albums?: boolean;
-  limit?: number;
-  now?: Date;
-  tracks?: boolean;
-}): Promise<FreshTracks> {
-  const limit = clampFreshLimit(options?.limit);
-  const [data, records] = await Promise.all([
-    options?.tracks === false
-      ? Promise.resolve<FreshReleases>({
-          catalogue: [],
-          coverage: { kind: "complete" },
-          findings: [],
-          windowDays: FRESH_WINDOW_DAYS,
-        })
-      : listFreshReleases(options?.now),
-    options?.albums === false ? Promise.resolve<FreshRecord[]>([]) : listFreshRecords(options?.now),
+type FlatTrackRow = Pick<FreshCatalogueRow, "artists_json" | "release_date" | "title"> & {
+  overflow_day: string | null;
+};
+
+type FlatCatalogueRow = FlatTrackRow & Pick<FreshCatalogueRow, "spotify_url">;
+
+type FlatFindingRow = FlatTrackRow &
+  Pick<
+    TrackRow,
+    | "album_image_key"
+    | "album_image_state"
+    | "album_image_updated_at"
+    | "album_image_url"
+    | "bpm"
+    | "duration_ms"
+    | "key"
+    | "log_id"
+    | "spotify_url"
+  >;
+
+async function listFlatTracks(limit: number, now = new Date()): Promise<FreshTrack[]> {
+  const db = await getDb();
+  const { today, windowStart } = freshWindow(now);
+  const columns = "title, artists_json, release_date, spotify_url";
+  const read = (pool: string, cap: number, projection: string) =>
+    db.execute({
+      args: [windowStart, today, cap + 1, cap, limit - 1],
+      sql: `with pool as materialized (${pool})
+            select ${projection},
+                   (select release_date from pool order by release_date desc limit 1 offset ?) as overflow_day
+            from pool
+            where release_date >= coalesce(
+              (select release_date from pool order by release_date desc limit 1 offset ?), '')
+            order by release_date desc, track_id desc`,
+    });
+
+  const [findingsResult, catalogueResult] = await Promise.all([
+    read(
+      `select tracks.track_id, tracks.title, tracks.artists_json, tracks.release_date, tracks.spotify_url,
+              tracks.bpm, tracks.key, tracks.duration_ms, tracks.album_image_url,
+              findings.log_id, al.image_key as album_image_key, al.image_state as album_image_state,
+              al.image_updated_at as album_image_updated_at
+       from ${FINDINGS_FROM} left join albums al on al.id = tracks.album_id
+       where ${FRESH_RANGE}`,
+      FRESH_FINDINGS_LIMIT,
+      `${columns}, bpm, key, duration_ms, album_image_url, log_id,
+       album_image_key, album_image_state, album_image_updated_at`,
+    ),
+    read(
+      `select track_id, ${columns} from tracks where ${FRESH_CATALOGUE_RANGE}`,
+      FRESH_CATALOGUE_LIMIT,
+      columns,
+    ),
   ]);
 
-  const findings: FreshTrack[] = data.findings.map((finding) => ({
-    artists: finding.artists,
-    bpm: finding.bpm,
+  const findingRows = typedRows<FlatFindingRow>(findingsResult.rows);
+  const catalogueRows = typedRows<FlatCatalogueRow>(catalogueResult.rows);
+  const findings: FreshTrack[] = findingRows.map((row) => ({
+    artists: parseArtistsJson(row.artists_json),
+    bpm: row.bpm ?? undefined,
     certified: true,
-    coverImageUrl: finding.albumImageUrl,
-    durationMs: finding.durationMs,
-    key: finding.key,
-    logId: finding.logId,
-    releaseDate: finding.releaseDate ?? "",
-    spotifyUrl: finding.spotifyUrl,
-    title: finding.title,
+    coverImageUrl: bestAlbumCoverUrl({
+      imageKey: row.album_image_key,
+      imageState: row.album_image_state,
+      imageUpdatedAt: row.album_image_updated_at,
+      spotifyUrl: row.album_image_url,
+    }),
+    durationMs: row.duration_ms,
+    key: row.key ?? undefined,
+    logId: row.log_id ?? undefined,
+    releaseDate: row.release_date,
+    spotifyUrl: row.spotify_url,
+    title: row.title,
   }));
-  const catalogue: FreshTrack[] = data.catalogue.map((track) => ({
-    artists: track.artists,
+  const catalogue: FreshTrack[] = catalogueRows.map((row) => ({
+    artists: parseArtistsJson(row.artists_json),
     certified: false,
-    releaseDate: track.releaseDate,
-    spotifyUrl: track.spotifyUrl,
-    title: track.title,
+    releaseDate: row.release_date,
+    spotifyUrl: row.spotify_url ?? undefined,
+    title: row.title,
   }));
 
-  const tracks = [...findings, ...catalogue]
+  const covered = trimToCoverage(
+    findings,
+    catalogue,
+    {
+      catalogue: FRESH_CATALOGUE_LIMIT,
+      findings: FRESH_FINDINGS_LIMIT,
+    },
+    [findingRows[0]?.overflow_day, catalogueRows[0]?.overflow_day],
+  );
+
+  return [...covered.findings, ...covered.catalogue]
     .sort((a, b) => {
       if (a.releaseDate !== b.releaseDate) {
         return a.releaseDate < b.releaseDate ? 1 : -1;
@@ -395,6 +448,19 @@ export async function listFreshTracks(options?: {
       return a.title.localeCompare(b.title);
     })
     .slice(0, limit);
+}
 
-  return { albums: records, tracks, windowDays: data.windowDays };
+export async function listFreshTracks(options?: {
+  albums?: boolean;
+  limit?: number;
+  now?: Date;
+  tracks?: boolean;
+}): Promise<FreshTracks> {
+  const limit = clampFreshLimit(options?.limit);
+  const [tracks, albums] = await Promise.all([
+    options?.tracks === false ? [] : listFlatTracks(limit, options?.now),
+    options?.albums === false ? [] : listFreshRecords(options?.now),
+  ]);
+
+  return { albums, tracks, windowDays: FRESH_WINDOW_DAYS };
 }

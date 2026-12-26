@@ -13,6 +13,7 @@ import { createIntegrationDb, seedLabel } from "./integration-db";
 import { listLabelFreshTracks } from "./fresh-entity";
 import { LONG_FORM_MS } from "../catalogue-eligibility";
 import {
+  FRESH_CATALOGUE_LIMIT,
   FRESH_FINDINGS_LIMIT,
   FRESH_RECORDS_LIMIT,
   FRESH_WINDOW_DAYS,
@@ -133,6 +134,8 @@ describe("listFreshReleases", () => {
     const releases = await listFreshReleases(NOW);
     expect(releases.catalogue).toEqual([]);
     expect(releases.findings.map((finding) => finding.trackId)).toEqual(["long-finding"]);
+    const { tracks } = await listFreshTracks({ albums: false, now: NOW });
+    expect(tracks.map((track) => track.title)).toEqual(["Title long-finding"]);
     expect(await listFreshRecords(NOW)).toEqual([]);
   });
 
@@ -423,6 +426,9 @@ describe("listFreshReleases — the coverage a limit leaves", () => {
     expect(data.coverage).toEqual({ day: "2026-07-16", kind: "truncated" });
     expect(data.findings).toHaveLength(FRESH_FINDINGS_LIMIT);
     expect(data.catalogue.map((track) => track.trackId)).toEqual(["c_same"]);
+    const { tracks } = await listFreshTracks({ albums: false, limit: 100, now: NOW });
+    expect(tracks).toHaveLength(FRESH_FINDINGS_LIMIT + 1);
+    expect(tracks.at(-1)?.title).toBe("Title c_same");
   });
 
   it("holds every day since a partial read's day whole, so an entity feed never shows a track the page left out", async () => {
@@ -622,6 +628,45 @@ const sqlOf = (statement: unknown): string =>
   typeof statement === "string" ? statement : (statement as { sql: string }).sql;
 
 describe("listFreshTracks — the flat list the syndication surfaces read", () => {
+  async function seedDays(count: number, perDay: number, latest: string) {
+    await db.execute({
+      args: [count, latest, perDay],
+      sql: `with recursive seq(i) as (select 0 union all select i+1 from seq where i+1 < ?)
+            insert into tracks (track_id, title, artists_json, release_date, duration_ms)
+            select printf('%03d', i), printf('Title %03d', i), '["Artist"]',
+                   date(?, '-' || cast(i / ? as integer) || ' days'), 210000 from seq`,
+    });
+  }
+
+  it("reads only through the requested day plus the overflow boundary", async () => {
+    await seedDays(FRESH_CATALOGUE_LIMIT + 10, 10, "2026-07-17");
+    const execute = vi.spyOn(db, "execute");
+    try {
+      const { tracks } = await listFreshTracks({ albums: false, limit: 12, now: NOW });
+      expect(tracks.map((track) => track.title)).toEqual(
+        Array.from({ length: 12 }, (_, i) => `Title ${String(i).padStart(3, "0")}`),
+      );
+      const results = await Promise.all(execute.mock.results.map((result) => result.value));
+      expect(results.flatMap((result) => result.rows).length).toBeLessThanOrEqual(21);
+    } finally {
+      execute.mockRestore();
+    }
+  });
+
+  it("applies the newest overflow day across both sources before sorting title ties", async () => {
+    await seedDays(FRESH_CATALOGUE_LIMIT + 1, FRESH_CATALOGUE_LIMIT + 1, "2026-07-16");
+    await seedFinding({
+      artists: ["Artist"],
+      logId: "049.7.1F",
+      releaseDate: "2026-07-16",
+      trackId: "finding",
+    });
+    const read = async () => (await listFreshTracks({ albums: false, limit: 2, now: NOW })).tracks;
+    expect((await read()).map((track) => track.title)).toEqual(["Title finding", "Title 001"]);
+    await db.execute("update tracks set release_date = '2026-07-17' where track_id = 'finding'");
+    expect((await read()).map((track) => track.title)).toEqual(["Title finding"]);
+  });
+
   it("flattens into a capped list, newest release first, unlit rows coordinate-free", async () => {
     await seedFinding({
       artists: ["Line25"],
