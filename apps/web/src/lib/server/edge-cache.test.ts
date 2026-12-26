@@ -14,6 +14,7 @@ import {
   isPublicHtmlPagePath,
   PAGE_CACHE_POLICY,
   PUBLIC_CACHE_CONTROL,
+  REFRESH_CLAIM_SECONDS,
   purgeEntityCache,
   purgeEntityCaches,
   purgeLogCache,
@@ -715,6 +716,49 @@ describe("withEdgeCache", () => {
     }
   });
 
+  it("starts one refresh for a burst of stale hits, and another once the claim expires", async () => {
+    const fake = installFakeCache();
+    const request = new Request("https://www.fluncle.com/");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-07-20T00:00:00Z"));
+    try {
+      await withEdgeCache(request, async () => html("stored"), HUB_CACHE_POLICY);
+      await Promise.all(takeWaitUntilPromises());
+      vi.setSystemTime(Date.now() + 7_200_000);
+      const slow = Promise.withResolvers<Response>();
+      const render = vi.fn(() => slow.promise);
+      const first = await withEdgeCache(request, render, HUB_CACHE_POLICY);
+      await vi.waitFor(() => expect(render).toHaveBeenCalledOnce());
+      const burst = await Promise.all(
+        Array.from({ length: 400 }, () => withEdgeCache(request, render, HUB_CACHE_POLICY)),
+      );
+
+      for (const response of [first, ...burst]) {
+        expect(response.headers.get("x-edge-cache")).toBe("stale");
+        expect(await response.text()).toBe("stored");
+      }
+      slow.resolve(new Response("unavailable", { status: 503 }));
+      await Promise.all(takeWaitUntilPromises());
+      expect(render).toHaveBeenCalledOnce();
+
+      const claims = [...fake.entries].filter(([url]) => url !== request.url);
+      expect(claims).toHaveLength(1);
+      expect(claims[0]?.[1].headers.get("cache-control")).toBe(
+        `public, s-maxage=${REFRESH_CLAIM_SECONDS}`,
+      );
+      fake.entries.delete(claims[0]?.[0] ?? "");
+
+      const retry = vi.fn(async () => html("updated"));
+      await withEdgeCache(request, retry, HUB_CACHE_POLICY);
+      await Promise.all(takeWaitUntilPromises());
+      expect(retry).toHaveBeenCalledOnce();
+      const next = await withEdgeCache(request, retry, HUB_CACHE_POLICY);
+      expect(await next.text()).toBe("updated");
+    } finally {
+      fake.restore();
+    }
+  });
+
   describe.each([new Headers(), new Headers({ "sec-fetch-mode": "navigate" })])(
     "error fallback for %s",
     (headers) => {
@@ -952,7 +996,7 @@ describe("withEdgeCache", () => {
         const stale = await withEdgeCache(request, render, HUB_CACHE_POLICY);
         expect(stale.headers.get("x-edge-cache")).toBe("stale");
         await Promise.all(takeWaitUntilPromises());
-        expect(fake.entries.size).toBe(0);
+        expect(fake.entries.has(request.url)).toBe(false);
         const response = await withEdgeCache(request, render, HUB_CACHE_POLICY);
         expect(response.headers.get("x-edge-cache")).toBe("miss");
         expect(response.headers.get("cache-control")).toBe(cacheControl);
