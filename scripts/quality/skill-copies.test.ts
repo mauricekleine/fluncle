@@ -84,3 +84,45 @@ test("a missing copy fails and a link to the source passes", () => {
 
   expect(findSkillCopyDrift(root)).toEqual(["missing: .agents/skills/missing is missing"]);
 });
+
+test("a missing source directory suppresses the destructive symlink command and directs restoring the source first", () => {
+  const root = fixture({
+    "missing-source": { source: "./packages/skills/missing-source", sourceType: "local" },
+  });
+  skill(root, ".agents/skills/missing-source", { "SKILL.md": "only installed copy\n" });
+  let output = "";
+
+  expect(
+    runSkillCopiesGate(root, (text) => {
+      output += text;
+    }),
+  ).toBe(1);
+  expect(output).toContain("missing-source: source ./packages/skills/missing-source is missing");
+  expect(output).toContain("Restore the missing source directory under packages/skills first");
+  expect(output).toContain("packages/skills/missing-source");
+  expect(output).not.toContain("rm -rf");
+  expect(output).not.toContain("ln -s");
+});
+
+test("mixed missing-source and drifted skills only emit relink commands for skills whose source exists", () => {
+  const root = fixture({
+    drifted: { source: "./packages/skills/drifted", sourceType: "local" },
+    "missing-source": { source: "./packages/skills/missing-source", sourceType: "local" },
+  });
+  skill(root, "packages/skills/drifted", { "SKILL.md": "new\n" });
+  skill(root, ".agents/skills/drifted", { "SKILL.md": "old\n" });
+  skill(root, ".agents/skills/missing-source", { "SKILL.md": "only installed copy\n" });
+  let output = "";
+
+  expect(
+    runSkillCopiesGate(root, (text) => {
+      output += text;
+    }),
+  ).toBe(1);
+  expect(output).toContain("Restore the missing source directory under packages/skills first");
+  expect(output).toContain("packages/skills/missing-source");
+  expect(output).toContain(
+    "rm -rf .agents/skills/drifted && ln -s ../../packages/skills/drifted .agents/skills/drifted",
+  );
+  expect(output).not.toContain("rm -rf .agents/skills/missing-source");
+});
