@@ -166,7 +166,12 @@ export async function scheduleClips(clipIds: string[]): Promise<void> {
     await tx.commit();
   } finally {
     if (!tx.closed) {
-      await tx.rollback();
+      try {
+        await tx.rollback();
+      } catch (error) {
+        logEvent("warn", "clips.schedule-rollback-failed", { error });
+        tx.close();
+      }
     }
   }
 

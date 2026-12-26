@@ -165,6 +165,20 @@ describe("set_clip_schedules", () => {
     expect(await posts()).toEqual([]);
   });
 
+  it("preserves the write error when rollback also fails", async () => {
+    const failure = new Error("Write failed");
+    observeTransaction((tx) => {
+      vi.spyOn(tx, "batch").mockRejectedValueOnce(failure);
+      vi.spyOn(tx, "rollback").mockRejectedValueOnce(new Error("Rollback failed"));
+    });
+    const { scheduleClips } = await import("./clips");
+    await runWithDatabaseRequestScope(async () => {
+      await getRequestScopedDatabaseClient("primary", async () => db);
+      await expect(scheduleClips(["one"])).rejects.toBe(failure);
+    });
+    expect(await posts()).toEqual([]);
+  });
+
   it("reports an unknown commit outcome without replaying the selection", async () => {
     observeTransaction((tx) => {
       const commit = tx.commit.bind(tx);

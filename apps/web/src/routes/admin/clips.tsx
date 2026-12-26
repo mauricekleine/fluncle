@@ -219,14 +219,14 @@ function ClipLibraryPage() {
       return (await response.json()) as { scheduled: number };
     },
     onError: (caught) => setError(caught.message),
-    onSuccess: async (result) => {
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["admin", "clip-posts"] }),
+    onSuccess: (result) => {
       setNotice(
         result.scheduled === 1
           ? "Scheduled 1 clip onto the drip."
           : `Scheduled ${result.scheduled} clips onto the drip.`,
       );
       setSelected(new Set());
-      await queryClient.invalidateQueries({ queryKey: ["admin", "clip-posts"] });
     },
   });
 
