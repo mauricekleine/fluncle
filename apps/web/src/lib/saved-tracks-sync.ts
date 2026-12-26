@@ -55,8 +55,9 @@ function csrfToken(): Promise<string | undefined> {
     .then((token) => token || undefined)
     .catch(() => undefined);
 
-  return csrf.then((token) => {
-    if (!token) {
+  const pending = csrf;
+  return pending.then((token) => {
+    if (!token && csrf === pending) {
       csrf = undefined;
     }
 
@@ -98,9 +99,15 @@ export async function writeSave(
 ): Promise<SaveWrite> {
   const token = await csrfToken();
 
-  if (!token) {
-    return "failed";
-  }
+  return token ? postSave(track, token, fetchImpl) : "failed";
+}
+
+async function postSave(
+  track: Pick<SavedTrack, "logId" | "trackId">,
+  token: string,
+  fetchImpl: FetchLike,
+): Promise<SaveWrite> {
+  const run = session;
 
   const response = await fetchImpl(SAVED_TRACKS_PATH, {
     body: saveRequestBody(track),
@@ -125,7 +132,7 @@ export async function writeSave(
     return "limited";
   }
 
-  if (response.status === 403) {
+  if (response.status === 403 && session === run) {
     csrf = undefined;
   }
 
@@ -234,11 +241,12 @@ export async function mergeOnSignIn(
     ? parseRemoteSavedTracks(await response.json().catch(() => undefined))
     : undefined;
 
-  if (!remote) {
-    if (session === run) {
-      mergedUsers.delete(userId);
-    }
+  if (!current()) {
+    return { outcome: "stopped", pulled: 0, pushed: 0, remaining: unpushed(new Set()).length };
+  }
 
+  if (!remote) {
+    mergedUsers.delete(userId);
     return { outcome: "unavailable" };
   }
 
@@ -258,6 +266,7 @@ export async function mergeOnSignIn(
       return { outcome: "merged", pulled, pushed };
     }
 
+    const pushedBeforeBatch = pushed;
     let limited = false;
 
     for (const track of batch) {
@@ -265,11 +274,32 @@ export async function mergeOnSignIn(
         break;
       }
 
+      let token = await csrfToken();
+      if (!token && current()) {
+        token = await csrfToken();
+      }
+
+      if (!current()) {
+        break;
+      }
+
+      if (!token) {
+        mergedUsers.delete(userId);
+        if (pushed > pushedBeforeBatch) {
+          onBatch?.();
+        }
+        return { outcome: "unavailable" };
+      }
+
       if (!savedTracks().some((row) => row.trackId === track.trackId && row.sync === "local")) {
         continue;
       }
 
-      const write = await writeSave(track, fetchImpl);
+      const write = await postSave(track, token, fetchImpl);
+
+      if (!current()) {
+        break;
+      }
 
       if (write === "limited") {
         limited = true;

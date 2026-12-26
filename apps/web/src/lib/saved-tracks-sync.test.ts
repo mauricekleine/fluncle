@@ -325,6 +325,93 @@ describe("mergeOnSignIn", () => {
     expect(await server.mergeOnSignIn("user-1", fetchImpl)).toEqual({ outcome: "skipped" });
   });
 
+  it("retries a transient token failure even for a single pending save", async () => {
+    const { server, store } = await load();
+    store.replaceSavedTracks([local("only")]);
+    const fake = fakeServer();
+    const token = vi.fn(async () => Response.json({ csrfToken: "tok" }));
+    vi.stubGlobal("fetch", token.mockRejectedValueOnce(new TypeError("offline")));
+    server.setSavedTracksUser("user-1");
+
+    expect(await server.mergeOnSignIn("user-1", fake.fetchImpl)).toEqual({
+      outcome: "merged",
+      pulled: 0,
+      pushed: 1,
+    });
+    expect(fake.posts()).toBe(1);
+    expect(store.savedTracks()).toEqual([local("only", "synced")]);
+  });
+
+  it("bounds failed token requests, persists every pending save and allows a same-session retry", async () => {
+    const { server, store } = await load();
+    const rows = Array.from({ length: server.MERGE_PUSH_BATCH }, (_, i) =>
+      local(String(i).padStart(2, "0")),
+    );
+    store.replaceSavedTracks(rows);
+    const fake = fakeServer();
+    const token = vi.fn(async () => new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", token);
+    server.setSavedTracksUser("user-1");
+    const onBatch = vi.fn();
+
+    expect(await server.mergeOnSignIn("user-1", fake.fetchImpl, { onBatch })).toEqual({
+      outcome: "unavailable",
+    });
+    expect(token).toHaveBeenCalledTimes(2);
+    expect(fake.posts()).toBe(0);
+    expect(onBatch).not.toHaveBeenCalled();
+    expect(store.parseSavedTracks(win.store.get(KEY) ?? null)).toEqual(rows);
+
+    vi.stubGlobal("fetch", fake.fetchImpl);
+    expect(await server.mergeOnSignIn("user-1", fake.fetchImpl)).toEqual({
+      outcome: "merged",
+      pulled: 0,
+      pushed: rows.length,
+    });
+    expect(fake.posts()).toBe(rows.length);
+  });
+
+  it("keeps completed saves and refreshes the account if token renewal fails mid-batch", async () => {
+    const { server, store } = await load();
+    store.replaceSavedTracks([local("a"), local("b"), local("c")]);
+    const fake = fakeServer();
+    const token = vi.fn<() => Promise<Response>>().mockRejectedValue(new TypeError("offline"));
+    vi.stubGlobal("fetch", token.mockResolvedValueOnce(Response.json({ csrfToken: "tok" })));
+    server.setSavedTracksUser("user-1");
+    const onBatch = vi.fn();
+    const write = async (path: string, init?: RequestInit) =>
+      init?.body === JSON.stringify({ trackId: "b" })
+        ? new Response(null, { status: 403 })
+        : fake.fetchImpl(path, init);
+
+    expect(await server.mergeOnSignIn("user-1", write, { onBatch })).toEqual({
+      outcome: "unavailable",
+    });
+    expect(token).toHaveBeenCalledTimes(3);
+    expect(store.savedTracks()).toEqual([local("a", "synced"), local("b"), local("c")]);
+    expect(onBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not post if the user switches accounts during token recovery", async () => {
+    const { server, store } = await load();
+    store.replaceSavedTracks([local("a")]);
+    const fake = fakeServer();
+    server.setSavedTracksUser("user-1");
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn(async () => {
+          server.setSavedTracksUser("user-2");
+          return Response.json({ csrfToken: "tok" });
+        })
+        .mockRejectedValueOnce(new TypeError("offline")),
+    );
+
+    expect((await server.mergeOnSignIn("user-1", fake.fetchImpl)).outcome).toBe("stopped");
+    expect(fake.posts()).toBe(0);
+    expect(store.savedTracks()).toEqual([local("a")]);
+  });
+
   it("keeps pushing the device's saves in paced batches until all 45 reach the account, without a reload", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const many = Array.from({ length: 45 }, (_unused, index) => local(`t${index}`));

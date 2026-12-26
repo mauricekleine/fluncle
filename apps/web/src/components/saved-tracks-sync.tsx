@@ -21,14 +21,20 @@ export function SavedTracksSync(): null {
         }
       };
 
-      void mergeOnSignIn(userId, fetch, { onBatch: refreshAccount }).then((result) => {
-        if (result.outcome === "merged") {
-          refreshAccount();
-        }
-      });
+      const sync = () => {
+        void mergeOnSignIn(userId, fetch, { onBatch: refreshAccount }).then((result) => {
+          if (result.outcome === "merged") {
+            refreshAccount();
+          }
+        });
+      };
+
+      sync();
+      window.addEventListener("online", sync);
 
       return () => {
         current = false;
+        window.removeEventListener("online", sync);
       };
     }
 
