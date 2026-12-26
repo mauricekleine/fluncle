@@ -33,6 +33,15 @@ describe("sqlLiteral", () => {
     expect(sqlLiteral(new Uint8Array([0, 255, 16]))).toBe("X'00ff10'");
     expect(sqlLiteral(new Uint8Array())).toBe("X''");
   });
+
+  it("encodes only the visible bytes of a BLOB, including multi-byte elements", () => {
+    const bytes = new Uint8Array([0xaa, 0xbb, 0, 15, 128, 255, 0xcc]);
+
+    expect(sqlLiteral(bytes.buffer)).toBe("X'aabb000f80ffcc'");
+    expect(sqlLiteral(new Uint16Array(bytes.buffer, 2, 2))).toBe("X'000f80ff'");
+    expect(sqlLiteral(new DataView(bytes.buffer, 3, 2))).toBe("X'0f80'");
+    expect(sqlLiteral(bytes.subarray(2, 2))).toBe("X''");
+  });
 });
 
 describe("quoteIdent", () => {
@@ -113,6 +122,7 @@ describe("spotCell", () => {
     expect(spotCell(undefined)).toBeNull();
     expect(spotCell(7)).toBe("7");
     expect(spotCell("z")).toBe("z");
+    expect(spotCell(new Uint8Array([1, 0, 255, 2]).subarray(1, 3))).toBe("00ff");
   });
 });
 

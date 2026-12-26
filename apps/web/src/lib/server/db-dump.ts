@@ -23,6 +23,15 @@ export function quoteIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }
 
+function blobHex(value: ArrayBuffer | ArrayBufferView): string {
+  const bytes =
+    value instanceof ArrayBuffer
+      ? Buffer.from(value)
+      : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+
+  return bytes.toString("hex");
+}
+
 export function sqlLiteral(value: SqlValue): string {
   if (value === null || value === undefined) {
     return "NULL";
@@ -41,17 +50,7 @@ export function sqlLiteral(value: SqlValue): string {
   }
 
   if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
-    const bytes =
-      value instanceof ArrayBuffer
-        ? new Uint8Array(value)
-        : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    let hex = "";
-
-    for (const byte of bytes) {
-      hex += byte.toString(16).padStart(2, "0");
-    }
-
-    return `X'${hex}'`;
+    return `X'${blobHex(value)}'`;
   }
 
   return `'${value.replace(/'/g, "''")}'`;
@@ -256,15 +255,7 @@ export function spotCell(value: unknown): string | null {
   }
 
   if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
-    const bytes =
-      value instanceof ArrayBuffer
-        ? new Uint8Array(value)
-        : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    let hex = "";
-    for (const byte of bytes) {
-      hex += byte.toString(16).padStart(2, "0");
-    }
-    return hex;
+    return blobHex(value);
   }
 
   return JSON.stringify(value);
