@@ -58,6 +58,20 @@ describe("sortSavedFindings", () => {
 
     expect(list.map((f) => f.title)).toEqual(["Come Alive", "Balaclava", "Forsaken"]);
   });
+
+  it("keeps the original saves in server order when titles differ only by case or accents", () => {
+    const accented = finding({ title: "Écho" });
+    const lower = finding({ title: "echo" });
+    const upper = finding({ title: "ECHO" });
+    const alive = finding({ title: "Alive" });
+
+    const sorted = sortSavedFindings([accented, lower, alive, upper], "title");
+
+    expect(sorted[0]).toBe(alive);
+    expect(sorted[1]).toBe(accented);
+    expect(sorted[2]).toBe(lower);
+    expect(sorted[3]).toBe(upper);
+  });
 });
 
 describe("SAVES_POWER_SCALE", () => {

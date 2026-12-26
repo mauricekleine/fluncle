@@ -21,7 +21,11 @@ export function sortSavedFindings(findings: SavedFinding[], sort: SavesSort): Sa
     return findings;
   }
 
-  return [...findings].sort((a, b) =>
-    a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
-  );
+  const sorted = [...findings];
+  if (sorted.length < 2) {
+    return sorted;
+  }
+
+  const collator = new Intl.Collator(undefined, { sensitivity: "base" });
+  return sorted.sort((a, b) => collator.compare(a.title, b.title));
 }
