@@ -499,7 +499,9 @@ export function RadioPage() {
       }
 
       const sentPerf = performance.now();
-      const timeout = window.setTimeout(() => controller.abort(), SLOT_TIMEOUT_MS);
+      const timeout = playheadRef.current
+        ? window.setTimeout(() => controller.abort(), SLOT_TIMEOUT_MS)
+        : undefined;
       try {
         request.pending = fetchRadioNowPlaying(controller.signal);
         const slot = await request.pending;

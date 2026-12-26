@@ -3,13 +3,13 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type RadioNowPlaying } from "@/lib/tracks";
 
-const fetchRadioNowPlaying = vi.fn<() => Promise<RadioNowPlaying>>();
+const fetchRadioNowPlaying = vi.fn<(signal?: AbortSignal) => Promise<RadioNowPlaying>>();
 
 vi.mock("@/lib/tracks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/tracks")>();
   return {
     ...actual,
-    fetchRadioNowPlaying: () => fetchRadioNowPlaying(),
+    fetchRadioNowPlaying: (signal?: AbortSignal) => fetchRadioNowPlaying(signal),
   };
 });
 
@@ -450,6 +450,8 @@ describe("RadioPage persistent audio element", () => {
     expect(container.queryAllByTag("audio")[0]).toBe(unlockedAudio);
 
     await act(async () => {
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(fetchRadioNowPlaying.mock.calls[0]?.[0]?.aborted).toBe(false);
       slotDeferred.resolve(radioSlot());
       await slotDeferred.promise;
     });
