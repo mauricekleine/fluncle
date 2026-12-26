@@ -25,7 +25,7 @@ import {
   emitDiscoveryEvent,
   emitDiscoveryFromHref,
 } from "@/lib/discovery-events";
-import { albumCoverAtSize } from "@/lib/media";
+import { albumCoverAtSize, coverSrcSet } from "@/lib/media";
 import { createPaletteSearchCommit } from "@/lib/palette-search-commit";
 import {
   EMPTY_SEARCH,
@@ -57,7 +57,16 @@ function Cover({ hit }: { hit: SearchHit }): ReactNode {
     return <span aria-hidden="true" className="search-cover search-cover--empty" />;
   }
 
-  return <img alt="" className="search-cover" loading="lazy" src={hit.albumImageUrl} />;
+  return (
+    <img
+      alt=""
+      className="search-cover"
+      loading="lazy"
+      sizes="2.25rem"
+      src={hit.albumImageUrl}
+      srcSet={coverSrcSet(hit.albumImageUrl, "source")}
+    />
+  );
 }
 
 function TrackRow({

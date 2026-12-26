@@ -226,12 +226,31 @@ function coverLadder(url: string): CoverLadder | undefined {
   return COVER_ART_ARCHIVE_FRONT_RE.test(url) ? COVER_ART_ARCHIVE_LADDER : undefined;
 }
 
-export function coverSrcSet(url: string | undefined): string | undefined {
+export function coverSrcSet(
+  url: string | undefined,
+  limit: "full" | "source" = "full",
+): string | undefined {
   if (!url) {
     return undefined;
   }
 
-  return coverLadder(url)
+  let ladder = coverLadder(url);
+
+  if (ladder && limit === "source") {
+    if (ladder === OWNED_COVER_LADDER && !url.startsWith(`${IMAGE_TRANSFORM_BASE}/`)) {
+      return undefined;
+    }
+
+    const index = ladder.findIndex(([size]) => albumCoverAtSize(url, size) === url);
+
+    if (index < 1) {
+      return undefined;
+    }
+
+    ladder = ladder.slice(0, index + 1);
+  }
+
+  return ladder
     ?.map(([size, width]) => `${albumCoverAtSize(url, size)?.replaceAll(",", "%2C")} ${width}w`)
     .join(", ");
 }

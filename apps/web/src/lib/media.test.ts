@@ -104,6 +104,36 @@ describe("coverSrcSet", () => {
     expect(coverSrcSet("https://example.com/cover.jpg")).toBeUndefined();
     expect(coverSrcSet(undefined)).toBeUndefined();
   });
+
+  it("can offer smaller Spotify covers without exceeding the supplied resolution", () => {
+    const medium = "https://i.scdn.co/image/ab67616d00001e02cafef00d";
+    const small = "https://i.scdn.co/image/ab67616d00004851cafef00d";
+
+    expect(coverSrcSet(medium, "source")).toBe(`${small} 64w, ${medium} 300w`);
+    expect(coverSrcSet(small, "source")).toBeUndefined();
+  });
+
+  it("caps owned and archive thumbnails while preserving the original version", () => {
+    const owned = ownedCoverUrl("albums/cover.jpg", undefined, "hub");
+    const front = "https://coverartarchive.org/release/99b09d02-9cc9-3fed-8431-f162165a9371/front";
+
+    expect(coverSrcSet(owned, "source")).toBe(
+      `${FOUND_BASE}/cdn-cgi/image/width=64%2Cformat=auto/${FOUND_BASE}/albums/cover.jpg?v=1 64w, ${FOUND_BASE}/cdn-cgi/image/width=128%2Cformat=auto/${FOUND_BASE}/albums/cover.jpg?v=1 128w`,
+    );
+    expect(coverSrcSet(`${front}-500?v=42`, "source")).toBe(
+      `${front}-250?v=42 250w, ${front}-500?v=42 500w`,
+    );
+  });
+
+  it.each([
+    undefined,
+    "",
+    "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/a/300x300bb.jpg",
+    "https://example.com/cdn-cgi/image/width=300,format=auto/cover.jpg",
+    "https://i.scdn.co/image/ab67616d0000ffffcafef00d",
+  ])("keeps the fixed image when the source width is unknown for %s", (url) => {
+    expect(coverSrcSet(url, "source")).toBeUndefined();
+  });
 });
 
 describe("coverPreloadLink", () => {
