@@ -147,6 +147,37 @@ async function setMixtapeSoundcloud(mixtapeId: string, url: string | null): Prom
   });
 }
 
+const memberLookupSize = 250;
+
+async function resolveMemberRefs(refs: string[]): Promise<Map<string, string | null>> {
+  const [first] = refs;
+  if (refs.length === 1 && first) {
+    const track = await getTrackByIdOrLogId(first);
+    return new Map([[first, track?.trackId ?? null]]);
+  }
+
+  const db = await getDb();
+  const result = await db.execute({
+    args: refs,
+    sql: `with input(ref) as (values ${refs.map(() => "(?)").join(", ")})
+          select ref, coalesce(
+            (select tracks.track_id from tracks
+             join findings on findings.track_id = tracks.track_id
+             where tracks.track_id = input.ref),
+            (select findings.track_id from findings
+             join tracks on tracks.track_id = findings.track_id
+             where findings.log_id = input.ref)
+          ) as track_id from input`,
+  });
+
+  return new Map(
+    typedRows<{ ref: string; track_id: string | null }>(result.rows).map((row) => [
+      row.ref,
+      row.track_id,
+    ]),
+  );
+}
+
 export async function setMixtapeMembers(
   id: string,
   input: MixtapeMemberInput,
@@ -159,36 +190,51 @@ export async function setMixtapeMembers(
 
   const seen = new Set<string>();
   const entries: { startMs: number | null; trackId: string }[] = [];
+  const pending: { ref: string; startMs: number | null }[] = [];
+
+  async function resolvePending() {
+    if (pending.length === 0) {
+      return;
+    }
+
+    const ids = await resolveMemberRefs(pending.map((member) => member.ref));
+    for (const { ref, startMs } of pending) {
+      const trackId = ids.get(ref);
+      if (trackId == null) {
+        throw new ApiError("member_not_found", `No finding with id ${ref}`, 400);
+      }
+      if (seen.has(trackId)) {
+        throw new ApiError("duplicate_member", "A finding can only appear once", 400);
+      }
+      seen.add(trackId);
+      entries.push({ startMs, trackId });
+    }
+    pending.length = 0;
+  }
 
   for (const raw of input.members) {
     const ref = typeof raw === "string" ? raw : raw?.ref;
     const startMs = typeof raw === "string" ? undefined : raw?.startMs;
 
-    const value = requireText(ref, "member", 80);
-
-    if (startMs !== undefined) {
-      if (typeof startMs !== "number" || !Number.isInteger(startMs) || startMs < 0) {
-        throw new ApiError(
-          "invalid_start_ms",
-          "Cue timestamps must be non-negative integers (ms)",
-          400,
-        );
-      }
+    if (typeof ref !== "string" || !ref.trim()) {
+      await resolvePending();
+      throw new ApiError("invalid_input", "member is required", 400);
+    }
+    if (startMs !== undefined && (!Number.isInteger(startMs) || startMs < 0)) {
+      await resolvePending();
+      throw new ApiError(
+        "invalid_start_ms",
+        "Cue timestamps must be non-negative integers (ms)",
+        400,
+      );
     }
 
-    const track = await getTrackByIdOrLogId(value);
-
-    if (!track) {
-      throw new ApiError("member_not_found", `No finding with id ${value}`, 400);
+    pending.push({ ref: ref.trim().slice(0, 80), startMs: startMs ?? null });
+    if (pending.length === memberLookupSize) {
+      await resolvePending();
     }
-
-    if (seen.has(track.trackId)) {
-      throw new ApiError("duplicate_member", "A finding can only appear once", 400);
-    }
-
-    seen.add(track.trackId);
-    entries.push({ startMs: startMs ?? null, trackId: track.trackId });
   }
+  await resolvePending();
 
   const db = await getDb();
   await db.batch(
@@ -640,14 +686,6 @@ function validateMixtapeInput(input: MixtapeInput): {
     setVideoAt: optionalIsoDate(input.setVideoAt, "setVideoAt"),
     soundcloudUrl: optionalUrl(input.soundcloudUrl),
   };
-}
-
-function requireText(value: unknown, field: string, maxLength: number): string {
-  if (typeof value !== "string" || !value.trim()) {
-    throw new ApiError("invalid_input", `${field} is required`, 400);
-  }
-
-  return value.trim().slice(0, maxLength);
 }
 
 function optionalText(value: unknown, maxLength: number): string | null | undefined {

@@ -1,149 +1,137 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { type Client, type InStatement } from "@libsql/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createIntegrationDb, seedCatalogueTrack, seedMixtape, seedTrack } from "./integration-db";
 import { listMixtapeMembershipsForTracks, setMixtapeMembers } from "./mixtapes";
 
-type Insert = {
-  findingId: string;
-  mixtapeId: string;
-  position: number;
-  startMs: number | null;
-  trackId: string;
-};
+let db: Client;
 
-const state = vi.hoisted(() => ({
-  inserts: [] as Insert[],
-  logId: null as string | null,
-  memberships: [] as Record<string, unknown>[],
-  notFound: new Set<string>(),
-  status: "distributing" as string,
-}));
+vi.mock("./db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./db")>();
 
-const execute = vi.hoisted(() =>
-  vi.fn(async (query: { args: unknown[]; sql: string }) => {
-    if (query.sql.includes("select status, log_id from mixtapes where id")) {
-      return { rows: [{ log_id: state.logId, status: state.status }] };
-    }
-    if (query.sql.includes("join mixtapes m on m.id = mt.mixtape_id")) {
-      return { rows: state.memberships };
-    }
-
-    return {
-      rows: [
-        { id: "mix-1", log_id: state.logId, member_count: 1, status: state.status, title: "" },
-      ],
-    };
-  }),
-);
-
-const batch = vi.hoisted(() =>
-  vi.fn(async (ops: { args: unknown[]; sql: string }[]) => {
-    for (const op of ops) {
-      if (op.sql.includes("insert into mixtape_tracks")) {
-        const [mixtapeId, trackId, findingId, position, startMs] = op.args as [
-          string,
-          string,
-          string,
-          number,
-          number,
-        ];
-        state.inserts.push({ findingId, mixtapeId, position, startMs: startMs ?? null, trackId });
-      }
-    }
-    return [{ rows: [] }];
-  }),
-);
-
-vi.mock("./db", () => ({
-  getDb: async () => ({ batch, execute }),
-  typedRow: <T extends object>(rows: T[]) => rows[0],
-  typedRows: <T extends object>(rows: T[]) => rows,
-}));
-
-vi.mock("./tracks", () => ({
-  getTrackByIdOrLogId: async (ref: string) =>
-    state.notFound.has(ref) ? undefined : { trackId: ref },
-  getTracksForMixtape: async () => [],
-}));
-
-beforeEach(() => {
-  execute.mockClear();
-  batch.mockClear();
-  state.inserts = [];
-  state.logId = null;
-  state.memberships = [];
-  state.notFound = new Set();
-  state.status = "distributing";
+  return { ...actual, getDb: () => Promise.resolve(db) };
 });
 
-describe("setMixtapeMembers — seed an unminted claim's tracklist", () => {
-  it("replaces the tracklist in order (delete, then position 1..n inserts)", async () => {
-    await setMixtapeMembers("mix-1", { members: ["a", "b", "c"] });
+beforeEach(async () => {
+  db = await createIntegrationDb();
+});
 
-    expect(state.inserts).toEqual([
-      { findingId: "a", mixtapeId: "mix-1", position: 1, startMs: null, trackId: "a" },
-      { findingId: "b", mixtapeId: "mix-1", position: 2, startMs: null, trackId: "b" },
-      { findingId: "c", mixtapeId: "mix-1", position: 3, startMs: null, trackId: "c" },
-    ]);
-    expect(batch.mock.calls[0]?.[0]?.[0]?.sql).toContain("delete from mixtape_tracks");
+afterEach(() => {
+  db.close();
+});
+
+async function savedMembers() {
+  const result = await db.execute(
+    `select finding_id, position, start_ms, track_id from mixtape_tracks
+     where mixtape_id = 'mix-1' order by position`,
+  );
+
+  return result.rows;
+}
+
+describe("setMixtapeMembers", () => {
+  beforeEach(async () => {
+    await seedMixtape(db, { id: "mix-1", logId: null, status: "distributing" });
+    await seedTrack(db, { logId: "001.1.1A", trackId: "a" });
+    await db.execute(
+      "insert into mixtape_tracks (mixtape_id, track_id, finding_id, position) values ('mix-1', 'a', 'a', 1)",
+    );
   });
 
-  it("carries each member's startMs into its row", async () => {
-    await setMixtapeMembers("mix-1", {
-      members: [
-        { ref: "a", startMs: 0 },
-        { ref: "b", startMs: 180_000 },
-      ],
+  it("replaces members in order, preferring finding IDs over Log IDs and Log IDs over catalogue IDs", async () => {
+    await seedTrack(db, { logId: "a", trackId: "b" });
+    await seedTrack(db, { logId: "002.1.1B", trackId: "c" });
+    await seedCatalogueTrack(db, { trackId: "002.1.1B" });
+    await seedTrack(db, { logId: null, trackId: "d" });
+
+    const batch = vi.spyOn(db, "batch");
+    const result = await setMixtapeMembers("mix-1", {
+      members: [{ ref: " 002.1.1B ", startMs: 0 }, "d", { ref: "a", startMs: 180_000 }],
     });
 
-    expect(state.inserts).toEqual([
-      { findingId: "a", mixtapeId: "mix-1", position: 1, startMs: 0, trackId: "a" },
-      {
-        findingId: "b",
-        mixtapeId: "mix-1",
-        position: 2,
-        startMs: 180_000,
-        trackId: "b",
-      },
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(await savedMembers()).toEqual([
+      { finding_id: "c", position: 1, start_ms: 0, track_id: "c" },
+      { finding_id: "d", position: 2, start_ms: null, track_id: "d" },
+      { finding_id: "a", position: 3, start_ms: 180_000, track_id: "a" },
+    ]);
+    expect(result.members.map(({ startMs, trackId }) => [trackId, startMs])).toEqual([
+      ["c", 0],
+      ["d", undefined],
+      ["a", 180_000],
     ]);
   });
 
-  it("rejects an empty member list", async () => {
-    await expect(setMixtapeMembers("mix-1", { members: [] })).rejects.toThrow(/at least one/i);
-  });
-
-  it("refuses a MINTED mixtape — the tracklist froze at the mint", async () => {
-    state.logId = "020.F.1A";
-    state.status = "published";
-
-    await expect(setMixtapeMembers("mix-1", { members: ["a"] })).rejects.toThrow(
-      /checkpoint fixed/i,
+  it("bounds reads for a large set and rejects aliases across batches before replacing it", async () => {
+    const ids = Array.from({ length: 501 }, (_, i) => `track-${i}`);
+    await db.batch(
+      ids.flatMap((id) => [
+        {
+          args: [id],
+          sql: "insert into tracks (track_id, title, artists_json, duration_ms, spotify_url) values (?, 'Test', '[]', 1000, '')",
+        },
+        { args: [id], sql: "insert into findings (track_id, added_at) values (?, '2026-03-01')" },
+      ]),
+      "write",
     );
+
+    const execute = vi.spyOn(db, "execute");
+    const members = ["001.1.1A", ...ids];
+    const result = await setMixtapeMembers("mix-1", { members });
+    expect(result.members.map((member) => member.trackId)).toEqual(["a", ...ids]);
+    expect(execute.mock.calls.length).toBeLessThanOrEqual(6);
+    for (const [statement] of execute.mock.calls as [InStatement][]) {
+      if (typeof statement !== "string") {
+        expect(Object.keys(statement.args ?? {}).length).toBeLessThanOrEqual(250);
+      }
+    }
+
+    const batch = vi.spyOn(db, "batch");
+    await expect(setMixtapeMembers("mix-1", { members: [...members, "a"] })).rejects.toMatchObject({
+      code: "duplicate_member",
+    });
     expect(batch).not.toHaveBeenCalled();
   });
 
-  it("refuses a minted-but-distributing mixtape too (the Log ID is the gate)", async () => {
-    state.logId = "020.F.1A";
-    state.status = "distributing";
+  it.each(["distributing", "published"])(
+    "refuses a minted %s mixtape before resolving members",
+    async (status) => {
+      await db.execute({
+        args: [status],
+        sql: "update mixtapes set status = ?, log_id = '020.F.1A'",
+      });
+      const batch = vi.spyOn(db, "batch");
+      await expect(setMixtapeMembers("mix-1", { members: ["ghost"] })).rejects.toMatchObject({
+        code: "published_immutable",
+      });
+      expect(batch).not.toHaveBeenCalled();
+    },
+  );
 
-    await expect(setMixtapeMembers("mix-1", { members: ["a"] })).rejects.toThrow(
-      /checkpoint fixed/i,
-    );
-  });
-
-  it("rejects a duplicate member", async () => {
-    await expect(setMixtapeMembers("mix-1", { members: ["a", "a"] })).rejects.toThrow(
-      /only appear once/i,
-    );
-  });
-
-  it("rejects an unknown finding ref", async () => {
-    state.notFound = new Set(["ghost"]);
-
-    await expect(setMixtapeMembers("mix-1", { members: ["ghost"] })).rejects.toThrow(/no finding/i);
+  it.each([
+    { code: "invalid_members", members: [] },
+    { code: "invalid_input", members: [" ", "ghost"] },
+    { code: "invalid_start_ms", members: [{ ref: "ghost", startMs: -1 }] },
+    { code: "member_not_found", members: ["ghost", { ref: "a", startMs: 0.5 }] },
+    { code: "member_not_found", members: ["a", "catalogue"] },
+    { code: "duplicate_member", members: ["a", "a"] },
+    { code: "duplicate_member", members: ["a", "001.1.1A", " "] },
+  ])("returns the first error $code without writing", async ({ code, members }) => {
+    await seedCatalogueTrack(db, { trackId: "catalogue" });
+    const batch = vi.spyOn(db, "batch");
+    await expect(setMixtapeMembers("mix-1", { members })).rejects.toMatchObject({
+      code,
+      status: 400,
+    });
+    expect(batch).not.toHaveBeenCalled();
+    expect(await savedMembers()).toEqual([
+      { finding_id: "a", position: 1, start_ms: null, track_id: "a" },
+    ]);
   });
 });
 
 describe("listMixtapeMembershipsForTracks", () => {
   it("returns an empty map without touching the db for no ids", async () => {
+    const execute = vi.spyOn(db, "execute");
     const result = await listMixtapeMembershipsForTracks([]);
 
     expect(result).toEqual({});
@@ -151,26 +139,19 @@ describe("listMixtapeMembershipsForTracks", () => {
   });
 
   it("keys memberships by trackId, carrying status, logId, and title", async () => {
-    state.memberships = [
-      {
-        log_id: "019.F.1A",
-        mixtape_id: "mix-1",
-        status: "published",
-        title: "Tape #1",
-        track_id: "a",
-      },
-      { log_id: "020.F.1B", mixtape_id: "mix-2", status: "distributing", title: "", track_id: "a" },
-      { log_id: "020.F.1B", mixtape_id: "mix-2", status: "distributing", title: "", track_id: "b" },
-    ];
+    await seedMixtape(db, { id: "mix-1", logId: "019.F.1A", sequenceNumber: 1, title: "Tape #1" });
+    await seedMixtape(db, { id: "mix-2", logId: "020.F.1B", sequenceNumber: 2, title: "" });
+    await db.execute(`insert into mixtape_tracks (mixtape_id, track_id, position) values
+      ('mix-1','a',1), ('mix-2','a',1), ('mix-2','b',2)`);
 
     const result = await listMixtapeMembershipsForTracks(["a", "b"]);
 
     expect(result.a).toEqual([
       { logId: "019.F.1A", mixtapeId: "mix-1", status: "published", title: "Tape #1" },
-      { logId: "020.F.1B", mixtapeId: "mix-2", status: "distributing", title: "" },
+      { logId: "020.F.1B", mixtapeId: "mix-2", status: "published", title: "" },
     ]);
     expect(result.b).toEqual([
-      { logId: "020.F.1B", mixtapeId: "mix-2", status: "distributing", title: "" },
+      { logId: "020.F.1B", mixtapeId: "mix-2", status: "published", title: "" },
     ]);
   });
 });
