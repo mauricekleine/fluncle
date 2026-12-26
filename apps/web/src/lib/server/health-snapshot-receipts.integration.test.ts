@@ -22,6 +22,53 @@ const CHECK: HealthCheckInput = {
 const CHECKS: HealthCheckInput[] = [CHECK];
 
 describe("receipt-backed health snapshots", () => {
+  it("applies repeated services in order and retains the newest samples and transitions", async () => {
+    await withFileDb(async (client) => {
+      const earlier = "2026-08-26T11:59:00.000Z";
+      const previous = Array.from({ length: 128 }, (_, i) => ({
+        ...CHECK,
+        service: i === 0 ? "web" : `service-${i}`,
+      }));
+      await recordHealthSnapshotWithReceiptFor(
+        client,
+        healthSnapshotOperationKey(PRODUCER, earlier),
+        PRODUCER,
+        earlier,
+        previous,
+      );
+
+      const checks = Array.from({ length: 90 }, (_, i): HealthCheckInput => ({
+        ...CHECK,
+        status: i % 2 === 0 ? "down" : "ok",
+      }));
+      checks.push({ ...CHECK, message: "latest", transitioned: false });
+      await recordHealthSnapshotWithReceiptFor(
+        client,
+        healthSnapshotOperationKey(PRODUCER, AT),
+        PRODUCER,
+        AT,
+        checks,
+      );
+
+      const status = await client.execute(
+        "select status, message, since from service_status where service = 'web'",
+      );
+      expect(status.rows[0]).toMatchObject({ message: "latest", since: AT, status: "ok" });
+      const samples = await client.execute(
+        "select count(*) as count, min(at) as oldest from service_check_samples where service = 'web'",
+      );
+      expect(samples.rows[0]).toMatchObject({ count: 90, oldest: AT });
+      await expect(count(client, "service_check_samples")).resolves.toBe(127 + 90);
+      const events = await client.execute(
+        "select at, count(*) as count from status_events group by at order by at",
+      );
+      expect(events.rows).toMatchObject([
+        { at: earlier, count: 110 },
+        { at: AT, count: 90 },
+      ]);
+    });
+  });
+
   it("replays one terminal result without duplicating any effect", async () => {
     await withFileDb(async (client) => {
       const operationKey = healthSnapshotOperationKey(PRODUCER, AT);
@@ -78,6 +125,7 @@ describe("receipt-backed health snapshots", () => {
     await withFileDb(async (client) => {
       await client.execute(`create trigger reject_health_sample
         before insert on service_check_samples
+        when new.service = 'database'
         begin
           select raise(abort, 'sample rejected');
         end`);
@@ -87,7 +135,7 @@ describe("receipt-backed health snapshots", () => {
         healthSnapshotOperationKey(PRODUCER, AT),
         PRODUCER,
         AT,
-        CHECKS,
+        [CHECK, { ...CHECK, service: "database" }],
       );
 
       expect(outcome).toEqual({ outcome: "safely-retryable", replayed: false });

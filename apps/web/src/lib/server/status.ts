@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type Client } from "@libsql/client";
+import { type Client, type InStatement, type Transaction } from "@libsql/client";
 import { type ServiceHealthStatus } from "@fluncle/contracts";
 import {
   HEALTH_SNAPSHOT_PRODUCER_MAX,
@@ -135,8 +135,6 @@ export async function healthSnapshotRequestDigest(
 const STATUS_EVENTS_KEEP = 200;
 
 const SERVICE_CHECK_SAMPLES_KEEP = 90;
-
-type HealthSnapshotWriteClient = Pick<Client, "execute">;
 
 const CRON_SURFACES = cronSurfaces();
 const PUBLIC_CRON_SURFACES = publicStatusCronSurfaces();
@@ -320,12 +318,13 @@ export async function getServiceCheckSamples(): Promise<Record<string, ServiceCh
 }
 
 async function writeHealthSnapshot(
-  db: HealthSnapshotWriteClient,
+  transaction: Transaction,
   at: string,
   checks: HealthCheckInput[],
 ): Promise<void> {
+  const statements: InStatement[] = [];
   for (const check of checks) {
-    await db.execute({
+    statements.push({
       args: [check.service, check.status, check.message, check.latencyMs, at, at],
       sql: `insert into service_status (service, status, message, latency_ms, checked_at, since)
               values (?, ?, ?, ?, ?, ?)
@@ -341,19 +340,19 @@ async function writeHealthSnapshot(
     });
 
     if (check.transitioned) {
-      await db.execute({
+      statements.push({
         args: [randomUUID(), check.service, check.status, check.message, at],
         sql: `insert into status_events (id, service, status, message, at)
                 values (?, ?, ?, ?, ?)`,
       });
     }
 
-    await db.execute({
+    statements.push({
       args: [randomUUID(), check.service, check.status, check.latencyMs, at],
       sql: `insert into service_check_samples (id, service, status, latency_ms, at)
               values (?, ?, ?, ?, ?)`,
     });
-    await db.execute({
+    statements.push({
       args: [check.service, check.service, SERVICE_CHECK_SAMPLES_KEEP],
       sql: `delete from service_check_samples
               where service = ?
@@ -366,7 +365,7 @@ async function writeHealthSnapshot(
     });
   }
 
-  await db.execute({
+  statements.push({
     args: [STATUS_EVENTS_KEEP],
     sql: `delete from status_events
             where id not in (
@@ -375,6 +374,7 @@ async function writeHealthSnapshot(
               limit ?
             )`,
   });
+  await transaction.batch(statements);
 }
 
 export async function recordHealthSnapshotWithReceiptFor(
