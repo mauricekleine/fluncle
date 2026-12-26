@@ -1,9 +1,9 @@
 import { memo, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Image } from "expo-image";
 import { findingLineParts, findingMetaSegments } from "@/lib/archive-state";
-import { color, font, radius } from "@/theme/tokens";
+import { ArchiveArtwork } from "@/components/archive-artwork";
+import { color, font } from "@/theme/tokens";
 
 export type ArchiveRowProps = {
   accessibilityLabel: string;
@@ -46,12 +46,7 @@ export const ArchiveRow = memo(function ArchiveRow({
     >
       {({ pressed }) => (
         <View style={[styles.row, isLast ? styles.lastRow : null, pressed ? styles.pressed : null]}>
-          <Image
-            source={albumImageUrl ?? undefined}
-            style={styles.art}
-            contentFit="cover"
-            transition={200}
-          />
+          <ArchiveArtwork source={albumImageUrl} />
           <View style={styles.content}>
             {showCoordinate ? (
               <Text
@@ -97,13 +92,6 @@ export const ArchiveRow = memo(function ArchiveRow({
 });
 
 const styles = StyleSheet.create({
-  art: {
-    borderColor: color.dustLine,
-    borderRadius: radius.artwork,
-    borderWidth: 1,
-    height: 56,
-    width: 56,
-  },
   artists: { color: color.starlightCream, flexShrink: 1 },
   content: { flex: 1, gap: 3 },
   coordinate: { color: color.stardust, fontSize: 13 },

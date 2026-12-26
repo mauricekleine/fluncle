@@ -4,6 +4,33 @@ import { API_BASE, FOUND_BASE } from "@/config";
 
 export { type MixtapeCoverSize } from "@fluncle/contracts/util/mixtape-cover";
 
+const COVER_TRANSFORM = `${FOUND_BASE}/cdn-cgi/image/width=640,`;
+const OWNED_SOURCE = `/${FOUND_BASE}/`;
+const ROW_WIDTHS = [64, 128, 168, 300];
+
+export function archiveArtworkUrl(url: string | undefined, pixels: number): string | undefined {
+  if (!url?.startsWith(COVER_TRANSFORM)) {
+    return url;
+  }
+
+  const sourceAt = url.indexOf(OWNED_SOURCE, COVER_TRANSFORM.length);
+  if (sourceAt < 0) {
+    return url;
+  }
+
+  const options = url.slice(COVER_TRANSFORM.length, sourceAt);
+  const source = url.slice(sourceAt + OWNED_SOURCE.length);
+  if (
+    !/^format=auto(?:,(?!width=)[a-z-]+=[\w.-]+)*$/.test(options) ||
+    !/^(?:albums|artists|labels)\/(?:[\w-]+\/)*[\w-]+\.\w+(?:\?[^\s]*)?$/.test(source)
+  ) {
+    return url;
+  }
+
+  const width = ROW_WIDTHS.find((size) => size >= pixels);
+  return width ? url.replace("width=640", `width=${width}`) : url;
+}
+
 const MT = `${FOUND_BASE}/cdn-cgi/media`;
 
 function cleanMaster(logId: string) {

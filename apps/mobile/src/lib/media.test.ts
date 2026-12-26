@@ -1,7 +1,7 @@
 import { type TrackListItem } from "@fluncle/contracts";
 
 import { API_BASE, FOUND_BASE } from "@/config";
-import { hasRender, resolveCardMedia } from "@/lib/media";
+import { archiveArtworkUrl, hasRender, radioArtworkUrl, resolveCardMedia } from "@/lib/media";
 
 function assertEqual<T>(actual: T, expected: T, message = "assertion failed"): void {
   if (actual !== expected) {
@@ -22,6 +22,53 @@ function finding(overrides: Partial<TrackListItem>): TrackListItem {
     trackId: "TRACK123",
     ...overrides,
   };
+}
+
+{
+  const transform = `${FOUND_BASE}/cdn-cgi/image/width=640,format=auto`;
+  const cover = `${transform}/${FOUND_BASE}/albums/record.jpg?v=1780272000000`;
+  for (const [pixels, width] of [
+    [56, 64],
+    [64, 64],
+    [65, 128],
+    [112, 128],
+    [128, 128],
+    [129, 168],
+    [168, 168],
+    [169, 300],
+    [224, 300],
+    [301, 640],
+  ] as const) {
+    assertEqual(archiveArtworkUrl(cover, pixels), cover.replace("640", String(width)));
+  }
+
+  for (const kind of ["artists", "labels", "albums"]) {
+    const url = `${transform},quality=84/${FOUND_BASE}/${kind}/example/art.webp?v=7&width=640`;
+    assertEqual(archiveArtworkUrl(url, 112), url.replace("640", "128"));
+  }
+
+  for (const url of [
+    undefined,
+    "",
+    "https://i.scdn.co/image/ab67616d0000b273cafef00d",
+    "https://coverartarchive.org/release/123/front-1200",
+    `${FOUND_BASE}/albums/record.jpg`,
+    cover.replace(FOUND_BASE, "https://example.com"),
+    cover.replace("/albums/", ".example.com/albums/"),
+    cover.replace("albums", "avatars"),
+    cover.replace("640", "64"),
+    cover.replace("640", "bad"),
+    cover.replace("format=auto", "format=auto,width=300"),
+    `${transform}/${FOUND_BASE}/albums/`,
+    `${transform}/broken`,
+  ]) {
+    assertEqual(archiveArtworkUrl(url, 112), url, "leave unrelated or malformed URLs alone");
+  }
+
+  const track = finding({ albumImageUrl: cover });
+  const card = resolveCardMedia(track);
+  assertEqual(card.kind === "cover" && card.coverUrl, cover, "full-size card retains the original");
+  assertEqual(radioArtworkUrl(track), cover, "radio retains the original");
 }
 
 {

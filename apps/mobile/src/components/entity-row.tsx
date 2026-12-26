@@ -1,12 +1,12 @@
 import { type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Image } from "expo-image";
 import { type SearchEntity } from "@fluncle/contracts/orpc";
 import { openExternalUrl } from "@/lib/open-external-url";
 import { entityWebPath } from "@/lib/search-state";
 import { API_BASE } from "@/config";
-import { color, font, radius } from "@/theme/tokens";
+import { ArchiveArtwork, archiveArtworkStyles } from "@/components/archive-artwork";
+import { color, font } from "@/theme/tokens";
 
 const KIND_NOUN: Record<SearchEntity["kind"], string> = {
   album: "album",
@@ -35,14 +35,9 @@ export function EntityRow({
       {({ pressed }) => (
         <View style={[styles.row, isLast ? styles.lastRow : null, pressed ? styles.pressed : null]}>
           {entity.imageUrl ? (
-            <Image
-              source={entity.imageUrl}
-              style={styles.art}
-              contentFit="cover"
-              transition={200}
-            />
+            <ArchiveArtwork source={entity.imageUrl} />
           ) : (
-            <View style={[styles.art, styles.artEmpty]} />
+            <View style={[archiveArtworkStyles.art, styles.artEmpty]} />
           )}
           <View style={styles.content}>
             <Text style={[font.title, styles.name]} numberOfLines={1} ellipsizeMode="tail">
@@ -63,13 +58,6 @@ export function EntityRow({
 }
 
 const styles = StyleSheet.create({
-  art: {
-    borderColor: color.dustLine,
-    borderRadius: radius.artwork,
-    borderWidth: 1,
-    height: 56,
-    width: 56,
-  },
   artEmpty: { backgroundColor: color.dustVeil },
   content: { flex: 1 },
   lastRow: { borderBottomColor: "transparent" },

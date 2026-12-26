@@ -1,10 +1,10 @@
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { type TrackListItem } from "@fluncle/contracts";
 import { findingLineParts, findingMetaSegments } from "@/lib/archive-state";
-import { color, font, radius } from "@/theme/tokens";
+import { ArchiveArtwork, archiveArtworkStyles } from "@/components/archive-artwork";
+import { color, font } from "@/theme/tokens";
 
 export const FindingRow = memo(function FindingRow({
   finding,
@@ -32,12 +32,7 @@ export const FindingRow = memo(function FindingRow({
     >
       {({ pressed }) => (
         <View style={[styles.row, isLast ? styles.lastRow : null, pressed ? styles.pressed : null]}>
-          <Image
-            source={finding.albumImageUrl}
-            style={styles.art}
-            contentFit="cover"
-            transition={200}
-          />
+          <ArchiveArtwork source={finding.albumImageUrl} />
           <View style={styles.content}>
             {finding.logId ? (
               <Text
@@ -80,7 +75,7 @@ export function FindingRowSkeleton({ isLast }: { isLast?: boolean }) {
       importantForAccessibility="no-hide-descendants"
       style={[styles.row, isLast ? styles.lastRow : null]}
     >
-      <View style={[styles.art, styles.skeletonFill]} />
+      <View style={[archiveArtworkStyles.art, styles.skeletonFill]} />
       <View style={styles.content}>
         <View style={[styles.skeletonBar, styles.skeletonBarShort]} />
         <View style={[styles.skeletonBar, styles.skeletonBarLong]} />
@@ -90,13 +85,6 @@ export function FindingRowSkeleton({ isLast }: { isLast?: boolean }) {
 }
 
 const styles = StyleSheet.create({
-  art: {
-    borderColor: color.dustLine,
-    borderRadius: radius.artwork,
-    borderWidth: 1,
-    height: 56,
-    width: 56,
-  },
   artists: { color: color.starlightCream, flexShrink: 1 },
   content: { flex: 1, gap: 3 },
   coordinate: { color: color.stardust, fontSize: 13 },
