@@ -36,7 +36,7 @@ A mid-run crash is resume-safe: re-running converges, and no assignment can ever
 
 ## The evidence the operator reads (silhouette + size)
 
-The tick computes, for reporting only, each galaxy's **mean cosine silhouette** (coherence) and its member count, and prints them on its JSON summary line. This is the evidence the naming view (Slice 3) shows so the operator can _see_ when a region holds two feels and request a split. Silhouette is O(N²) — trivial at archive scale — and never gates or slows the assignment step.
+The tick computes, for reporting only, each galaxy's **mean cosine silhouette** (coherence) and its member count, and prints them on its JSON summary line. This is the evidence the naming view (Slice 3) shows so the operator can _see_ when a region holds two feels and request a split. Scoring runs after assignment and never changes it. For each finding, the sweep uses each cluster’s vector sum to compute the mean cosine distance to its members. It compares individual pairs for small clusters, repeated track IDs, mixed vector lengths and distances near zero. For N findings and K clusters of fixed-width vectors, the usual cost is O(NK) and the worst case is O(N²).
 
 ## The identity vs the name (minted once, named later)
 
