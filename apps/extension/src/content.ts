@@ -4,7 +4,6 @@ import { bangersLabel, COPY } from "./copy";
 import { type LensSettings, loadSettings, onSettingsChanged } from "./settings";
 import {
   type DetectedFinding,
-  type FetchState,
   type FindingMeta,
   type FindingsResponse,
   type GetFindingsMessage,
@@ -78,50 +77,31 @@ function pruneRegistry(): boolean {
   return dead.length > 0;
 }
 
-function repaintCards(id: string): void {
-  const finding = registry.get(id);
-
-  if (!finding) {
+function register(id: string, raw: string): void {
+  if (registry.has(id)) {
     return;
-  }
-
-  for (const card of document.querySelectorAll(`[${HOVER_ATTR}="${cssEscape(id)}"]`)) {
-    fillCard(card as HTMLElement, finding);
-  }
-}
-
-function ensureMeta(id: string): void {
-  const finding = registry.get(id);
-
-  if (!finding || finding.state !== "loading") {
-    return;
-  }
-
-  fetchFinding(id)
-    .then((meta: FindingMeta | null) => {
-      const state: FetchState = meta ? "ready" : "error";
-
-      registry.set(id, { ...finding, meta: meta ?? undefined, state });
-      repaintCards(id);
-    })
-    .catch(() => {
-      registry.set(id, { ...finding, state: "error" });
-      repaintCards(id);
-    });
-}
-
-function register(id: string, raw: string): DetectedFinding {
-  const existing = registry.get(id);
-
-  if (existing) {
-    return existing;
   }
 
   const finding: DetectedFinding = { id, raw, state: "loading" };
 
   registry.set(id, finding);
 
-  return finding;
+  function settle(meta: FindingMeta | null): void {
+    if (registry.get(id) !== finding) {
+      return;
+    }
+
+    finding.meta = meta ?? undefined;
+    finding.state = meta ? "ready" : "error";
+
+    for (const card of document.querySelectorAll(`[${HOVER_ATTR}="${cssEscape(id)}"]`)) {
+      fillCard(card as HTMLElement, finding);
+    }
+  }
+
+  fetchFinding(id)
+    .then(settle)
+    .catch(() => settle(null));
 }
 
 function buildLink(id: string, raw: string): HTMLAnchorElement {
@@ -168,7 +148,6 @@ function linkifyTextNode(textNode: Text): boolean {
 
     register(id, raw);
     fragment.append(buildLink(id, raw));
-    ensureMeta(id);
     lastIndex = match.index + raw.length;
     changed = true;
   }
