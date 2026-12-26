@@ -35,6 +35,7 @@ import {
   tracksHubCountQuery,
   tracksHubHydrateQuery,
   tracksHubIdPageQuery,
+  tracksHubSeekIdPageQuery,
   tracksHubYearLaneQuery,
   yearPages,
 } from "./tracks-hub";
@@ -307,6 +308,78 @@ describe("listTracksHubPage — numbered pagination", () => {
     await expect(listTracksHubPage({ bpmMin: 170 }, 12)).rejects.toBeInstanceOf(
       CatalogueHubPageOutOfRangeError,
     );
+  });
+
+  it("grows a shared prefix of year-filtered anchors and seeks across tied dates", async () => {
+    await db.execute(`with recursive seq(i) as (
+        select 1 union all select i + 1 from seq where i < 2017
+      )
+      insert into tracks (track_id, title, artists_json, release_date, duration_ms)
+      select printf('%04d', i), 'Track', '["Artist"]', '2024', 210000 from seq`);
+    const filter = { yearMax: 2025 };
+    const extractionSizes: number[] = [];
+    const execute = db.execute.bind(db);
+    vi.spyOn(db, "execute").mockImplementation(async (statement: InStatement) => {
+      const result = await execute(statement);
+      if (typeof statement !== "string" && statement.sql.includes("row_number() over")) {
+        extractionSizes.push(result.rows.length);
+      }
+      return result;
+    });
+
+    for (const page of [11, 12, 16, 17, 43, 11]) {
+      const offset = (page - 1) * TRACKS_HUB_PAGE_SIZE;
+      const expected = await execute(tracksHubIdPageQuery(filter, TRACKS_HUB_PAGE_SIZE, offset));
+      const result = await listTracksHubPage(filter, page);
+      expect(ids(result.items)).toEqual(expected.rows.map((row) => row.track_id));
+      expect(result.total).toBe(2017);
+    }
+    await expect(listTracksHubPage(filter, 44)).rejects.toBeInstanceOf(
+      CatalogueHubPageOutOfRangeError,
+    );
+    expect(extractionSizes).toEqual([15, 31, 42]);
+    await listTracksHubPage({ ...filter, certified: false }, 11);
+    expect(extractionSizes).toEqual([15, 31, 42, 42]);
+  });
+
+  it("seeks from a minimum-year boundary in release order without sorting", async () => {
+    const { sql, args } = tracksHubSeekIdPageQuery({ yearMin: 2020 }, 11, [
+      { id: "0480", key: "2024-01", page: 11 },
+    ]);
+    const { rows } = await db.execute({ args, sql: `explain query plan ${sql}` });
+    const plan = rows.map((row) => row.detail);
+    expect(plan).toContainEqual(expect.stringContaining("tracks_release_date_track_id_idx"));
+    expect(plan).not.toContainEqual(expect.stringContaining("TEMP B-TREE"));
+  });
+
+  it("keeps the larger anchor set when an earlier year lookup fails late", async () => {
+    const filter = { yearMin: 2020 };
+    const started = Promise.withResolvers<void>();
+    const slow = Promise.withResolvers<never>();
+    const execute = db.execute.bind(db);
+    let extractions = 0;
+    vi.spyOn(db, "execute").mockImplementation((statement: InStatement) => {
+      if (typeof statement !== "string" && statement.sql.includes("row_number() over")) {
+        extractions += 1;
+        if (extractions === 1) {
+          started.resolve();
+          return slow.promise;
+        }
+      }
+      return execute(statement);
+    });
+
+    const first = listTracksHubPage(filter, 11);
+    await started.promise;
+    await expect(listTracksHubPage(filter, 17)).rejects.toBeInstanceOf(
+      CatalogueHubPageOutOfRangeError,
+    );
+    slow.reject(new Error("lost connection"));
+    await expect(first).rejects.toThrow("lost connection");
+    await expect(listTracksHubPage(filter, 11)).rejects.toBeInstanceOf(
+      CatalogueHubPageOutOfRangeError,
+    );
+    expect(extractions).toBe(2);
   });
 
   it("serves the deep unfiltered crawler path from its persisted boundary set", async () => {

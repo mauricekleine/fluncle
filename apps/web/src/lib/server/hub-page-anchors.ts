@@ -66,21 +66,28 @@ function queryPrefix(shape: HubOrderedPageShape): { args: HubPageSqlArg[]; sql: 
   };
 }
 
-export function hubAnchorExtractionQuery(shape: HubOrderedPageShape): {
+export function hubAnchorExtractionQuery(
+  shape: HubOrderedPageShape,
+  throughPage?: number,
+): {
   args: HubPageSqlArg[];
   sql: string;
 } {
   const prefix = queryPrefix(shape);
   const where = joinedWhere(shape.clauses);
+  const args = [...prefix.args, ...where.args];
+  if (throughPage !== undefined) {
+    args.push((throughPage - 1) * shape.pageSize);
+  }
 
   return {
-    args: [...prefix.args, ...where.args],
+    args,
     sql: `${prefix.sql}select rn, id, ${shape.keyAlias}
           from (
             select ${shape.idExpr} as id, ${shape.keyExpr} as ${shape.keyAlias},
                    row_number() over (order by ${shape.orderBy}) as rn
             from ${shape.from}
-            ${where.sql}
+            ${where.sql}${throughPage === undefined ? "" : ` order by ${shape.orderBy} limit ?`}
           )
           where (rn % ${shape.pageSize}) = 0`,
   };
