@@ -1,8 +1,9 @@
 import { colors } from "@fluncle/tokens";
 import { createFileRoute } from "@tanstack/react-router";
 import { ImageResponse } from "workers-og";
-import { albumCoverAtSize } from "@/lib/media";
+import { albumCoverAtSize, bestAlbumCoverUrl } from "@/lib/media";
 import { parseSetParam } from "@/lib/mix-set";
+import { getDb, typedRows } from "@/lib/server/db";
 import {
   BODY,
   BRAND,
@@ -11,7 +12,6 @@ import {
   fetchImageDataUri,
   satoriText,
 } from "@/lib/server/satori-render";
-import { getTracksByLogIds } from "@/lib/server/tracks";
 
 const WIDTH = 1200;
 const HEIGHT = 630;
@@ -23,20 +23,39 @@ const COLOR = {
   stardust: colors.stardust,
 } as const;
 
+type SetCover = Parameters<typeof bestAlbumCoverUrl>[0] & { total: number };
+
+async function readSetCovers(logIds: string[]): Promise<SetCover[]> {
+  if (logIds.length === 0) {
+    return [];
+  }
+
+  const db = await getDb();
+  const result = await db.execute({
+    args: [JSON.stringify(logIds)],
+    sql: `select count(findings.log_id) over () as total,
+                 tracks.album_image_url as spotifyUrl, albums.image_key as imageKey,
+                 albums.image_state as imageState, albums.image_updated_at as imageUpdatedAt
+          from json_each(?) as requested
+          cross join findings on findings.log_id = requested.value
+          cross join tracks on tracks.track_id = findings.track_id
+          left join albums on albums.id = tracks.album_id
+          order by requested.key
+          limit 5`,
+  });
+
+  return typedRows<SetCover>(result.rows);
+}
+
 export const serverHandlers = {
   GET: async ({ request }: { request: Request }) => {
     const url = new URL(request.url);
     const logIds = parseSetParam(url.searchParams.get("set"));
-    const byLogId = logIds.length > 0 ? await getTracksByLogIds(logIds) : {};
-    const chain = logIds.flatMap((logId) => {
-      const finding = byLogId[logId];
-
-      return finding ? [finding] : [];
-    });
+    const slots = await readSetCovers(logIds);
 
     const covers = await Promise.all(
-      chain.slice(0, 5).map((finding) => {
-        const src = albumCoverAtSize(finding.albumImageUrl, "medium");
+      slots.map((slot) => {
+        const src = albumCoverAtSize(bestAlbumCoverUrl(slot), "medium");
 
         return src ? fetchImageDataUri(src) : Promise.resolve(undefined);
       }),
@@ -50,7 +69,7 @@ export const serverHandlers = {
       )
       .join("");
 
-    const count = chain.length;
+    const count = slots[0]?.total ?? 0;
     const countLabel = satoriText(
       count === 0 ? "Chain a set" : `${count} ${count === 1 ? "banger" : "bangers"}, mixed clean`,
     );
