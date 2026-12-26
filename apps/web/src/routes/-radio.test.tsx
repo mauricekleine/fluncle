@@ -13,11 +13,6 @@ vi.mock("@/lib/tracks", async (importOriginal) => {
   };
 });
 
-vi.mock("@tanstack/react-router", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  Link: "a",
-}));
-
 type Listener = (event: FakeEvent) => void;
 
 class FakeEvent {
@@ -376,6 +371,11 @@ function deferred<T>() {
   });
   return { promise, reject, resolve };
 }
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  Link: "a",
+}));
 
 const observationUrl = "https://found.fluncle.com/001.1.1A/observation.mp3?v=1";
 
