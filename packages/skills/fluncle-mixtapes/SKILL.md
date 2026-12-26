@@ -91,7 +91,7 @@ The M5 carries the CLI, the operator token, and `ffmpeg` (the upload/extract/dis
 
 The steps are tagged 🖥️ (M5 — capture/stream + CLI: browser / OBS / masters) or 🎛️ (M2 — Rekordbox / `master.db`) per the two-machine split above.
 
-**Large uploads.** `recordings create --video` and `mixtapes distribute` push multi-GB masters to R2. Run both operator-direct in your own Terminal on the M5. An agent's Bash session throttles sustained multi-GB transfers even with `dangerouslyDisableSandbox` and can drop partway with `socket closed`; `dangerouslyDisableSandbox` covers commits and moderate transfers but does not make a multi-GB upload reliable through the harness (AGENTS.md "Which machine am I on?").
+**Large uploads.** `recordings create --video` and `mixtapes distribute` push multi-GB masters to R2. Run both operator-direct in your own Terminal on the M5. An agent's Bash session throttles sustained multi-GB transfers even with `dangerouslyDisableSandbox` and can drop partway with `socket closed`; `dangerouslyDisableSandbox` covers commits and moderate transfers but does not make a multi-GB upload reliable through the harness (`AGENTS.md` "Machine Roles & Routing").
 
 **The canonical flow at a glance:**
 

@@ -135,7 +135,7 @@ function labelsHead(loaderData: LabelsPageData | undefined) {
   };
 }
 
-// oxlint-disable-next-line sort-keys -- TanStack canonical property order (validateSearch → head); see AGENTS.md
+// oxlint-disable-next-line sort-keys -- TanStack canonical property order (validateSearch → head); see docs/development.md
 export const Route = createFileRoute("/labels/")({
   validateSearch: (search: Record<string, unknown>): LabelsSearch => ({
     order: hubOrderParam(search["order"]),

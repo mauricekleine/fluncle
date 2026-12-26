@@ -135,7 +135,7 @@ function albumsHead(loaderData: AlbumsPageData | undefined) {
   };
 }
 
-// oxlint-disable-next-line sort-keys -- TanStack canonical property order (validateSearch → head); see AGENTS.md
+// oxlint-disable-next-line sort-keys -- TanStack canonical property order (validateSearch → head); see docs/development.md
 export const Route = createFileRoute("/albums/")({
   validateSearch: (search: Record<string, unknown>): AlbumsSearch => ({
     order: hubOrderParam(search["order"]),

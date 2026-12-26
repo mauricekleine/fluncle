@@ -62,12 +62,7 @@ It works out what you changed, runs formatting, the lint rules over those paths,
 package's own typecheck and tests, and writes the machine record the driver folds into tonight's
 run ledger. Re-run it after every fix, so the last record is the branch's real state.
 
-**Run it instead of, not alongside, the whole-repo passes.** `bun run check`, `bun run typecheck`,
-`bun run lint`, and `apps/web build` do not fit in this box's memory cap — they get
-killed by the kernel mid-run, which looks to you like a flaky check and is actually the night
-falling over. Every one of them runs on the PR the driver opens (the `quality-checks` action), the web ones again in
-`deploy:gate` before anything deploys, and the reviewer merges only on green required checks. The
-numbers behind that ruling are in the header of `verify.sh`.
+**Run it instead of, not alongside, the whole-repo passes.** `bun run check`, `bun run typecheck`, `bun run lint`, and `apps/web build` do not fit in this box's memory cap — they get killed by the kernel mid-run, which looks to you like a flaky check and is actually the night falling over. Every one of them runs on the PR the driver opens (the `quality-checks` action), the web ones again in `deploy:gate` before anything deploys, and the reviewer merges only on green required checks. The numbers behind that ruling are in `docs/agents/hermes/audit-timer/README.md` (The box-fit contract).
 
 A step the ladder reports as `skipped` is an honest outcome. Say so in the report — "`typecheck:apps/web`
 skipped, ci-only" — and move on. Never route around a skip by running the whole-repo pass by hand.

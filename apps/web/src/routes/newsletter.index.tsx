@@ -13,7 +13,7 @@ const title = "Fluncle: the mothership";
 const description =
   "Every back issue of the mothership. Fresh bangers, every Friday, from Fluncle.";
 
-// oxlint-disable-next-line sort-keys -- TanStack canonical property order (loader before head); see AGENTS.md
+// oxlint-disable-next-line sort-keys -- TanStack canonical property order (loader before head); see docs/development.md
 export const Route = createFileRoute("/newsletter/")({
   component: NewsletterArchivePage,
   loader: () => fetchEditions(),

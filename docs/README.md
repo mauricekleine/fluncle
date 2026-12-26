@@ -31,6 +31,7 @@ Read the entry matching the area you are changing before editing it. [AGENTS.md]
 - [packages/video/README.md](../packages/video/README.md) - read when changing the Remotion video machinery or the video output contract.
 - [docs/video-variants.md](../docs/video-variants.md) - read when changing video masters or their derived variants.
 - [docs/live-show-setup.md](../docs/live-show-setup.md) - operator runbook for the live show rig and its pre-show checklist.
+- [docs/m2-checklist.md](../docs/m2-checklist.md) - temporary operator checklist for validation that must run on the mixing Mac.
 - [docs/set-video.md](../docs/set-video.md) - runbook for rendering a mixtape's hour-long set video.
 - [docs/fluncle-studio.md](../docs/fluncle-studio.md) - read when changing recordings, the recording upload, or set → clip cutting.
 - [docs/mixtape-recording-setup.md](../docs/mixtape-recording-setup.md) - operator runbook for wiring the mixtape recording rig.

@@ -8,7 +8,7 @@ import { docsBaseOptions } from "@/lib/docs-layout.shared";
 import docsCss from "../docs.css?url";
 import stylesFullCss from "../styles-full.css?url";
 
-// oxlint-disable-next-line sort-keys -- TanStack canonical property order (loader before head); see AGENTS.md
+// oxlint-disable-next-line sort-keys -- TanStack canonical property order (loader before head); see docs/development.md
 export const Route = createFileRoute("/docs")({
   component: DocsRoute,
   loader: async () => loadDocsTree(),

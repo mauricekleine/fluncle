@@ -75,7 +75,7 @@ function editionHead(edition: EditionDTO | undefined) {
   };
 }
 
-// oxlint-disable-next-line sort-keys -- TanStack canonical property order (loader before head); see AGENTS.md
+// oxlint-disable-next-line sort-keys -- TanStack canonical property order (loader before head); see docs/development.md
 export const Route = createFileRoute("/newsletter/$number")({
   component: EditionPage,
   loader: ({ params }) => fetchEdition({ data: { number: params.number } }),

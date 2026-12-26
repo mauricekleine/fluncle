@@ -261,13 +261,13 @@ The crawler re-arms enabled label browse tails on the release-week schedule abov
 
 ## The certification rail
 
-`llms.txt` asserts, truthfully, that _"every track in the archive is one he found, listened to, and certified."_ One crawled row leaking into a feed makes that sentence a lie. So the firewall is structural, and it is tested:
+`llms.txt` tells its readers how many certified tracks the archive holds. One crawled row leaking into that count or into a feed makes it a lie. So the firewall is structural, and it is tested:
 
 - The crawler contains **no `insert into findings`**. It cannot mint a coordinate.
-- Every finding read drives through the `findings join tracks` inner join (`FINDINGS_FROM`), so `/log`, `/api/v1/tracks`, the RSS feed, the sitemap, the Galaxy game's star field, search and "more like this" are structurally blind to a crawled row — **including when it carries a perfect embedding.** You cannot fly to a waypoint that was never dropped.
+- Every finding read drives through the `findings join tracks` inner join (`FINDINGS_FROM`), so `/log`, `/api/v1/findings`, the RSS feed, the sitemap's findings child, the Galaxy game's star field and the `/log` "more like this" row are structurally blind to a crawled row — **including when it carries a perfect embedding.** You cannot fly to a waypoint that was never dropped.
 - Every SPEAKING queue lives on `findings` (`enrichment_status`, `context_status`, the `backfill_*` columns) or joins through it, so a 10,000-row crawl enqueues **zero** enrich, note, observe or video jobs — those are certification concerns and stay blind to a crawled row. Capture is the one queue that now DOES reach a catalogue row (it is a measurement, on the catalogue-aware `list_track_work`), and there the thing standing between the crawl and the invoice is not a join but the **capture budget's default-deny brake**: it ships PAUSED, so the sweep narrows to the findings until the operator opens it (docs/gpu-batch-embed.md, docs/the-ear.md § The capture budget).
 
-Crawl-minted labels, albums, and artists may render public graph pages from their tracklists. Sections render only when populated, and total renderable tracks determine indexability. Crawl-minted tracks remain uncertified and receive no coordinate or track page.
+Crawl-minted labels, albums, and artists may render public graph pages from their tracklists. Sections render only when populated, and total renderable tracks determine indexability. Crawl-minted tracks remain uncertified and receive no coordinate; one with enough identity gets a `/track/<trackId>` page ([track-destination.md](./track-destination.md)).
 
 ### What the crawl leaves `capture_status` as, and why that matters to someone else
 
