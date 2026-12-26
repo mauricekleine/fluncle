@@ -1,6 +1,6 @@
 import { DotsThreeIcon, TrashIcon } from "@phosphor-icons/react";
 import { Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -194,7 +194,7 @@ export function SavesDoorSkeleton() {
   );
 }
 
-function SavedFindingRow({
+const SavedFindingRow = memo(function SavedFindingRow({
   csrfToken,
   finding,
   refresh,
@@ -266,7 +266,7 @@ function SavedFindingRow({
       trackLine={trackLine}
     />
   );
-}
+});
 
 function SavedFindingLitRow({
   busy,
