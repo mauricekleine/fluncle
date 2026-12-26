@@ -585,9 +585,8 @@ export async function listLabelSitemapRows(
   }));
 }
 
-export async function maxLabelSitemapLastmod(minTracks: number): Promise<string | undefined> {
-  const db = await getDb();
-  const result = await db.execute({
+export function labelSitemapLastmodStatement(minTracks: number) {
+  return {
     args: [minTracks, minTracks],
     sql: `select nullif(max(coalesce(max(findings.added_at), ''), coalesce((
                    select version.changed_at from search_page_versions version
@@ -599,9 +598,7 @@ export async function maxLabelSitemapLastmod(minTracks: number): Promise<string 
           cross join tracks on tracks.track_id = findings.track_id
           cross join labels on labels.id = tracks.label_id
           where labels.renderable_track_count >= ?`,
-  });
-
-  return typedRows<{ lastmod: string | null }>(result.rows)[0]?.lastmod ?? undefined;
+  };
 }
 
 export const CATALOGUE_HUB_DEFAULT_LIMIT = 48;
@@ -677,18 +674,24 @@ export type CatalogueHubQuery<Entry> = CatalogueEntityPageQuery & {
   select: string;
 };
 
-export async function countIndexableHubEntities(
-  query: Pick<CatalogueHubQuery<unknown>, "alias" | "entity" | "floor" | "visibilityWhere">,
-): Promise<number> {
-  const db = await getDb();
+type HubCountQuery = Pick<
+  CatalogueHubQuery<unknown>,
+  "alias" | "entity" | "floor" | "visibilityWhere"
+>;
 
+export function indexableHubCountStatement(query: HubCountQuery) {
   const visibility = query.visibilityWhere ? ` and ${query.visibilityWhere}` : "";
-  const result = await db.execute({
+  return {
     args: [query.floor],
     sql: `select count(*) as n
           from ${query.entity}
           where ${hubRenderableColumn(query.alias)} >= ?${visibility}`,
-  });
+  };
+}
+
+export async function countIndexableHubEntities(query: HubCountQuery): Promise<number> {
+  const db = await getDb();
+  const result = await db.execute(indexableHubCountStatement(query));
 
   return Number(typedRows<{ n: number }>(result.rows)[0]?.n ?? 0);
 }

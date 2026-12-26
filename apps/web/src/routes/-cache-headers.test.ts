@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getDb = vi.hoisted(() =>
-  vi.fn(async () => ({ execute: vi.fn(async () => ({ rows: [] as unknown[] })) })),
+  vi.fn(async () => ({
+    batch: async (statements: unknown[]) => statements.map(() => ({ rows: [] })),
+    execute: async () => ({ rows: [] }),
+  })),
 );
 const getTrackByIdOrLogId = vi.hoisted(() => vi.fn());
 
@@ -9,21 +12,6 @@ vi.mock("../lib/server/db", () => ({
   getDb,
   typedRow: (rows: unknown[]) => rows[0],
   typedRows: (rows: unknown[]) => rows,
-}));
-vi.mock("../lib/server/artists", () => ({
-  ARTIST_INDEX_MIN_FINDINGS: 3,
-  countIndexableArtists: vi.fn(async () => 0),
-  listArtistSitemapRows: vi.fn(async () => []),
-  maxArtistSitemapLastmod: vi.fn(async () => undefined),
-  parseArtistsJson: () => [],
-}));
-vi.mock("../lib/server/galaxies-map", () => ({
-  GALAXY_INDEX_MIN_FINDINGS: 3,
-  countPublicIndexableGalaxies: vi.fn(async () => 0),
-  isGalaxyMapFullyNamed: vi.fn(async () => false),
-  listGalaxySitemapRows: vi.fn(async () => []),
-  listPublicGalaxies: vi.fn(async () => []),
-  maxGalaxySitemapLastmod: vi.fn(async () => undefined),
 }));
 vi.mock("../lib/server/tracks", () => ({
   getMixChainDepth: vi.fn(async () => ({ open: false })),

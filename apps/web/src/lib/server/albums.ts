@@ -431,9 +431,8 @@ export async function listAlbumSitemapRows(
   );
 }
 
-export async function maxAlbumSitemapLastmod(minTracks: number): Promise<string | undefined> {
-  const db = await getDb();
-  const result = await db.execute({
+export function albumSitemapLastmodStatement(minTracks: number) {
+  return {
     args: [minTracks, minTracks],
     sql: `select nullif(max(coalesce(max(findings.added_at), ''), coalesce((
                    select version.changed_at from search_page_versions version
@@ -445,9 +444,7 @@ export async function maxAlbumSitemapLastmod(minTracks: number): Promise<string 
           cross join tracks on tracks.track_id = findings.track_id
           cross join albums on albums.id = tracks.album_id
           where albums.renderable_track_count >= ?`,
-  });
-
-  return typedRows<{ lastmod: string | null }>(result.rows)[0]?.lastmod ?? undefined;
+  };
 }
 
 export type AlbumHubEntry = {

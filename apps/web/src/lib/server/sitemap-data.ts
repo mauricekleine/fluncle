@@ -1,3 +1,4 @@
+import { type InStatement, type ResultSet } from "@libsql/client";
 import { DOCS_PAGES } from "../docs-pages";
 import { formatSector } from "../log-id-shared";
 import { albumCoverAtSize, bestAlbumCoverUrl, mixtapeSetVideoUrl, trackMedia } from "../media";
@@ -23,37 +24,42 @@ import {
 } from "../sitemap";
 import {
   ALBUM_INDEX_MIN_TRACKS,
+  ALBUMS_HUB_QUERY,
+  albumSitemapLastmodStatement,
   albumSitemapWindowStatement,
   countIndexableAlbums,
   listAlbumSitemapRows,
-  maxAlbumSitemapLastmod,
 } from "./albums";
 import {
   ARTIST_INDEX_MIN_FINDINGS,
+  artistSitemapLastmodStatement,
   artistSitemapWindowStatement,
   countIndexableArtists,
+  indexableArtistCountStatement,
   listArtistSitemapRows,
-  maxArtistSitemapLastmod,
   parseArtistsJson,
 } from "./artists";
 import { listedArtistWhere } from "../artist-visibility";
-import { getDb, typedRows } from "./db";
+import { getDb, typedRow, typedRows } from "./db";
 import {
-  countPublicIndexableGalaxies,
   GALAXY_INDEX_MIN_FINDINGS,
+  galaxySitemapLastmodStatement,
+  indexableGalaxyCountStatement,
   listGalaxySitemapRows,
-  maxGalaxySitemapLastmod,
 } from "./galaxies-map";
 import {
   countIndexableLabels,
+  indexableHubCountStatement,
   LABEL_INDEX_MIN_TRACKS,
+  LABELS_HUB_QUERY,
+  labelSitemapLastmodStatement,
   labelSitemapWindowStatement,
   listLabelSitemapRows,
-  maxLabelSitemapLastmod,
 } from "./labels";
 import { purgePathsNow, SITEMAP_CACHE_POLICY } from "./edge-cache";
-import { listTrackSitemapRows, maxTrackSitemapLastmod } from "./track-page";
+import { listTrackSitemapRows, trackSitemapLastmodStatement } from "./track-page";
 import { getMixChainDepth } from "./tracks";
+
 type SitemapWindow = { after?: string; limit: number };
 
 export function sitemapBoundaryStatement(
@@ -325,10 +331,22 @@ function freshest(dates: (string | undefined)[]): string | undefined {
     .at(-1);
 }
 
-async function readLogKindStats(): Promise<SitemapKindStats> {
+const LOGBOOK_STATS = {
+  sql: `select count(*) as n, max(generated_at) as lastmod from logbook_entries`,
+};
+
+function aggregate(result: ResultSet | undefined): SitemapKindStats {
+  if (!result) {
+    throw new Error("Incomplete sitemap aggregate batch");
+  }
+  const row = typedRow<{ lastmod?: string | null; n?: number }>(result.rows);
+  return { count: Number(row?.n ?? 0), lastmod: row?.lastmod ?? undefined };
+}
+
+async function readSitemapSnapshot(indexStatements: InStatement[] = []) {
   const db = await getDb();
-  const [findingResult, mixtapeResult] = await Promise.all([
-    db.execute({
+  const statements = [
+    {
       sql: `select count(*) as n,
                    nullif(max(coalesce(max(max(coalesce(findings.video_squared_at, ''),
                            coalesce(seen.changed_at, findings.updated_at, ''), findings.added_at)), ''),
@@ -342,113 +360,42 @@ async function readLogKindStats(): Promise<SitemapKindStats> {
             from findings cross join tracks on tracks.track_id = findings.track_id
             left join search_page_versions seen on seen.kind = 'log' and seen.subject_id = findings.log_id
             where findings.log_id is not null`,
-    }),
-    db.execute({
+    },
+    {
       sql: `select count(*) as n,
                    max(max(coalesce(set_video_at, ''), coalesce(seen.changed_at, updated_at, ''), added_at)) as lastmod
             from mixtapes
             left join search_page_versions seen on seen.kind = 'log' and seen.subject_id = mixtapes.log_id
             where status = 'published' and log_id is not null and added_at is not null`,
-    }),
-  ]);
-
-  type CountedRow = { lastmod: string | null; n: number };
-  const findings = typedRows<CountedRow>(findingResult.rows)[0];
-  const mixtapes = typedRows<CountedRow>(mixtapeResult.rows)[0];
-
-  return {
-    count: Number(findings?.n ?? 0) + Number(mixtapes?.n ?? 0),
-    lastmod: freshest([findings?.lastmod ?? undefined, mixtapes?.lastmod ?? undefined]),
+    },
+    artistSitemapLastmodStatement(ARTIST_INDEX_MIN_FINDINGS),
+    labelSitemapLastmodStatement(LABEL_INDEX_MIN_TRACKS),
+    albumSitemapLastmodStatement(ALBUM_INDEX_MIN_TRACKS),
+    LOGBOOK_STATS,
+    indexableGalaxyCountStatement(GALAXY_INDEX_MIN_FINDINGS),
+    ...indexStatements,
+  ];
+  const [results, mixDepth] = await Promise.all([db.batch(statements, "read"), getMixChainDepth()]);
+  const [finding, mixtape, artist, label, album, book, galaxy, ...index] = results;
+  const findings = aggregate(finding);
+  const mixtapes = aggregate(mixtape);
+  const logs = {
+    count: findings.count + mixtapes.count,
+    lastmod: freshest([findings.lastmod, mixtapes.lastmod]),
   };
-}
-
-async function readLogbookKindStats(): Promise<SitemapKindStats> {
-  const db = await getDb();
-  const result = await db.execute({
-    sql: `select count(*) as n, max(generated_at) as lastmod from logbook_entries`,
-  });
-  const row = typedRows<{ lastmod: string | null; n: number }>(result.rows)[0];
-
-  return { count: Number(row?.n ?? 0), lastmod: row?.lastmod ?? undefined };
-}
-
-type SitemapAggregates = {
-  albums: SitemapKindStats;
-  artists: SitemapKindStats;
-  galaxyCount: number;
-  galaxyLastmod: string | undefined;
-  trackLastmod: string | undefined;
-  labels: SitemapKindStats;
-  logbook: SitemapKindStats;
-  logs: SitemapKindStats;
-  mixOpen: boolean;
-};
-
-type SitemapPageInputs = Pick<SitemapAggregates, "galaxyCount" | "logbook" | "logs" | "mixOpen"> & {
-  albumLastmod: string | undefined;
-  artistLastmod: string | undefined;
-  labelLastmod: string | undefined;
-};
-
-async function readSitemapPageInputs(): Promise<SitemapPageInputs> {
-  const [logs, artistLastmod, labelLastmod, albumLastmod, logbook, galaxyCount, mixDepth] =
-    await Promise.all([
-      readLogKindStats(),
-      maxArtistSitemapLastmod(ARTIST_INDEX_MIN_FINDINGS),
-      maxLabelSitemapLastmod(LABEL_INDEX_MIN_TRACKS),
-      maxAlbumSitemapLastmod(ALBUM_INDEX_MIN_TRACKS),
-      readLogbookKindStats(),
-      countPublicIndexableGalaxies(GALAXY_INDEX_MIN_FINDINGS),
-      getMixChainDepth(),
-    ]);
-  return {
-    albumLastmod,
-    artistLastmod,
-    galaxyCount,
-    labelLastmod,
-    logbook,
-    logs,
+  const artistLastmod = aggregate(artist).lastmod;
+  const labelLastmod = aggregate(label).lastmod;
+  const albumLastmod = aggregate(album).lastmod;
+  const logbook = aggregate(book);
+  const galaxyCount = aggregate(galaxy).count;
+  const pages: SitemapPages = {
+    galaxiesOpen: galaxyCount > 0,
+    latest: freshest([logs.lastmod, artistLastmod, logbook.lastmod, labelLastmod, albumLastmod]),
+    logbookLatest: logbook.lastmod,
     mixOpen: mixDepth.open,
   };
-}
 
-async function readSitemapAggregates(): Promise<SitemapAggregates> {
-  const [pageInputs, artistCount, labelCount, albumCount, trackLastmod, galaxyLastmod] =
-    await Promise.all([
-      readSitemapPageInputs(),
-      countIndexableArtists(),
-      countIndexableLabels(),
-      countIndexableAlbums(),
-      maxTrackSitemapLastmod(),
-      maxGalaxySitemapLastmod(GALAXY_INDEX_MIN_FINDINGS),
-    ]);
-
-  return {
-    albums: { count: albumCount, lastmod: pageInputs.albumLastmod },
-    artists: { count: artistCount, lastmod: pageInputs.artistLastmod },
-    galaxyCount: pageInputs.galaxyCount,
-    galaxyLastmod,
-    labels: { count: labelCount, lastmod: pageInputs.labelLastmod },
-    logbook: pageInputs.logbook,
-    logs: pageInputs.logs,
-    mixOpen: pageInputs.mixOpen,
-    trackLastmod,
-  };
-}
-
-function sitemapPagesFrom(aggregates: SitemapPageInputs): SitemapPages {
-  return {
-    galaxiesOpen: aggregates.galaxyCount > 0,
-    latest: freshest([
-      aggregates.logs.lastmod,
-      aggregates.artistLastmod,
-      aggregates.logbook.lastmod,
-      aggregates.labelLastmod,
-      aggregates.albumLastmod,
-    ]),
-    logbookLatest: aggregates.logbook.lastmod,
-    mixOpen: aggregates.mixOpen,
-  };
+  return { albumLastmod, artistLastmod, galaxyCount, index, labelLastmod, logbook, logs, pages };
 }
 
 export async function purgeArtistSitemapCachesNow(): Promise<void> {
@@ -464,25 +411,25 @@ export async function purgeArtistSitemapCachesNow(): Promise<void> {
 }
 
 export async function collectSitemapIndexStats(): Promise<SitemapIndexStats> {
-  const aggregates = await readSitemapAggregates();
+  const snapshot = await readSitemapSnapshot([
+    indexableArtistCountStatement(),
+    indexableHubCountStatement(LABELS_HUB_QUERY),
+    indexableHubCountStatement(ALBUMS_HUB_QUERY),
+    trackSitemapLastmodStatement(),
+    galaxySitemapLastmodStatement(GALAXY_INDEX_MIN_FINDINGS),
+  ]);
+  const [artists, labels, albums, tracks, galaxies] = snapshot.index;
 
   return {
-    albums: aggregates.albums,
-    artists: aggregates.artists,
+    albums: { count: aggregate(albums).count, lastmod: snapshot.albumLastmod },
+    artists: { count: aggregate(artists).count, lastmod: snapshot.artistLastmod },
     docs: { count: readDocs().length, lastmod: freshest(readDocs().map((page) => page.lastmod)) },
-    findings: aggregates.logs,
-    galaxies: { count: aggregates.galaxyCount, lastmod: aggregates.galaxyLastmod },
-    labels: aggregates.labels,
-    logbook: aggregates.logbook,
-    pages: sitemapPagesStats(
-      sitemapPagesFrom({
-        ...aggregates,
-        albumLastmod: aggregates.albums.lastmod,
-        artistLastmod: aggregates.artists.lastmod,
-        labelLastmod: aggregates.labels.lastmod,
-      }),
-    ),
-    tracks: { lastmod: aggregates.trackLastmod },
+    findings: snapshot.logs,
+    galaxies: { count: snapshot.galaxyCount, lastmod: aggregate(galaxies).lastmod },
+    labels: { count: aggregate(labels).count, lastmod: snapshot.labelLastmod },
+    logbook: snapshot.logbook,
+    pages: sitemapPagesStats(snapshot.pages),
+    tracks: { lastmod: aggregate(tracks).lastmod },
   };
 }
 
@@ -494,8 +441,10 @@ async function sitemapWindowCount(kind: SitemapSqlWindowedKind): Promise<number>
       return countIndexableArtists();
     case "labels":
       return countIndexableLabels();
-    case "logbook":
-      return (await readLogbookKindStats()).count;
+    case "logbook": {
+      const db = await getDb();
+      return aggregate(await db.execute(LOGBOOK_STATS)).count;
+    }
   }
 }
 
@@ -599,7 +548,7 @@ export async function collectSitemapBag(
     }
 
     case "pages":
-      return { ...EMPTY_SITEMAP_BAGS, pages: sitemapPagesFrom(await readSitemapPageInputs()) };
+      return { ...EMPTY_SITEMAP_BAGS, pages: (await readSitemapSnapshot()).pages };
 
     case "tracks":
       return { ...EMPTY_SITEMAP_BAGS, tracks: await listTrackSitemapRows(page) };

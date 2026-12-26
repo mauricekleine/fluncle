@@ -183,29 +183,16 @@ export async function listPublicGalaxies(): Promise<GalaxyListItem[]> {
   return (await isGalaxyMapFullyNamed()) ? listNamedGalaxies() : [];
 }
 
+export function indexableGalaxyCountStatement(minFindings: number) {
+  return {
+    args: [minFindings],
+    sql: `select count(*) as n from galaxies as galaxy where ${GALAXY_SITEMAP_WHERE}`,
+  };
+}
+
 export async function countPublicIndexableGalaxies(minFindings: number): Promise<number> {
   const db = await getDb();
-  const result = await db.execute({
-    args: [minFindings],
-    sql: `select count(*) as n
-          from galaxies as galaxy
-          where galaxy.name is not null
-            and galaxy.slug is not null
-            and galaxy.retired_at is null
-            and exists (
-              select 1 from galaxies as active
-              where active.retired_at is null
-            )
-            and not exists (
-              select 1 from galaxies as unnamed
-              where unnamed.retired_at is null
-                and (unnamed.name is null or unnamed.slug is null)
-            )
-            and (
-              select count(*) from findings as member indexed by findings_galaxy_id_idx
-              where member.galaxy_id = galaxy.id
-            ) >= ?`,
-  });
+  const result = await db.execute(indexableGalaxyCountStatement(minFindings));
   const row = typedRow<{ n: number }>(result.rows);
 
   return Number(row?.n ?? 0);
@@ -242,15 +229,12 @@ export async function listGalaxySitemapRows(
   return typedRows<{ lastmod: string; slug: string }>(result.rows);
 }
 
-export async function maxGalaxySitemapLastmod(minFindings: number): Promise<string | undefined> {
-  const db = await getDb();
-  const result = await db.execute({
+export function galaxySitemapLastmodStatement(minFindings: number) {
+  return {
     args: [minFindings],
     sql: `select max(${GALAXY_SITEMAP_LASTMOD}) as lastmod
           from galaxies as galaxy where ${GALAXY_SITEMAP_WHERE}`,
-  });
-
-  return typedRow<{ lastmod: string | null }>(result.rows)?.lastmod ?? undefined;
+  };
 }
 
 export async function getPublicGalaxyBySlug(

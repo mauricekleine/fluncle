@@ -585,14 +585,11 @@ export async function listTrackSitemapRows(page: number): Promise<TrackSitemapRo
   }));
 }
 
-export async function maxTrackSitemapLastmod(): Promise<string | undefined> {
-  const db = await getDb();
-  const result = await db.execute({
+export function trackSitemapLastmodStatement() {
+  return {
     sql: `select version.changed_at as lastmod from search_page_versions version
           cross join tracks indexed by sqlite_autoindex_tracks_1 on tracks.track_id = version.subject_id
           where version.kind = 'track' and ${TRACK_SITEMAP_WHERE}
           order by version.changed_at desc limit 1`,
-  });
-
-  return typedRow<{ lastmod: string }>(result.rows)?.lastmod;
+  };
 }

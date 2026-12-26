@@ -382,9 +382,8 @@ export async function listArtistSitemapRows(
   }));
 }
 
-export async function maxArtistSitemapLastmod(minTracks: number): Promise<string | undefined> {
-  const db = await getDb();
-  const result = await db.execute({
+export function artistSitemapLastmodStatement(minTracks: number) {
+  return {
     args: [minTracks, minTracks],
     sql: `select nullif(max(coalesce(max(findings.added_at), ''), coalesce((
                    select version.changed_at from search_page_versions version
@@ -397,9 +396,7 @@ export async function maxArtistSitemapLastmod(minTracks: number): Promise<string
           cross join track_artists ta on ta.track_id = tracks.track_id
           cross join artists a on a.id = ta.artist_id
           where a.renderable_track_count >= ? and ${listedArtistWhere("a")}`,
-  });
-
-  return typedRows<{ lastmod: string | null }>(result.rows)[0]?.lastmod ?? undefined;
+  };
 }
 
 export type ArtistHubEntry = {
@@ -442,14 +439,18 @@ export const ARTISTS_HUB_QUERY: CatalogueHubQuery<ArtistHubEntry> = {
   visibilityWhere: listedArtistWhere("a"),
 };
 
-export async function countIndexableArtists(): Promise<number> {
-  const db = await getDb();
-  const result = await db.execute({
+export function indexableArtistCountStatement() {
+  return {
     args: [ARTISTS_HUB_QUERY.floor, ARTISTS_HUB_QUERY.floor],
     sql: `select (select count(*) from artists where renderable_track_count >= ?)
                - (select count(*) from artists
                   where slug in (${unlistedArtistSlugsSql()}) and renderable_track_count >= ?) as n`,
-  });
+  };
+}
+
+export async function countIndexableArtists(): Promise<number> {
+  const db = await getDb();
+  const result = await db.execute(indexableArtistCountStatement());
 
   return Number(typedRow<{ n: number }>(result.rows)?.n ?? 0);
 }

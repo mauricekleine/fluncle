@@ -321,7 +321,48 @@ afterEach(() => {
   db.close();
 });
 
+function observeStatements() {
+  const execute = vi.spyOn(db, "execute");
+  const batch = vi.spyOn(db, "batch");
+  return () => [
+    ...execute.mock.calls.map(([input]) => input as InStatement),
+    ...batch.mock.calls.flatMap(([inputs]) =>
+      inputs.map((input) => (Array.isArray(input) ? { args: input[1], sql: input[0] } : input)),
+    ),
+  ];
+}
+
 describe("the sitemap index reads aggregates that match the rows", () => {
+  it("uses one read batch plus only the cold key histogram reads", async () => {
+    await db.execute("update albums set renderable_track_count = 3");
+    await db.execute(`insert into search_page_versions (kind, subject_id, fingerprint, changed_at)
+      values ('album', 'wormhole', 'album', '2026-09-01'),
+             ('label', 'medschool', 'label', '2026-09-02')`);
+    const execute = vi.spyOn(db, "execute");
+    const batch = vi.spyOn(db, "batch");
+    const cold = await collectSitemapIndexStats();
+
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(batch).toHaveBeenCalledExactlyOnceWith(expect.any(Array), "read");
+    execute.mockClear();
+    batch.mockClear();
+
+    const warm = await collectSitemapIndexStats();
+    expect(execute).not.toHaveBeenCalled();
+    expect(batch).toHaveBeenCalledExactlyOnceWith(expect.any(Array), "read");
+    expect(warm).toEqual(cold);
+    expect(warm).toEqual(sitemapIndexStatsFromBags(await readAllBags()));
+  });
+
+  it("rejects failed or incomplete batches and recovers on the next read", async () => {
+    vi.spyOn(db, "batch").mockRejectedValueOnce(new Error("dropped")).mockResolvedValueOnce([]);
+    await expect(collectSitemapIndexStats()).rejects.toThrow("dropped");
+    await expect(collectSitemapIndexStats()).rejects.toThrow("Incomplete sitemap");
+    expect(await collectSitemapIndexStats()).toEqual(
+      sitemapIndexStatsFromBags(await readAllBags()),
+    );
+  });
+
   it("counts and dates every child exactly as the full bags do", async () => {
     const [stats, bags] = await Promise.all([collectSitemapIndexStats(), readAllBags()]);
 
@@ -362,7 +403,7 @@ describe("the sitemap index reads aggregates that match the rows", () => {
   });
 
   it("counts sitemap galaxies through the scalar index-backed reader", async () => {
-    const execute = vi.spyOn(db, "execute");
+    const statementsRead = observeStatements();
 
     const [stats, bag] = await Promise.all([
       collectSitemapIndexStats(),
@@ -374,14 +415,12 @@ describe("the sitemap index reads aggregates that match the rows", () => {
       { lastmod: "2026-07-01T00:00:00.000Z", slug: "the-liquid-deep" },
     ]);
 
-    const statement = execute.mock.calls
-      .map(([input]) => input as InStatement)
-      .find(
-        (input) =>
-          typeof input !== "string" &&
-          input.sql.includes("from galaxies as galaxy") &&
-          input.sql.includes("findings_galaxy_id_idx"),
-      );
+    const statement = statementsRead().find(
+      (input) =>
+        typeof input !== "string" &&
+        input.sql.includes("select count(*) as n from galaxies as galaxy") &&
+        input.sql.includes("findings_galaxy_id_idx"),
+    );
 
     if (statement === undefined || typeof statement === "string") {
       throw new Error("sitemap index did not issue its scalar galaxy count");
@@ -506,16 +545,13 @@ describe("observed page versions date the published sitemap set", () => {
   });
 
   it("seeks the newest submitted observed version through the kind date index", async () => {
-    const execute = vi.spyOn(db, "execute");
+    const statementsRead = observeStatements();
 
     await collectSitemapIndexStats();
-    const statements = execute.mock.calls
-      .map(([input]) => input as InStatement)
-      .filter(
-        (input): input is Exclude<InStatement, string> =>
-          typeof input !== "string" &&
-          input.sql.includes("order by version.changed_at desc limit 1"),
-      );
+    const statements = statementsRead().filter(
+      (input): input is Exclude<InStatement, string> =>
+        typeof input !== "string" && input.sql.includes("order by version.changed_at desc limit 1"),
+    );
 
     expect(statements).toHaveLength(5);
 
@@ -797,12 +833,12 @@ describe("a child sitemap fetches only its own bag", () => {
   });
 
   it("does not count catalogue tracks or entities for the static pages child", async () => {
-    const execute = vi.spyOn(db, "execute");
+    const statementsRead = observeStatements();
     const sqlText = (statement: InStatement) =>
       typeof statement === "string" ? statement : statement.sql;
     const catalogueCounts = () =>
-      execute.mock.calls
-        .map(([statement]) => sqlText(statement))
+      statementsRead()
+        .map(sqlText)
         .filter((sql) =>
           /select count\(\*\)(?: as (?:total|n))?\s+from (?:tracks|artists|labels|albums)(?:\s|$)/i.test(
             sql,
@@ -813,7 +849,6 @@ describe("a child sitemap fetches only its own bag", () => {
     expect(pages.latest).toBe("2026-07-14T09:00:00.000Z");
     expect(catalogueCounts()).toEqual([]);
 
-    execute.mockClear();
     const stats = await collectSitemapIndexStats();
     expect(catalogueCounts()).toHaveLength(3);
     expect(stats.pages.lastmod).toBe(pages.latest);
