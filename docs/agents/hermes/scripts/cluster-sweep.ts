@@ -206,7 +206,34 @@ export function cosineSilhouette(
     return { overall: null, perCluster };
   }
 
-  const meanDistance = (from: Finding, to: Finding[], excludeSelf: boolean): number => {
+  const sumEmbeddings = (members: Finding[]): Vector | null => {
+    if (members.length <= 2) {
+      return null;
+    }
+
+    const sum = Array.from({ length: members[0]?.embedding.length ?? 0 }, () => 0);
+    const trackIds = new Set<string>();
+
+    for (const { embedding, trackId } of members) {
+      if (embedding.length !== sum.length || trackIds.has(trackId)) {
+        return null;
+      }
+
+      trackIds.add(trackId);
+      for (let i = 0; i < sum.length; i += 1) {
+        sum[i] = (sum[i] ?? 0) + (embedding[i] ?? 0);
+      }
+    }
+
+    return sum;
+  };
+
+  const clusters = nonEmpty.map((id) => {
+    const members = byCluster.get(id) ?? [];
+    return { id, members, vectorSum: sumEmbeddings(members) };
+  });
+
+  const pairwiseDistance = (from: Finding, to: Finding[], excludeSelf: boolean): number => {
     let sum = 0;
     let count = 0;
 
@@ -222,23 +249,40 @@ export function cosineSilhouette(
     return count === 0 ? 0 : sum / count;
   };
 
+  const meanDistance = (
+    from: Finding,
+    to: (typeof clusters)[number],
+    excludeSelf: boolean,
+  ): number => {
+    if (to.vectorSum) {
+      const self = excludeSelf ? dot(from.embedding, from.embedding) : 0;
+      const peers = to.members.length - (excludeSelf ? 1 : 0);
+      const distance = 1 - (dot(from.embedding, to.vectorSum) - self) / peers;
+      const cancellationThreshold = 1e-3;
+      if (distance > cancellationThreshold) {
+        return distance;
+      }
+    }
+
+    return pairwiseDistance(from, to.members, excludeSelf);
+  };
+
   let overallSum = 0;
   let overallCount = 0;
 
-  for (const id of nonEmpty) {
-    const own = byCluster.get(id) ?? [];
+  for (const own of clusters) {
     let clusterSum = 0;
 
-    for (const point of own) {
+    for (const point of own.members) {
       const a = meanDistance(point, own, true);
       let b = Number.POSITIVE_INFINITY;
 
-      for (const otherId of nonEmpty) {
-        if (otherId === id) {
+      for (const other of clusters) {
+        if (other.id === own.id) {
           continue;
         }
 
-        b = Math.min(b, meanDistance(point, byCluster.get(otherId) ?? [], false));
+        b = Math.min(b, meanDistance(point, other, false));
       }
 
       const denom = Math.max(a, b);
@@ -248,7 +292,7 @@ export function cosineSilhouette(
       overallCount += 1;
     }
 
-    perCluster.set(id, own.length === 0 ? null : clusterSum / own.length);
+    perCluster.set(own.id, clusterSum / own.members.length);
   }
 
   for (const id of galaxyIds) {

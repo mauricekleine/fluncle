@@ -160,6 +160,14 @@ describe("the fixed-point invariant", () => {
 });
 
 describe("cosineSilhouette (report-only evidence)", () => {
+  function score(groups: Record<string, number[][]>) {
+    const findings = Object.entries(groups).flatMap(([id, vectors]) =>
+      vectors.map((embedding, i) => ({ embedding, galaxyId: id, trackId: `${id}-${i}` })),
+    );
+    const assigned = new Map(findings.map(({ trackId, galaxyId }) => [trackId, galaxyId]));
+    return cosineSilhouette(findings, assigned, Object.keys(groups));
+  }
+
   test("well-separated clusters score high; each cluster gets a number", () => {
     const assignedById = new Map(
       assignFindings(corpus, [A, B]).map((a) => [a.trackId, a.galaxyId]),
@@ -176,6 +184,58 @@ describe("cosineSilhouette (report-only evidence)", () => {
     const { overall, perCluster } = cosineSilhouette(corpus, assignedById, ["gal_a", "gal_b"]);
     expect(overall).toBeNull();
     expect(perCluster.get("gal_a")).toBeNull();
+    expect(perCluster.get("gal_b")).toBeNull();
+  });
+
+  test("uses each point's nearest other cluster and weights the overall score by membership", () => {
+    const { overall, perCluster } = score({
+      a: [
+        [1, 0],
+        [1, 0],
+        [1, 0],
+        [0, 0],
+        [-1, 0],
+      ],
+      b: [[-1, 0]],
+      c: [[0, 1]],
+      empty: [],
+    });
+    expect(perCluster.get("a")).toBeCloseTo(-1 / 20, 12);
+    expect(perCluster.get("b")).toBe(1);
+    expect(perCluster.get("c")).toBe(1);
+    expect(perCluster.get("empty")).toBeNull();
+    expect(overall).toBe(0.25);
+  });
+
+  test("mismatched dimensions contribute distance one, including within a cluster", () => {
+    const { overall, perCluster } = score({ a: [[1, 0], [1, 0], [1]], b: [[1]] });
+    expect(perCluster.get("a")).toBe(0);
+    expect(overall).toBe(0.25);
+  });
+
+  test("excludes every occurrence of the same track from its peer distances", () => {
+    const findings = [
+      { embedding: [1, 0], galaxyId: "a", trackId: "repeat" },
+      { embedding: [0, 1], galaxyId: "a", trackId: "repeat" },
+      { embedding: [1, 0], galaxyId: "a", trackId: "peer" },
+      { embedding: [0, 1], galaxyId: "b", trackId: "other" },
+    ];
+    const assigned = new Map(findings.map(({ trackId, galaxyId }) => [trackId, galaxyId]));
+    const { overall, perCluster } = cosineSilhouette(findings, assigned, ["a", "b"]);
+    expect(perCluster.get("a")).toBeCloseTo(1 / 6, 12);
+    expect(overall).toBe(0.375);
+  });
+
+  test("identical and nearly identical unit vectors retain their pairwise scores", () => {
+    const x = unit(1, 1);
+    const y = unit(1, 1 + 1e-7);
+    const a = [x, x, x];
+    expect(score({ a, b: [x, x, x, x] }).overall).toBe(0);
+
+    const { perCluster } = score({ a, b: [y, y, y, y] });
+    const between = 1 - dot(x, y);
+    expect(perCluster.get("a")).toBeCloseTo(1 - (1 - dot(x, x)) / between, 12);
+    expect(perCluster.get("b")).toBeCloseTo(1 - (1 - dot(y, y)) / between, 12);
   });
 });
 
