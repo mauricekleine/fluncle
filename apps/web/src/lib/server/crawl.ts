@@ -1007,17 +1007,21 @@ async function planCrawlNode(
   node: FrontierRow,
   maxHop: number,
   client?: Pick<Client, "execute">,
-  globallyBlocked?: ReadonlySet<string>,
+  batch?: { disabledTerminal: ReadonlySet<string>; globallyBlocked: ReadonlySet<string> },
 ): Promise<CrawlProviderPlan> {
   const isGloballyBlocked = () =>
-    globallyBlocked
-      ? Promise.resolve(globallyBlocked.has(node.id))
+    batch
+      ? Promise.resolve(batch.globallyBlocked.has(node.id))
       : globallyBlockedFrontierNode(node, client);
+  const isDisabledTerminal = () =>
+    batch
+      ? Promise.resolve(batch.disabledTerminal.has(node.id))
+      : disabledTerminalRelease(node, client);
   if (node.kind === "release") {
     if (node.hop > 0 && (await isGloballyBlocked())) {
       return { kind: "skip-global-block" };
     }
-    if (node.hop === 2 && maxHop <= 2 && (await disabledTerminalRelease(node, client))) {
+    if (isTerminalRelease(node, maxHop) && (await isDisabledTerminal())) {
       return { kind: "skip-disabled" };
     }
     return { kind: "release" };
@@ -1179,6 +1183,15 @@ async function rearmNoLongerBlockedFrontier(client?: CrawlDbClient): Promise<num
   return results.reduce((count, group) => count + (group[0]?.rowsAffected ?? 0), 0);
 }
 
+function isTerminalRelease(node: FrontierRow, maxHop: number): boolean {
+  return node.kind === "release" && node.hop === 2 && maxHop <= 2;
+}
+
+const DISABLED_WITHOUT_ALLOW_SQL = `label.seed_state = 'disabled'
+  and not exists (select 1 from artist_rules as rule
+    where rule.verdict = 'allow'
+      and (rule.label_id = label.id or rule.label_id is null))`;
+
 async function disabledTerminalRelease(
   node: FrontierRow,
   client?: Pick<Client, "execute">,
@@ -1190,13 +1203,35 @@ async function disabledTerminalRelease(
   const result = await db.execute({
     args: [node.release_label_slug],
     sql: `select 1 from labels as label
-          where label.slug = ? and label.seed_state = 'disabled'
-            and not exists (select 1 from artist_rules as rule
-              where rule.verdict = 'allow'
-                and (rule.label_id = label.id or rule.label_id is null))
-          limit 1`,
+          where label.slug = ? and ${DISABLED_WITHOUT_ALLOW_SQL} limit 1`,
   });
   return result.rows.length > 0;
+}
+
+async function disabledTerminalReleaseIds(
+  nodes: readonly FrontierRow[],
+  maxHop: number,
+  client: Pick<Client, "execute">,
+): Promise<Set<string>> {
+  const releases = nodes.flatMap((node) =>
+    isTerminalRelease(node, maxHop) && node.release_label_slug
+      ? [{ id: node.id, slug: node.release_label_slug }]
+      : [],
+  );
+  if (releases.length === 0) {
+    return new Set();
+  }
+  const slugs = [...new Set(releases.map((release) => release.slug))];
+  const result = await client.execute({
+    args: slugs,
+    sql: `select label.slug from labels as label
+          where label.slug in (${slugs.map(() => "?").join(", ")})
+            and ${DISABLED_WITHOUT_ALLOW_SQL}`,
+  });
+  const disabled = new Set(typedRows<{ slug: string }>(result.rows).map((row) => row.slug));
+  return new Set(
+    releases.filter((release) => disabled.has(release.slug)).map((release) => release.id),
+  );
 }
 
 async function fetchCrawlProvider(
@@ -2581,10 +2616,13 @@ export async function prepareCrawlPhase({
   }
 
   const hopLimit = Math.max(0, Math.min(maxHop, MAX_HOP_CEILING));
-  const globallyBlocked = await globallyBlockedFrontierNodeIds(claimed.rows, db);
+  const batch = {
+    disabledTerminal: await disabledTerminalReleaseIds(claimed.rows, hopLimit, db),
+    globallyBlocked: await globallyBlockedFrontierNodeIds(claimed.rows, db),
+  };
   const items: CrawlPhasePrepareResult["items"] = [];
   for (const claimedNode of claimed.rows) {
-    const plan = await planCrawlNode(claimedNode, hopLimit, db, globallyBlocked);
+    const plan = await planCrawlNode(claimedNode, hopLimit, db, batch);
     items.push({
       fetchPlan: crawlFetchPlan(plan, claimedNode),
       nodeId: claimedNode.id,
