@@ -13,7 +13,7 @@ bun run --cwd apps/cli build:vps
 For ARM64 Linux:
 
 ```bash
-bun build ./apps/cli/src/cli.ts --compile --target=bun-linux-arm64 --outfile ./apps/cli/dist/fluncle
+bun run --cwd apps/cli build:release:linux-arm64
 ```
 
 ## Copy
@@ -21,7 +21,12 @@ bun build ./apps/cli/src/cli.ts --compile --target=bun-linux-arm64 --outfile ./a
 Replace `<host>` with the SSH target:
 
 ```bash
+# x64 Linux
 scp ./apps/cli/dist/fluncle ./fluncle.env <host>:/tmp/
+
+# ARM64 Linux (rename to /tmp/fluncle so the install step matches)
+scp ./apps/cli/dist/fluncle-linux-arm64 <host>:/tmp/fluncle
+scp ./fluncle.env <host>:/tmp/
 ```
 
 ## Install On Server

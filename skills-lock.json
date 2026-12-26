@@ -107,17 +107,11 @@
       "source": "./packages/skills/fluncle-video",
       "sourceType": "local"
     },
-    "improve": {
-      "computedHash": "9e8fe9ea4f9a0e4155801d1624e38ca23798467bb88b447efaa5120f7b1fe802",
-      "skillPath": "skills/improve/SKILL.md",
-      "source": "shadcn/improve",
-      "sourceType": "github"
-    },
-    "react-doctor": {
-      "computedHash": "8b0808b3429bb51f4d7616ef43fab5d5ee878ed971430187cdbc9b7561a79a67",
-      "ref": "80e89c5ff563c88a2cc720afabf924062c103382",
-      "skillPath": "skills/react-doctor/SKILL.md",
-      "source": "millionco/react-doctor",
+    "mk-improve": {
+      "commit": "ba89ee53d23df79ac2d5036c0c3e5be1208bb50d",
+      "computedHash": "8c5419f47f346a2c43ea431a6fe4047fa9c3cc174398f85d4ad3d8f7ed7d7cb7",
+      "skillPath": "skills/mk-improve/SKILL.md",
+      "source": "mauricekleine/skills",
       "sourceType": "github"
     },
     "resend": {
@@ -143,12 +137,6 @@
       "computedHash": "f8f4c26dd49551b1459694580b2a16d157b5d7edb8b0a8779282ee71ed93080d",
       "skillPath": "skills/turso-cloud/SKILL.md",
       "source": "tursodatabase/agent-skills",
-      "sourceType": "github"
-    },
-    "vercel-react-best-practices": {
-      "computedHash": "7991ed4fbecdac23f47c1a40c243e00a212a9e7f3604db93959b3ae11dffe299",
-      "skillPath": "skills/react-best-practices/SKILL.md",
-      "source": "vercel-labs/agent-skills",
       "sourceType": "github"
     },
     "web-design-guidelines": {

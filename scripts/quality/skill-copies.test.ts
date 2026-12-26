@@ -43,7 +43,7 @@ test("identical copies pass, ignoring caches and upstream skills", () => {
   expect(findSkillCopyDrift(root)).toEqual([]);
 });
 
-test("an edit to either copy alone fails and names the file and the reinstall", () => {
+test("an edit to either copy alone fails and names the file and the symlink command", () => {
   const root = fixture({
     "fluncle-x": { source: "./packages/skills/fluncle-x", sourceType: "local" },
   });
@@ -68,7 +68,7 @@ test("an edit to either copy alone fails and names the file and the reinstall", 
     "fluncle-x: SKILL.md differs",
   ]);
   expect(output).toContain(
-    "bunx skills@latest add ./packages/skills/fluncle-x --skill fluncle-x --agent claude-code codex opencode --yes",
+    "rm -rf .agents/skills/fluncle-x && ln -s ../../packages/skills/fluncle-x .agents/skills/fluncle-x",
   );
 });
 

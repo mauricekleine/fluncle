@@ -4,7 +4,7 @@ Concise rules for working in Fluncle. User instructions override this file; nest
 
 ## Operating Posture
 
-Fluncle operates at small-team, experimental stakes. Move fast on reversible product, UI, and media bets; slow down and verify thoroughly on irreversible migrations, auth, admin boundaries, published artifacts, and public-repo secrecy. Search before building, fix root causes, verify the complete outcome, and leave every file or boundary you touch cleaner than you found it; fix problems you notice instead of labeling them pre-existing. Default unresolved in-scope choices inside a PR and log them in the PR body's assumption ledger (choice, alternative, commit to revert). Write canonical docs in present tense and plain, direct language with zero em dashes, reconciling or deleting competing rules before adding new ones.
+Fluncle operates at small-team, experimental stakes. Move fast on reversible product, UI, and media bets; slow down and verify thoroughly on irreversible migrations, auth, admin boundaries, published artifacts, and public-repo secrecy. Search before building, fix root causes, verify the complete outcome, and leave every file or boundary you touch cleaner than you found it. Fix small problems in files already in scope; report out-of-scope findings rather than widening the PR (exempt read-only reviews). Default unresolved in-scope choices inside a PR and log them in the PR body's assumption ledger (choice, alternative, commit to revert). Write canonical docs in present tense and plain, direct language with zero em dashes, reconciling or deleting competing rules before adding new ones.
 
 Apply these design checks silently (never name them in prose, code, or reviews):
 
