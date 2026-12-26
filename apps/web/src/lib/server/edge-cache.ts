@@ -52,6 +52,8 @@ export const SWR_SECONDS = 3_600;
 
 export const STALE_IF_ERROR_SECONDS = 86_400;
 
+export const REFRESH_CLAIM_SECONDS = 30;
+
 export const PAGE_CACHE_POLICY = policy(
   FRESH_SECONDS,
   SWR_SECONDS,
@@ -344,7 +346,11 @@ export async function withEdgeCache(
         "edge-cache.refresh-failed",
         Effect.tryPromise({
           catch: (cause) => new EdgeCacheFailed({ cause }),
-          try: () => refresh(cache, cacheKey, render, cachePolicy),
+          try: async () => {
+            if (await claimRefresh(cache, cacheKey)) {
+              await refresh(cache, cacheKey, render, cachePolicy);
+            }
+          },
         }),
       ),
     );
@@ -413,6 +419,25 @@ async function renderOrServeStale(
   } catch {}
 
   return { response: tagHit(hit, "stale-if-error", cachePolicy), servedStale: true };
+}
+
+async function claimRefresh(cache: Cache, cacheKey: Request): Promise<boolean> {
+  const url = new URL(cacheKey.url);
+  url.searchParams.set("refreshing", "1");
+  const claim = new Request(url, { method: "GET" });
+
+  if (await cache.match(claim)) {
+    return false;
+  }
+
+  await cache.put(
+    claim,
+    new Response("", {
+      headers: { "Cache-Control": `public, s-maxage=${REFRESH_CLAIM_SECONDS}` },
+    }),
+  );
+
+  return true;
 }
 
 async function refresh(
