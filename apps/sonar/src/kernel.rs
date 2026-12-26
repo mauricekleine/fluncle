@@ -5,15 +5,16 @@
 //! fold (a single probe is just that one dot). This is the multi-probe min-fold
 //! from `docs/the-ear.md`: it is NEVER a centroid/average of the probes. Each
 //! rayon worker maintains its own bounded top-K heap; the heaps are merged at the
-//! end. The `dot` over 1024 contiguous f32s is a tight loop the compiler
-//! autovectorizes to SIMD at opt-level 3.
+//! end.
 
 use std::cmp::Ordering;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::sync::OnceLock;
 
 use rayon::prelude::*;
 
+use crate::decode::DIM;
 use crate::index::Index;
 
 /// Cosine similarity of two already-normalized vectors == their dot product.
@@ -124,18 +125,94 @@ where
     if top_k == 0 || probes.is_empty() || index.is_empty() {
         return Vec::new();
     }
+    if (2..=32).contains(&probes.len()) && probes.iter().all(|p| p.len() == DIM) {
+        return match probes.len() {
+            2..=8 => scan_packed::<8, 4>(index, probes, top_k, keep),
+            9..=12 => scan_packed::<12, 3>(index, probes, top_k, keep),
+            13..=16 => scan_packed::<16, 2>(index, probes, top_k, keep),
+            _ => scan_packed::<32, 2>(index, probes, top_k, keep),
+        };
+    }
+    scan_batches::<1>(index, top_k, keep, |acc, [i], _| {
+        acc.push(i, max_over_probes(probes, index.vector_at(i)));
+    })
+}
+
+fn scan_packed<const W: usize, const BATCH: usize>(
+    index: &Index,
+    probes: &[Vec<f32>],
+    top_k: usize,
+    keep: impl Fn(usize) -> bool + Sync,
+) -> Vec<(usize, f32)> {
+    let packed = OnceLock::new();
+    let pack = || {
+        (0..DIM)
+            .map(|d| std::array::from_fn(|i| probes[i.min(probes.len() - 1)][d]))
+            .collect::<Vec<[f32; W]>>()
+    };
+    scan_batches::<BATCH>(index, top_k, keep, |acc, mut indices, count| {
+        if count < BATCH {
+            if packed.get().is_none() {
+                for &i in &indices[..count] {
+                    acc.push(i, max_over_probes(probes, index.vector_at(i)));
+                }
+                return;
+            }
+            let last = indices[count - 1];
+            indices[count..].fill(last);
+        }
+        let rows = packed.get_or_init(pack);
+        let mut sums = [[0.0; W]; BATCH];
+        let vectors: [&[f32; DIM]; BATCH] = indices.map(|i| {
+            index
+                .vector_at(i)
+                .try_into()
+                .expect("fixed-width index vector")
+        });
+        for (d, row) in rows.iter().enumerate().take(DIM) {
+            for i in 0..BATCH {
+                for j in 0..W {
+                    sums[i][j] += row[j] * vectors[i][d];
+                }
+            }
+        }
+        for (i, total) in indices.into_iter().zip(sums).take(count) {
+            let score = total
+                .into_iter()
+                .fold(f32::NEG_INFINITY, |best, v| if v > best { v } else { best });
+            acc.push(i, score);
+        }
+    })
+}
+
+fn scan_batches<const BATCH: usize>(
+    index: &Index,
+    top_k: usize,
+    keep: impl Fn(usize) -> bool + Sync,
+    score: impl Fn(&mut BoundedTopK, [usize; BATCH], usize) + Sync,
+) -> Vec<(usize, f32)> {
     (0..index.len())
         .into_par_iter()
         .fold(
-            || BoundedTopK::new(top_k),
-            |mut acc, i| {
+            || (BoundedTopK::new(top_k), [0; BATCH], 0),
+            |(mut acc, mut pending, mut len), i| {
                 if keep(i) {
-                    let score = max_over_probes(probes, index.vector_at(i));
-                    acc.push(i, score);
+                    pending[len] = i;
+                    len += 1;
+                    if len == BATCH {
+                        score(&mut acc, pending, len);
+                        len = 0;
+                    }
                 }
-                acc
+                (acc, pending, len)
             },
         )
+        .map(|(mut acc, pending, len)| {
+            if len > 0 {
+                score(&mut acc, pending, len);
+            }
+            acc
+        })
         .reduce(
             || BoundedTopK::new(top_k),
             |mut a, b| {
@@ -204,6 +281,89 @@ mod tests {
         // strictly lower — proving we take the max over probes, not the centroid.
         assert!((centroid_score - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-5);
         assert!(nearest_score > centroid_score);
+    }
+
+    #[test]
+    fn every_probe_count_matches_scalar_scores_and_filtered_top_k_bit_for_bit() {
+        let mut seed = 42_u32;
+        let mut vector = || {
+            (0..DIM)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (seed as i32 as f32) / i32::MAX as f32
+                })
+                .collect::<Vec<_>>()
+        };
+        let index = Index::from_entries(
+            (0..79)
+                .map(|i| crate::index::Entry {
+                    id: i.to_string(),
+                    vector: vector(),
+                    meta: None,
+                })
+                .collect(),
+        );
+        let mut probes: Vec<_> = (0..33).map(|_| vector()).collect();
+        let keep = |i: usize| i % 3 != 1;
+        let check = |probes: &[Vec<f32>], k: usize| {
+            let mut expected = (0..index.len())
+                .filter(|&i| keep(i))
+                .map(|i| (i, max_over_probes(probes, index.vector_at(i))))
+                .collect::<Vec<_>>();
+            expected.sort_by(|a, b| b.1.total_cmp(&a.1));
+            expected.truncate(k);
+            let actual = scan(&index, probes, k, keep);
+            assert_eq!(actual.len(), expected.len());
+            for ((i, score), (want, reference)) in actual.into_iter().zip(expected) {
+                assert_eq!(
+                    (i, score.to_bits()),
+                    (want, reference.to_bits()),
+                    "{} probes",
+                    probes.len()
+                );
+            }
+        };
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap()
+            .install(|| {
+                for n in 1..=probes.len() {
+                    check(&probes[..n], if n % 2 == 0 { 17 } else { index.len() });
+                }
+                probes[1].truncate(7);
+                probes[2].push(91.0);
+                check(&probes[..4], index.len());
+            });
+    }
+
+    #[test]
+    fn padding_preserves_negative_scores_zeros_and_cutoff_ties() {
+        let index = Index::from_entries(
+            (0..39)
+                .map(|i| crate::index::Entry {
+                    id: i.to_string(),
+                    vector: padded(&[if i % 7 == 0 { 0.0 } else { -1.0 }]),
+                    meta: None,
+                })
+                .collect(),
+        );
+        let probe = padded(&[1.0]);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap()
+            .install(|| {
+                let expected = scan(&index, std::slice::from_ref(&probe), 11, |_| true);
+                assert_eq!(expected[0].1.to_bits(), 0.0f32.to_bits());
+                assert_eq!(expected[10].1, -1.0);
+                for n in [2, 9, 13, 17, 25] {
+                    let mut probes = vec![probe.clone(); n];
+                    probes[0][0] = f32::NAN;
+                    assert_eq!(scan(&index, &probes, 11, |_| true), expected);
+                }
+                assert!(scan(&index, &[probe.clone(), probe], 11, |_| false).is_empty());
+            });
     }
 
     #[test]

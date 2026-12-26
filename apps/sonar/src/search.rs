@@ -80,11 +80,6 @@ pub struct SearchRequest {
 /// (1000 × 16 bytes × workers).
 pub const MAX_TOP_K: usize = 1000;
 
-/// The probe-count ceiling. WHY: every probe is another full pass of dot products over
-/// the whole candidate set inside `max_over_probes`, so probe count is a direct
-/// multiplier on CPU for one request (the same amplification the `union all` CTE trap
-/// caused on the Turso side).
-///
 /// SIZING: the widest legitimate call is the `/recommendations` multi-probe scan at
 /// `MAX_REC_SEEDS` = 12 probes (recommendations.ts; docs/vector-serving.md's 12-probe
 /// shape); every other surface sends exactly 1. 32 is ~2.7× the real ceiling.
@@ -757,6 +752,49 @@ mod tests {
         // /artists?like= sends no filter at all — the `None` filter, still valid.
         let empty: Filter = serde_json::from_str("{}").unwrap();
         assert_eq!(empty.key_in, None);
+    }
+
+    #[test]
+    fn concurrent_filtered_searches_keep_their_own_probes_after_a_bad_request() {
+        let index = Index::from_entries(
+            (0..513)
+                .map(|i| {
+                    track(
+                        &i.to_string(),
+                        padded(&[i as f32, 513.0 - i as f32]),
+                        TrackMeta {
+                            certified: i % 2 == 0,
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect(),
+        );
+        let query = |probe: Vec<f32>, n| {
+            let mut r = req(vec![probe; n], 3);
+            r.filter = Some(Filter {
+                certified: Some(true),
+                ..Default::default()
+            });
+            r.exclude_ids = Some(vec!["0".into(), "512".into()]);
+            r
+        };
+        let x = query(padded(&[1.0, 0.0]), 12);
+        let y = query(padded(&[0.0, 1.0]), MAX_PROBES);
+        let mut invalid = x.clone();
+        invalid.probes[7].pop();
+        assert!(search(&index, &invalid).matches.is_empty());
+        assert!(search(&Index::empty(), &y).matches.is_empty());
+        let ids = |r: &SearchRequest| {
+            search(&index, r)
+                .matches
+                .into_iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>()
+        };
+        let (left, right) = rayon::join(|| ids(&x), || ids(&y));
+        assert_eq!(left, ["510", "508", "506"]);
+        assert_eq!(right, ["2", "4", "6"]);
     }
 
     #[test]
