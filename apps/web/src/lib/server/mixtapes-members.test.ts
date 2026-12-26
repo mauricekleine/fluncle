@@ -140,7 +140,13 @@ describe("listMixtapeMembershipsForTracks", () => {
 
   it("keys memberships by trackId, carrying status, logId, and title", async () => {
     await seedMixtape(db, { id: "mix-1", logId: "019.F.1A", sequenceNumber: 1, title: "Tape #1" });
-    await seedMixtape(db, { id: "mix-2", logId: "020.F.1B", sequenceNumber: 2, title: "" });
+    await seedMixtape(db, {
+      id: "mix-2",
+      logId: "020.F.1B",
+      sequenceNumber: 2,
+      status: "distributing",
+      title: "",
+    });
     await db.execute(`insert into mixtape_tracks (mixtape_id, track_id, position) values
       ('mix-1','a',1), ('mix-2','a',1), ('mix-2','b',2)`);
 
@@ -148,10 +154,10 @@ describe("listMixtapeMembershipsForTracks", () => {
 
     expect(result.a).toEqual([
       { logId: "019.F.1A", mixtapeId: "mix-1", status: "published", title: "Tape #1" },
-      { logId: "020.F.1B", mixtapeId: "mix-2", status: "published", title: "" },
+      { logId: "020.F.1B", mixtapeId: "mix-2", status: "distributing", title: "" },
     ]);
     expect(result.b).toEqual([
-      { logId: "020.F.1B", mixtapeId: "mix-2", status: "published", title: "" },
+      { logId: "020.F.1B", mixtapeId: "mix-2", status: "distributing", title: "" },
     ]);
   });
 });
