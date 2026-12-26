@@ -4,17 +4,20 @@ import { useState } from "react";
 import { type MixArtist } from "@fluncle/contracts";
 import { Button } from "@fluncle/ui/components/button";
 import { Input } from "@fluncle/ui/components/input";
+import { Skeleton } from "@fluncle/ui/components/skeleton";
+import { albumCoverAtSize, coverSrcSet } from "@/lib/media";
 import { MAX_TASTE_ARTISTS } from "@/lib/mix-set";
+import { useDebounced } from "@/lib/use-debounced";
 import { cn } from "@/lib/utils";
 
-async function fetchMixArtists(q: string): Promise<MixArtist[]> {
+async function fetchMixArtists(term: string, signal: AbortSignal): Promise<MixArtist[]> {
   const params = new URLSearchParams({ limit: "48" });
 
-  if (q.trim()) {
-    params.set("q", q.trim());
+  if (term) {
+    params.set("q", term);
   }
 
-  const response = await fetch(`/api/v1/mix/artists?${params.toString()}`);
+  const response = await fetch(`/api/v1/mix/artists?${params.toString()}`, { signal });
 
   if (!response.ok) {
     return [];
@@ -42,7 +45,14 @@ function ArtistToggle({
       type="button"
     >
       {artist.imageUrl ? (
-        <img alt="" className="taste-artist-face" loading="lazy" src={artist.imageUrl} />
+        <img
+          alt=""
+          className="taste-artist-face"
+          loading="lazy"
+          sizes="1.85rem"
+          src={albumCoverAtSize(artist.imageUrl, "small")}
+          srcSet={coverSrcSet(artist.imageUrl)}
+        />
       ) : (
         <span aria-hidden="true" className="taste-artist-face taste-artist-face--empty" />
       )}
@@ -69,9 +79,12 @@ export function TastePicker({
   const [picked, setPicked] = useState<MixArtist[]>([]);
   const [initialised, setInitialised] = useState(false);
 
-  const { data: artists = [] } = useQuery({
-    queryFn: () => fetchMixArtists(q),
-    queryKey: ["mix-artists", q],
+  const term = q.trim();
+  const debounced = useDebounced(q, 200).trim();
+  const { data: artists = [], isPending } = useQuery({
+    enabled: !term || term === debounced,
+    queryFn: ({ signal }) => fetchMixArtists(term, signal),
+    queryKey: ["mix-artists", term],
     staleTime: 60_000,
   });
 
@@ -122,7 +135,9 @@ export function TastePicker({
         />
       </div>
 
-      {artists.length > 0 ? (
+      {isPending ? (
+        <Skeleton aria-busy="true" className="h-11 w-full" />
+      ) : artists.length > 0 ? (
         <ul className="taste-grid">
           {artists.map((artist) => (
             <li key={artist.slug}>
