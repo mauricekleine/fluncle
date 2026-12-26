@@ -153,8 +153,66 @@ assertEqual(
   "no POST after a failed pull",
 );
 
+for (const interruption of ["rate limit", "lost response"]) {
+  const savedFindings = [remoteRow("R", "2026-07-12T00:00:00.000Z")];
+  const posts: string[] = [];
+  let retrying = false;
+  const fetch: SyncFetch = async (_, init) => {
+    if (init?.method === "GET") {
+      return Response.json({ savedFindings });
+    }
+    const { logId } = JSON.parse(init?.body ?? "{}") as { logId: string };
+    posts.push(logId);
+    const interrupt = logId === "B" && !retrying;
+    if (interrupt && interruption === "rate limit") {
+      return Response.json({}, { status: 429 });
+    }
+    savedFindings.push(remoteRow(logId, "2026-07-12T01:00:00.000Z"));
+    if (interrupt) {
+      throw new Error("connection lost after saving");
+    }
+    return Response.json({ ok: true });
+  };
+  const first = await runUnionMerge({
+    fetch,
+    local: [localRow("A", 3000), localRow("B", 2000), localRow("C", 1000)],
+  });
+  assertEqual(posts.join(), "A,B", `${interruption} stops this merge`);
+  assertEqual(first.pushed, 1, "only A was confirmed");
+  assertEqual(first.merged.map((row) => row.logId).join(), "R,A,B,C", "the full union survives");
+
+  retrying = true;
+  posts.length = 0;
+  const retry = await runUnionMerge({ fetch, local: first.merged });
+  assertEqual(
+    posts.join(),
+    interruption === "rate limit" ? "B,C" : "C",
+    "retry only missing saves",
+  );
+  assertEqual(retry.pushed, posts.length, "count only newly confirmed saves");
+}
+
+const rejected = await runUnionMerge({
+  fetch: async (_, init) => {
+    if (init?.method === "GET") {
+      return Response.json({ savedFindings: [] });
+    }
+    return Response.json({}, { status: init?.body?.includes("t-A") ? 404 : 200 });
+  },
+  local: localList,
+});
+assertEqual(rejected.pushed, 1, "a missing track does not block the next save");
+
 const mirrorCalls: Call[] = [];
-await pushSavedFinding(mockFetch(mirrorCalls, []), { logId: "M", trackId: "t-M" });
+const mirrored = await pushSavedFinding(mockFetch(mirrorCalls, []), { logId: "M", trackId: "t-M" });
+assertEqual(mirrored, true, "a successful mirror-save returns true");
+const offline = await pushSavedFinding(
+  async () => {
+    throw new Error("offline");
+  },
+  localRow("M", 3000),
+);
+assertEqual(offline, false, "an offline mirror-save returns false");
 assertEqual(mirrorCalls[0]?.method, "POST", "a mirror-save POSTs");
 assertEqual(mirrorCalls[0]?.path, "/api/v1/me/saved-findings", "to the save op");
 const delCalls: Call[] = [];

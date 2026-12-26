@@ -12,7 +12,7 @@ export type RemoteSavedFinding = {
 export type SyncFetch = (
   path: string,
   init?: { body?: string; method?: string },
-) => Promise<{ json: () => Promise<unknown>; ok: boolean }>;
+) => Promise<{ json: () => Promise<unknown>; ok: boolean; status?: number }>;
 
 const SAVED_FINDINGS_PATH = "/api/v1/me/saved-findings";
 
@@ -80,19 +80,26 @@ async function pullRemoteSaved(fetch: SyncFetch): Promise<RemoteSavedFinding[] |
   }
 }
 
+async function postSavedFinding(
+  fetch: SyncFetch,
+  finding: Pick<SavedFinding, "logId" | "trackId">,
+) {
+  try {
+    return await fetch(SAVED_FINDINGS_PATH, {
+      body: JSON.stringify({ logId: finding.logId, trackId: finding.trackId }),
+      method: "POST",
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function pushSavedFinding(
   fetch: SyncFetch,
   finding: Pick<SavedFinding, "logId" | "trackId">,
 ): Promise<boolean> {
-  try {
-    const response = await fetch(SAVED_FINDINGS_PATH, {
-      body: JSON.stringify({ logId: finding.logId, trackId: finding.trackId }),
-      method: "POST",
-    });
-    return response.ok;
-  } catch {
-    return false;
-  }
+  const response = await postSavedFinding(fetch, finding);
+  return response?.ok ?? false;
 }
 
 export async function deleteSavedFinding(fetch: SyncFetch, trackId: string): Promise<boolean> {
@@ -117,7 +124,11 @@ export async function runUnionMerge(deps: {
 
   let pushed = 0;
   for (const row of localOnly(deps.local, remote)) {
-    if (await pushSavedFinding(deps.fetch, row)) {
+    const response = await postSavedFinding(deps.fetch, row);
+    if (response === null || response.status === 429) {
+      break;
+    }
+    if (response.ok) {
       pushed += 1;
     }
   }
