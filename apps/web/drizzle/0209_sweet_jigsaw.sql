@@ -1,0 +1,1 @@
+CREATE INDEX `tracks_label_lower_idx` ON `tracks` (lower("label"));

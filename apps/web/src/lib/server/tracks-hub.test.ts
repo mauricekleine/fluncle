@@ -451,13 +451,34 @@ describe("listTracksHubPage — the filters compose with the page", () => {
     expect(ids(items)).toEqual(["y2024"]);
   });
 
-  it("filters by label (the raw string, case-insensitively) when no entity holds the name", async () => {
+  it("seeks the raw label case-insensitively when no entity holds the name", async () => {
+    await seedLabel("lbl_other", "Other Name", "other-name");
     await seedTrack({ label: "Hospital Records", releaseDate: "2022-01-01", trackId: "hosp" });
+    await seedTrack({
+      label: "HOSPITAL RECORDS",
+      labelId: "lbl_other",
+      releaseDate: "2022-01-01",
+      trackId: "linked",
+    });
     await seedTrack({ label: "Shogun Audio", releaseDate: "2022-01-01", trackId: "shogun" });
 
-    const { items } = await listTracksHubPage({ label: "hospital records" }, 1);
+    const filters = { label: "hospital records" };
+    const { items, total } = await listTracksHubPage(filters, 1);
 
-    expect(ids(items)).toEqual(["hosp"]);
+    expect(ids(items)).toEqual(["linked", "hosp"]);
+    expect(total).toBe(2);
+    expect(await listTracksHubYearLane(filters)).toEqual([{ page: 1, year: "2022" }]);
+
+    for (const { sql, args } of [
+      tracksHubIdPageQuery(filters, TRACKS_HUB_PAGE_SIZE, 0),
+      tracksHubCountQuery(filters),
+      tracksHubYearLaneQuery(filters),
+    ]) {
+      const { rows } = await db.execute({ args, sql: `explain query plan ${sql}` });
+      expect(rows.map((row) => row.detail)).toContainEqual(
+        expect.stringContaining("SEARCH tracks USING INDEX tracks_label_lower_idx"),
+      );
+    }
   });
 
   it("filters by the label's indexed pointer once the imprint has an entity", async () => {
@@ -469,7 +490,7 @@ describe("listTracksHubPage — the filters compose with the page", () => {
       releaseDate: "2022-01-01",
       trackId: "hosp",
     });
-    await seedTrack({ label: "Shogun Audio", releaseDate: "2022-01-01", trackId: "shogun" });
+    await seedTrack({ label: "Hospital Records", releaseDate: "2022-01-01", trackId: "unlinked" });
 
     const resolved = await resolveTracksHubEntities({ label: "Hospital Records" });
     const { items, total } = await listTracksHubPage({ label: "Hospital Records" }, 1);

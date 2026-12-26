@@ -224,6 +224,7 @@ export const tracks = sqliteTable(
   (table) => [
     index("tracks_album_id_idx").on(table.albumId),
     index("tracks_label_id_idx").on(table.labelId),
+    index("tracks_label_lower_idx").on(sql`lower(${table.label})`),
 
     index("tracks_label_cover_idx").on(
       table.labelId,
