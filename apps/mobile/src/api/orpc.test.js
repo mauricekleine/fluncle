@@ -7,15 +7,23 @@ import { mobileInputs } from "../../scripts/generate-routes.mjs";
 import { routes } from "./routes.gen";
 import { API_BASE } from "@/config";
 
-test("registering persisted mutations keeps the full contract out of startup", async () => {
-  const bundle = await Bun.build({
-    entrypoints: [import.meta.resolveSync("./mutation-defaults.ts")],
-    metafile: true,
-    target: "bun",
-  });
-  const inputs = Object.keys(bundle.metafile.inputs);
-  expect(inputs.filter((path) => path.includes("packages/contracts/src/orpc/"))).toEqual([]);
-});
+test.each(["bun", "browser"])(
+  "query hooks and persisted mutations keep the full contract out of %s startup",
+  async (target) => {
+    const bundle = await Bun.build({
+      entrypoints: [
+        import.meta.resolveSync("./hooks.ts"),
+        import.meta.resolveSync("./mutation-defaults.ts"),
+      ],
+      metafile: true,
+      target,
+    });
+    expect(bundle.success).toBe(true);
+    const inputs = Object.keys(bundle.metafile.inputs);
+    expect(inputs.some((path) => path.endsWith("api/routes.gen.ts"))).toBe(true);
+    expect(inputs.filter((path) => path.includes("packages/contracts/src/orpc/"))).toEqual([]);
+  },
+);
 
 test("mobile requests and restored submissions match the shared OpenAPI contract", async () => {
   expect(Object.keys(routes).sort()).toEqual(Object.keys(mobileInputs).sort());

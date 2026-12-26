@@ -1,5 +1,6 @@
 import { contract } from "@fluncle/contracts/orpc";
 import { $ } from "bun";
+import { fileURLToPath } from "node:url";
 
 export const mobileInputs = {
   get_radio_now_playing: undefined,
@@ -22,10 +23,10 @@ if (import.meta.main) {
     const route = JSON.stringify({ inputStructure, method, outputStructure, path });
     return `${name}: oc.route(${route})`;
   });
-  const output = new URL("../src/api/routes.gen.ts", import.meta.url);
+  const output = fileURLToPath(new URL("../src/api/routes.gen.ts", import.meta.url));
   await Bun.write(
     output,
     `import { oc } from "@orpc/contract";\n\nexport const routes = {${routes.join(",")}};`,
   );
-  await $`bun fmt ${output.pathname}`;
+  await $`bun fmt ${output}`;
 }
