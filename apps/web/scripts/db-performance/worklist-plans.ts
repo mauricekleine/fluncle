@@ -7,6 +7,7 @@ import {
   listReadyDueWork,
   listServableDueWork,
 } from "../../src/lib/server/due-work";
+import { listFollowDigestReleases } from "../../src/lib/server/follow-digest";
 import { repairRankableArtistsForTrackStatement } from "../../src/lib/server/hub-counts";
 import { listTrackWork } from "../../src/lib/server/track-work";
 import { path, type PlanAccess, type PlanRead, seek } from "./plan";
@@ -104,6 +105,33 @@ export const worklistReads: readonly PlanRead[] = [
     id: "capture.spend",
     policy: sorted(seek("t", [path("tracks_source_audio_attempted_at_idx")]), findingSeek),
     read: () => readCatalogueCaptureSpend(),
+  },
+  {
+    id: "follow-digest.releases",
+    policy: {
+      accessPaths: [
+        seek("user_watches", [path("user_watches_user_created_idx", "user_id")]),
+        seek("recent", [path("tracks_release_date_track_id_idx")]),
+        seek("ta", [path("sqlite_autoindex_track_artists_1", "track_id")]),
+        seek("w", [path("user_watches_user_kind_entity_idx", "user_id", "kind", "entity_id")]),
+        seek("t", [path("tracks_label_cover_idx", "label_id")]),
+        seek("tracks", [path("sqlite_autoindex_tracks_1", "track_id")]),
+      ],
+      growingTables: [
+        ...growingTables,
+        "user_watches",
+        "recent",
+        "ta",
+        "w",
+        "a",
+        "l",
+        "unlisted_artist",
+        "unlisted_rule",
+        "findings",
+        "albums",
+      ],
+    },
+    read: () => listFollowDigestReleases("synthetic-user", "2026-03-01", "2026-03-29"),
   },
   {
     id: "rankable-artists.repair",

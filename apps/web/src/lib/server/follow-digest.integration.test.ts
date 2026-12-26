@@ -435,10 +435,53 @@ describe("weekly follow digest", () => {
     expect(sendEmail.mock.calls[1]?.[0].to).toBe("new-b@example.com");
   });
 
-  it("limits release matching to 200 follows and a 28 day interval", async () => {
+  it("picks the newest followed artist on the winning album track before any label", async () => {
+    const { listFollowDigestReleases } = await import("./follow-digest");
+    await seedUser(db, { email: "one@example.com", id: "one" });
+    await seedLabel(db, { id: "label", name: "Label", slug: "label" });
+    await seedAlbum(db, { id: "album", slug: "album" });
+    await watch("one", "label", "label", "label-watch", "2026-09-23");
+    for (const id of ["a", "b", "c"]) {
+      await seedArtist(db, { id, name: id, slug: id });
+    }
+    await watch("one", "artist", "a", "watch-z", "2026-09-01");
+    await watch("one", "artist", "b", "watch-b", "2026-09-02");
+    await watch("one", "artist", "c", "watch-a", "2026-09-02");
+    await track("collab", "2026-09-24", { albumId: "album", artistId: "a", labelId: "label" });
+    await db.execute(`insert into track_artists (track_id, artist_id, position)
+      values ('collab', 'c', 1), ('collab', 'b', 2)`);
+    await track("newer", "2026-09-25", { albumId: "album", labelId: "label" });
+    await track("single", "2026-09-25", { labelId: "label" });
+
+    const releases = await listFollowDigestReleases("one", "2026-09-23", "2026-09-25");
+    expect(releases.items).toMatchObject([
+      { followName: "Label", title: "Track single" },
+      { followName: "b", title: "Track collab" },
+    ]);
+  });
+
+  it("keeps a followed label match when the credited artist is unlisted", async () => {
+    const { listFollowDigestReleases } = await import("./follow-digest");
+    await seedUser(db, { email: "one@example.com", id: "one" });
+    await seedArtist(db, { id: "a", slug: "a" });
+    await seedLabel(db, { id: "l", name: "Label", slug: "l" });
+    await watch("one", "artist", "a", "artist");
+    await watch("one", "label", "l", "label");
+    await track("both", "2026-09-24", { artistId: "a", labelId: "l" });
+    await track("artist-only", "2026-09-24", { artistId: "a" });
+    await db.execute("update artists set mbid = 'hidden' where id = 'a'");
+    await db.execute(`insert into artist_rules
+      (id, artist_mbid, artist_name, verdict, source, created_at, updated_at)
+      values ('rule', 'hidden', 'Artist A', 'unlisted', 'operator', '2026-09-01', '2026-09-01')`);
+
+    const releases = await listFollowDigestReleases("one", "2026-09-23", "2026-09-25");
+    expect(releases.items).toMatchObject([{ followName: "Label", title: "Track both" }]);
+  });
+
+  it("limits release matching to the newest 200 follows across kinds and a 28 day interval", async () => {
     const { listFollowDigestReleases } = await import("./follow-digest");
     await seedUser(db, { email: "one@example.com", emailVerified: true, id: "one" });
-    for (let i = 0; i < 201; i += 1) {
+    for (let i = 0; i < 200; i += 1) {
       const id = `artist-${String(i).padStart(3, "0")}`;
       await seedArtist(db, { id, name: id, slug: id });
       await watch(
@@ -449,12 +492,16 @@ describe("weekly follow digest", () => {
         new Date(Date.UTC(2026, 8, 1, 0, i)).toISOString(),
       );
     }
-    await track("old", "2026-08-01", { artistId: "artist-200" });
-    await track("outside-cap", "2026-09-24", { artistId: "artist-200" });
-    await track("inside-cap", "2026-09-24", { artistId: "artist-000" });
+    await seedLabel(db, { id: "label", slug: "label" });
+    await watch("one", "label", "label", "watch-label", "2026-09-02");
+    await track("old", "2026-08-28", { artistId: "artist-199" });
+    await track("outside-cap", "2026-09-24", { artistId: "artist-000" });
+    await track("inside-cap", "2026-09-24", { artistId: "artist-001" });
+    await track("latest", "2026-09-25", { labelId: "label" });
     const result = await listFollowDigestReleases("one", "2020-01-01", "2026-09-25");
-    expect(result.items.map((item) => item.title)).toEqual(["Track outside-cap"]);
+    expect(result.items.map((item) => item.title)).toEqual(["Track latest", "Track inside-cap"]);
   });
+
   it("sends matched album and label releases once, skips future dates, and writes only on send", async () => {
     const { sendFollowDigests } = await import("./follow-digest");
     await seedUser(db, { email: "one@example.com", emailVerified: true, id: "one" });

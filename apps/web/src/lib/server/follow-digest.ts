@@ -106,46 +106,48 @@ export async function setFollowDigestPaused(paused: boolean): Promise<void> {
   await setSetting(FOLLOW_DIGEST_PAUSED_KEY, String(paused));
 }
 
-export const FOLLOW_DIGEST_RELEASE_SQL = `with matched as (
+export const FOLLOW_DIGEST_RELEASE_SQL = `with watches as materialized (
+  select id, created_at, kind, entity_id from user_watches
+  where user_id = ?1 order by created_at desc, id desc limit ${FOLLOW_DIGEST_MAX_FOLLOWS}
+), candidates as materialized (
+  select recent.track_id, a.name as follow_name, 0 as follow_rank, w.created_at, w.id
+  from tracks recent indexed by tracks_release_date_track_id_idx
+  cross join track_artists ta on ta.track_id = recent.track_id
+  cross join user_watches w on w.user_id = ?1 and w.kind = 'artist' and w.entity_id = ta.artist_id
+  cross join artists a on a.id = w.entity_id and ${listedArtistWhere("a")}
+  where recent.release_date > ?2 and recent.release_date <= ?3
+    and w.id in (select id from watches)
+  union all
+  select t.track_id, l.name, 1, watches.created_at, watches.id
+  from watches
+  cross join labels l on l.id = watches.entity_id
+  cross join tracks t indexed by tracks_label_cover_idx on t.label_id = l.id
+  where watches.kind = 'label' and t.release_date > ?2 and t.release_date <= ?3
+), ranked as (
   select tracks.track_id, tracks.title, tracks.artists_json, tracks.release_date,
-    tracks.album_id, tracks.album_image_url, coalesce(a.name, l.name) as follow_name,
-    case when w.kind = 'artist' then 0 else 1 end as follow_rank
-  from tracks indexed by tracks_release_date_idx
-  cross join (
-    select kind, entity_id from user_watches
-    where user_id = ? order by created_at desc, id desc limit ${FOLLOW_DIGEST_MAX_FOLLOWS}
-  ) w
-  left join artists a on w.kind = 'artist' and a.id = w.entity_id and ${listedArtistWhere("a")}
-  left join labels l on w.kind = 'label' and l.id = w.entity_id
+    tracks.album_image_url, findings.log_id, candidates.follow_name,
+    albums.image_key as album_image_key, albums.image_state as album_image_state,
+    albums.image_updated_at as album_image_updated_at,
+    row_number() over (
+      partition by coalesce(tracks.album_id, tracks.track_id)
+      order by candidates.follow_rank, tracks.release_date desc, tracks.track_id desc,
+        candidates.created_at desc, candidates.id desc
+    ) as release_rank
+  from candidates
+  cross join tracks on tracks.track_id = candidates.track_id
   left join findings on findings.track_id = tracks.track_id
   left join albums on albums.id = tracks.album_id
-  where tracks.release_date > ? and tracks.release_date <= ?
-    and ((w.kind = 'label' and l.id is not null and tracks.label_id = l.id)
-      or (w.kind = 'artist' and a.id is not null and exists (
-        select 1 from track_artists ta
-        where ta.track_id = tracks.track_id and ta.artist_id = a.id
-      )))
-    and (tracks.is_catalogue = 1 or findings.log_id is not null)
+  where (tracks.is_catalogue = 1 or findings.log_id is not null)
     and ${publicTrackWhere("tracks", "findings")}
     and tracks.dismissed_at is null
     and tracks.duplicate_of_track_id is null
     and (findings.log_id is not null or tracks.spotify_url is not null or tracks.apple_music_url is not null)
     and (findings.log_id is not null or tracks.album_image_url is not null or albums.image_key is not null)
-), ranked as (
-  select *, row_number() over (
-    partition by coalesce(album_id, track_id)
-    order by follow_rank, release_date desc, track_id desc
-  ) as release_rank from matched
 )
-select ranked.track_id, ranked.title, ranked.artists_json, ranked.album_image_url,
-  findings.log_id, ranked.follow_name,
-  albums.image_key as album_image_key, albums.image_state as album_image_state,
-  albums.image_updated_at as album_image_updated_at
-from ranked
-left join findings on findings.track_id = ranked.track_id
-left join albums on albums.id = ranked.album_id
-where ranked.release_rank = 1
-order by ranked.release_date desc, ranked.track_id desc limit ?`;
+select track_id, title, artists_json, album_image_url, log_id, follow_name,
+  album_image_key, album_image_state, album_image_updated_at
+from ranked where release_rank = 1
+order by release_date desc, track_id desc limit ?4`;
 
 export async function listFollowDigestReleases(
   userId: string,

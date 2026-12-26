@@ -25,6 +25,7 @@ it.each([
   ["anchor.unasked.1", "tracks_anchor_order_idx"],
   ["catalogue.ear.1", "tracks_catalogue_ear_idx"],
   ["due-work.ready.1", "due_work_ready_idx"],
+  ["follow-digest.releases.1", "tracks_label_cover_idx"],
 ])("fails %s when %s cannot serve it", async (id, index) => {
   const contract = contracts.find((candidate) => candidate.id === id);
   if (!contract) {
