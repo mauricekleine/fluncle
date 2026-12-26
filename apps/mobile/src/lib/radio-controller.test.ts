@@ -189,6 +189,47 @@ try {
     }
   }
 
+  for (const delay of [13_000, 17_000, 24_000]) {
+    now = 300_000;
+    const played: string[] = [];
+    let seek = 0;
+    respond = async () => sample("a", "b");
+    const buffered = createRadioController(
+      () => respond(),
+      (head) => {
+        played.push(head.track.trackId);
+        seek = now - head.segmentStartServerMs;
+      },
+      () => errors++,
+    );
+    await buffered.tune();
+    now += 1000;
+    const delayed = sample("b", "c");
+    delayed.slot.offsetMs = 400;
+    respond = async () => {
+      now += delay;
+      return { ...delayed, receivedAt: now };
+    };
+    await buffered.tick();
+    assertEqual(played.join(), "a,b", "refresh completion leaves handoff to the clock");
+    respond = async () => sample("d");
+    if (delay === 24_000) {
+      await buffered.tick();
+      assertEqual(played.join(), "a,b,d", "a fully elapsed next slot requires a live read");
+    } else {
+      respond = async () => {
+        throw new Error("unavailable");
+      };
+      await buffered.tick();
+      assertEqual(played.join(), "a,b,c", "a newly buffered live track needs no blocking read");
+      assertEqual(seek, 0, "late delivery must not shorten the remaining audio again");
+      now = 325_000;
+      respond = async () => sample("d");
+      await buffered.tick();
+      assertEqual(played.join(), "a,b,c,d", "the following boundary stays on station time");
+    }
+  }
+
   const stuck = Promise.withResolvers<RadioSlotFetch>();
   let aborted = false;
   const retryRadio = createRadioController(

@@ -23,7 +23,7 @@ export function createRadioController(
   play: (head: Playhead) => void,
   exhausted: () => void,
 ) {
-  let head: Playhead | undefined;
+  let head: (Playhead & { nextArrivedLate?: boolean }) | undefined;
   let skew = 0;
   let retryAt = 0;
   let pending: { controller: AbortController; kind: RequestKind } | undefined;
@@ -41,10 +41,10 @@ export function createRadioController(
     head = undefined;
   }
 
-  function start(next: Playhead) {
+  function start(next: Playhead, playFrom = next.segmentStartServerMs) {
     head = next;
     retryAt = 0;
-    play(next);
+    play({ ...next, segmentStartServerMs: playFrom });
   }
 
   async function load(kind: RequestKind) {
@@ -63,7 +63,12 @@ export function createRadioController(
         slot.currentTrack.trackId === head.track.trackId &&
         slot.serverEpochMs < head.slotStartEpochMs + segmentMs(head.track.observationDurationMs)
       ) {
-        head = { ...head, next: slot.nextTrack };
+        head = {
+          ...head,
+          next: slot.nextTrack,
+          nextArrivedLate:
+            serverNow() >= head.segmentStartServerMs + segmentMs(head.track.observationDurationMs),
+        };
         return;
       }
 
@@ -122,7 +127,8 @@ export function createRadioController(
     }
 
     const duration = segmentMs(head.track.observationDurationMs);
-    const decision = radioBoundaryDecision(head.segmentStartServerMs, duration, serverNow());
+    const now = serverNow();
+    const decision = radioBoundaryDecision(head.segmentStartServerMs, duration, now);
 
     if (decision === "hold") {
       return;
@@ -132,12 +138,22 @@ export function createRadioController(
       cancel();
     }
 
-    if (!pending && decision === "advance" && head.next) {
-      start({
-        segmentStartServerMs: head.segmentStartServerMs + duration,
-        slotStartEpochMs: head.slotStartEpochMs + duration,
-        track: head.next,
-      });
+    const nextStart = head.segmentStartServerMs + duration;
+    if (
+      !pending &&
+      head.next &&
+      (decision === "advance" || head.nextArrivedLate) &&
+      now >= nextStart &&
+      now < nextStart + segmentMs(head.next.observationDurationMs)
+    ) {
+      start(
+        {
+          segmentStartServerMs: nextStart,
+          slotStartEpochMs: head.slotStartEpochMs + duration,
+          track: head.next,
+        },
+        head.nextArrivedLate ? now : nextStart,
+      );
       return load("refresh");
     }
 
