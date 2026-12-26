@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { publicStatusCronSurfaces } from "@fluncle/registry";
+import { describe, expect, it, vi } from "vitest";
 import {
   estimateNextRun,
   formatCadence,
@@ -105,6 +106,27 @@ describe("nextScheduledRun", () => {
   const AUDIT = { time: "01:00", tz: "Europe/Amsterdam" };
   const NEWSLETTER = { time: "15:00", tz: "Europe/Amsterdam", weekday: 5 };
 
+  it("needs at most two formatters per zone for the public status schedule", () => {
+    const zones = new Set<string>();
+    const formatters = vi.spyOn(Intl, "DateTimeFormat");
+
+    try {
+      for (const surface of publicStatusCronSurfaces()) {
+        const schedule = surface.probeConfig?.schedule;
+        if (schedule) {
+          zones.add(schedule.tz);
+          const next = nextScheduledRun(schedule, NOW);
+          expect(formatZonedTime(next ?? "", schedule.tz)).toContain(schedule.time);
+        }
+      }
+
+      expect(zones.size).toBeGreaterThan(0);
+      expect(formatters.mock.calls.length).toBeLessThanOrEqual(2 * zones.size);
+    } finally {
+      formatters.mockRestore();
+    }
+  });
+
   it("daily 01:00 Amsterdam in SUMMER resolves to 23:00 UTC (CEST = UTC+2)", () => {
     expect(nextScheduledRun(AUDIT, "2026-07-09T10:00:00.000Z")).toBe("2026-07-09T23:00:00.000Z");
   });
@@ -133,6 +155,37 @@ describe("nextScheduledRun", () => {
     expect(nextScheduledRun(NEWSLETTER, "2026-07-10T14:00:00.000Z")).toBe(
       "2026-07-17T13:00:00.000Z",
     );
+  });
+
+  it("uses the offset at the scheduled time across both Amsterdam clock changes", () => {
+    const schedule = { time: "03:20", tz: "Europe/Amsterdam" };
+
+    expect(nextScheduledRun(schedule, "2026-03-29T00:55:00Z")).toBe("2026-03-29T01:20:00.000Z");
+    expect(nextScheduledRun(schedule, "2026-10-25T00:55:00Z")).toBe("2026-10-25T02:20:00.000Z");
+  });
+
+  it("keeps the next instant and local date together when switching zones", () => {
+    const now = "2026-07-06T03:00:00Z";
+
+    for (const [tz, expected, label] of [
+      ["Europe/Amsterdam", "2026-07-06T22:15:00.000Z", "Jul 7, 00:15 Amsterdam"],
+      ["UTC", "2026-07-07T00:15:00.000Z", "Jul 7, 00:15 UTC"],
+      ["Asia/Kathmandu", "2026-07-06T18:30:00.000Z", "Jul 7, 00:15 Kathmandu"],
+      ["America/New_York", "2026-07-06T04:15:00.000Z", "Jul 6, 00:15 New York"],
+      ["Europe/Amsterdam", "2026-07-06T22:15:00.000Z", "Jul 7, 00:15 Amsterdam"],
+    ] as const) {
+      expect(nextScheduledRun({ time: "00:15", tz }, now)).toBe(expected);
+      expect(formatZonedTime(expected, tz)).toBe(label);
+    }
+  });
+
+  it("rejects unknown zones only after validating the input time", () => {
+    const tz = "Invalid/Zone";
+
+    expect(() => nextScheduledRun({ time: "01:00", tz }, NOW)).toThrow(RangeError);
+    expect(() => formatZonedTime(NOW, tz)).toThrow(RangeError);
+    expect(nextScheduledRun({ time: "oops", tz }, NOW)).toBeNull();
+    expect(formatZonedTime("not-a-date", tz)).toBe("");
   });
 
   it("returns null on an unusable time or now", () => {

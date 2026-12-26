@@ -3,6 +3,7 @@ import { type CronSchedule } from "@fluncle/registry";
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
+const MAX_CACHED_ZONES = 2;
 
 export function estimateNextRun(
   lastSeenIso: string,
@@ -31,20 +32,47 @@ export function estimateNextRun(
   return new Date(next).toISOString();
 }
 
+function zonedFormatter(options: Intl.DateTimeFormatOptions) {
+  const formatters = new Map<string, Intl.DateTimeFormat>();
+
+  return (timeZone: string) => {
+    const cached = formatters.get(timeZone);
+    if (cached) {
+      return cached;
+    }
+
+    const formatter = new Intl.DateTimeFormat("en-US", { ...options, timeZone });
+    if (formatters.size >= MAX_CACHED_ZONES) {
+      formatters.clear();
+    }
+    formatters.set(timeZone, formatter);
+    return formatter;
+  };
+}
+
+const partsFormatter = zonedFormatter({
+  day: "2-digit",
+  hour: "2-digit",
+  hour12: false,
+  minute: "2-digit",
+  month: "2-digit",
+  second: "2-digit",
+  year: "numeric",
+});
+
+const stampFormatter = zonedFormatter({
+  day: "numeric",
+  hour: "2-digit",
+  hour12: false,
+  minute: "2-digit",
+  month: "short",
+});
+
 function zonedParts(
   utcMs: number,
   tz: string,
 ): { day: number; hour: number; minute: number; month: number; second: number; year: number } {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    day: "2-digit",
-    hour: "2-digit",
-    hour12: false,
-    minute: "2-digit",
-    month: "2-digit",
-    second: "2-digit",
-    timeZone: tz,
-    year: "numeric",
-  }).formatToParts(new Date(utcMs));
+  const parts = partsFormatter(tz).formatToParts(utcMs);
   const get = (type: string): number => Number(parts.find((part) => part.type === type)?.value);
   const hour = get("hour");
 
@@ -130,14 +158,7 @@ export function formatZonedTime(iso: string, tz: string): string {
     return "";
   }
 
-  const stamp = new Intl.DateTimeFormat("en-US", {
-    day: "numeric",
-    hour: "2-digit",
-    hour12: false,
-    minute: "2-digit",
-    month: "short",
-    timeZone: tz,
-  }).format(date);
+  const stamp = stampFormatter(tz).format(date);
   const city = (tz.split("/").pop() ?? tz).replace(/_/g, " ");
 
   return `${stamp} ${city}`;
