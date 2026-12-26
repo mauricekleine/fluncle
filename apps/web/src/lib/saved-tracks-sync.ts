@@ -38,12 +38,14 @@ type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 let signedInUser: string | undefined;
 let session = 0;
 let csrf: Promise<string | undefined> | undefined;
+let activeMerge: Promise<MergeOutcome> | undefined;
 const mergedUsers = new Set<string>();
 
 export function setSavedTracksUser(userId: string | undefined): void {
   if (userId !== signedInUser) {
     csrf = undefined;
     session += 1;
+    activeMerge = undefined;
     mergedUsers.clear();
   }
 
@@ -222,10 +224,21 @@ function unpushed(skip: ReadonlySet<string>): SavedTrack[] {
   return savedTracks().filter((row) => row.sync === "local" && !skip.has(row.trackId));
 }
 
+async function readSavedTracks(fetchImpl: FetchLike, retry: boolean, current: () => boolean) {
+  if (retry && (!(await csrfToken()) || !current())) {
+    return undefined;
+  }
+
+  const response = await fetchImpl(SAVED_TRACKS_PATH).catch(() => undefined);
+  return response?.ok
+    ? parseRemoteSavedTracks(await response.json().catch(() => undefined))
+    : undefined;
+}
+
 export async function mergeOnSignIn(
   userId: string,
   fetchImpl: FetchLike = fetch,
-  { onBatch }: { onBatch?: () => void } = {},
+  { onBatch, retry = false }: { onBatch?: () => void; retry?: boolean } = {},
 ): Promise<MergeOutcome> {
   if (mergedUsers.has(userId)) {
     return { outcome: "skipped" };
@@ -236,10 +249,7 @@ export async function mergeOnSignIn(
   const run = session;
   const current = () => session === run && signedInUser === userId;
   const since = new Date().toISOString();
-  const response = await fetchImpl(SAVED_TRACKS_PATH).catch(() => undefined);
-  const remote = response?.ok
-    ? parseRemoteSavedTracks(await response.json().catch(() => undefined))
-    : undefined;
+  const remote = await readSavedTracks(fetchImpl, retry, current);
 
   if (!current()) {
     return { outcome: "stopped", pulled: 0, pushed: 0, remaining: unpushed(new Set()).length };
@@ -335,29 +345,38 @@ export function syncSavedTracksWhileSignedIn(userId: string, refresh: () => void
   setSavedTracksUser(userId);
   let current = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const delays = [2_000, MERGE_BATCH_PAUSE_MS];
+  let retries = 0;
+  let waiting = false;
   const onBatch = () => {
+    retries = 0;
     if (current) {
       refresh();
     }
   };
 
   function sync(): void {
+    if (waiting) {
+      return;
+    }
+    waiting = true;
     clearTimeout(timer);
-    void mergeOnSignIn(userId, fetch, { onBatch }).then((result) => {
+    const merge = (activeMerge ??= mergeOnSignIn(userId, fetch, { onBatch, retry: retries > 0 }));
+    void merge.then((result) => {
+      waiting = false;
+      if (activeMerge === merge) {
+        activeMerge = undefined;
+      }
       if (!current) {
         return;
       }
 
       if (result.outcome === "merged") {
         refresh();
-      } else if (
-        result.outcome === "unavailable" &&
-        savedTracks().some((row) => row.sync === "local")
-      ) {
-        const delay = delays.shift();
-        if (delay !== undefined) {
-          timer = setTimeout(sync, delay);
+      } else if (result.outcome === "unavailable") {
+        const pending = savedTracks().filter((row) => row.sync === "local").length;
+        if (retries < Math.ceil(pending / MERGE_PUSH_BATCH)) {
+          timer = setTimeout(sync, retries === 0 ? 2_000 : MERGE_BATCH_PAUSE_MS);
+          retries += 1;
         }
       }
     });

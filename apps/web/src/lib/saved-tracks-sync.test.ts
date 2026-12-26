@@ -318,28 +318,51 @@ describe("sync while signed in", () => {
     return { attempts: () => attempts, fake, server, stop, store, target };
   }
 
-  it.each([2, 4])(
+  it.each([2, 3, 4])(
     "recovers all batches after %i failures without an online event",
     async (count) => {
       const { fake, server, stop, store } = await start(count);
-      await vi.advanceTimersByTimeAsync(4 * server.MERGE_BATCH_PAUSE_MS);
+      await vi.advanceTimersByTimeAsync(5 * server.MERGE_BATCH_PAUSE_MS);
       expect(fake.posts()).toBe(90);
       expect(store.savedTracks().every((row) => row.sync === "synced")).toBe(true);
       stop();
     },
   );
 
-  it("bounds retries during a persistent outage and cancels them on unmount", async () => {
-    const { attempts, server, stop, target } = await start(Infinity);
+  it("continues recovery after remounting during an outstanding merge", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { server, store } = await load();
+    store.replaceSavedTracks(Array.from({ length: 90 }, (_, i) => local(String(i))));
+    const fake = fakeServer();
+    let attempts = 0;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/csrf") && ++attempts <= 2) {
+        return new Response(null, { status: 503 });
+      }
+      return fake.fetchImpl(path, init);
+    });
+    const refresh = vi.fn();
+    const stop = server.syncSavedTracksWhileSignedIn("user-1", refresh);
+    stop();
+    const stopAgain = server.syncSavedTracksWhileSignedIn("user-1", vi.fn());
     await vi.advanceTimersByTimeAsync(4 * server.MERGE_BATCH_PAUSE_MS);
-    expect(attempts()).toBe(6);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(fake.posts()).toBe(90);
+    stopAgain();
+  });
+
+  it("bounds retries during a persistent outage and cancels them on unmount", async () => {
+    const { attempts, fake, server, stop, target } = await start(Infinity);
+    await vi.advanceTimersByTimeAsync(5 * server.MERGE_BATCH_PAUSE_MS);
+    expect(attempts()).toBe(5);
+    expect(fake.calls.filter((call) => call.method === "GET")).toHaveLength(1);
     target.dispatchEvent(new Event("online"));
     await vi.advanceTimersByTimeAsync(0);
-    expect(attempts()).toBe(8);
+    expect(attempts()).toBe(6);
     stop();
     target.dispatchEvent(new Event("online"));
-    await vi.advanceTimersByTimeAsync(4 * server.MERGE_BATCH_PAUSE_MS);
-    expect(attempts()).toBe(8);
+    await vi.advanceTimersByTimeAsync(5 * server.MERGE_BATCH_PAUSE_MS);
+    expect(attempts()).toBe(6);
   });
 
   it("reconnects before the timer and avoids a second merge", async () => {
@@ -348,7 +371,7 @@ describe("sync while signed in", () => {
     target.dispatchEvent(new Event("online"));
     await vi.advanceTimersByTimeAsync(0);
     expect(fake.posts()).toBe(30);
-    await vi.advanceTimersByTimeAsync(4 * server.MERGE_BATCH_PAUSE_MS);
+    await vi.advanceTimersByTimeAsync(5 * server.MERGE_BATCH_PAUSE_MS);
     expect(attempts()).toBe(3);
     expect(fake.posts()).toBe(90);
     stop();
