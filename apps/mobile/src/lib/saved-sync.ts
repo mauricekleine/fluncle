@@ -123,12 +123,14 @@ export async function runUnionMerge(deps: {
   }
 
   let pushed = 0;
+  let previousRequestThrew = false;
   for (const row of localOnly(deps.local, remote)) {
     const response = await postSavedFinding(deps.fetch, row);
-    if (response === null || response.status === 429) {
+    if (response?.status === 429 || (response === null && previousRequestThrew)) {
       break;
     }
-    if (response.ok) {
+    previousRequestThrew = response === null;
+    if (response?.ok) {
       pushed += 1;
     }
   }

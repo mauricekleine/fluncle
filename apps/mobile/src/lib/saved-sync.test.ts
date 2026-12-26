@@ -153,7 +153,25 @@ assertEqual(
   "no POST after a failed pull",
 );
 
-for (const interruption of ["rate limit", "lost response"]) {
+const interruptions: {
+  attempted: string;
+  failures: Record<string, "drop" | "lost response" | number>;
+  pending: string;
+  pushed: number;
+}[] = [
+  { attempted: "ABCDEF", failures: { C: "drop" }, pending: "C", pushed: 5 },
+  {
+    attempted: "ABCDEF",
+    failures: { A: "drop", C: "drop", D: 404, E: "drop" },
+    pending: "ACDE",
+    pushed: 2,
+  },
+  { attempted: "AB", failures: { B: 429 }, pending: "BCDEF", pushed: 1 },
+  { attempted: "ABC", failures: { B: "drop", C: "drop" }, pending: "BCDEF", pushed: 1 },
+  { attempted: "ABC", failures: { B: "lost response", C: "drop" }, pending: "CDEF", pushed: 1 },
+];
+
+for (const { attempted, failures, pending, pushed } of interruptions) {
   const savedFindings = [remoteRow("R", "2026-07-12T00:00:00.000Z")];
   const posts: string[] = [];
   let retrying = false;
@@ -163,45 +181,33 @@ for (const interruption of ["rate limit", "lost response"]) {
     }
     const { logId } = JSON.parse(init?.body ?? "{}") as { logId: string };
     posts.push(logId);
-    const interrupt = logId === "B" && !retrying;
-    if (interrupt && interruption === "rate limit") {
-      return Response.json({}, { status: 429 });
+    const failure = retrying ? undefined : failures[logId];
+    if (failure === "drop") {
+      throw new Error("offline");
+    }
+    if (typeof failure === "number") {
+      return Response.json({}, { status: failure });
     }
     savedFindings.push(remoteRow(logId, "2026-07-12T01:00:00.000Z"));
-    if (interrupt) {
+    if (failure === "lost response") {
       throw new Error("connection lost after saving");
     }
     return Response.json({ ok: true });
   };
   const first = await runUnionMerge({
     fetch,
-    local: [localRow("A", 3000), localRow("B", 2000), localRow("C", 1000)],
+    local: Array.from("ABCDEF", (id, index) => localRow(id, 6000 - index)),
   });
-  assertEqual(posts.join(), "A,B", `${interruption} stops this merge`);
-  assertEqual(first.pushed, 1, "only A was confirmed");
-  assertEqual(first.merged.map((row) => row.logId).join(), "R,A,B,C", "the full union survives");
+  assertEqual(posts.join(""), attempted, `saves attempted with ${JSON.stringify(failures)}`);
+  assertEqual(first.pushed, pushed, "count only confirmed saves");
+  assertEqual(first.merged.map((row) => row.logId).join(""), "RABCDEF", "the full union survives");
 
   retrying = true;
   posts.length = 0;
   const retry = await runUnionMerge({ fetch, local: first.merged });
-  assertEqual(
-    posts.join(),
-    interruption === "rate limit" ? "B,C" : "C",
-    "retry only missing saves",
-  );
-  assertEqual(retry.pushed, posts.length, "count only newly confirmed saves");
+  assertEqual(posts.join(""), pending, "retry only missing saves");
+  assertEqual(retry.pushed, pending.length, "count only newly confirmed saves");
 }
-
-const rejected = await runUnionMerge({
-  fetch: async (_, init) => {
-    if (init?.method === "GET") {
-      return Response.json({ savedFindings: [] });
-    }
-    return Response.json({}, { status: init?.body?.includes("t-A") ? 404 : 200 });
-  },
-  local: localList,
-});
-assertEqual(rejected.pushed, 1, "a missing track does not block the next save");
 
 const mirrorCalls: Call[] = [];
 const mirrored = await pushSavedFinding(mockFetch(mirrorCalls, []), { logId: "M", trackId: "t-M" });
