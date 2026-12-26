@@ -2,7 +2,7 @@ import { cronSurfaces, publicStatusCronSurfaces } from "@fluncle/registry";
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { getStatusCronConfig } from "@/lib/server/status";
+import { getStatusCronConfig, type ServiceHealthStatus } from "@/lib/server/status";
 import {
   INFRA_SERVICE_LABELS,
   INFRA_SERVICE_SUBTITLES,
@@ -77,7 +77,7 @@ describe("/status report age", () => {
       createElement(ServiceRow, {
         cronConfig,
         now,
-        samples: [],
+        samples: undefined,
         service: {
           checked_at: null,
           latency_ms: null,
@@ -94,5 +94,46 @@ describe("/status report age", () => {
     expect(html).not.toContain("as of");
     expect(html).not.toContain("<time");
     expect(serviceCheckedAtLabel(now)).toBe("as of Jul 30, 12:00 UTC");
+  });
+});
+
+describe("/status uptime", () => {
+  function renderHistory(ticks: ServiceHealthStatus[]) {
+    const now = "2026-07-30T12:00:00.000Z";
+    const samples = { oldest: "2026-07-30T10:00:00.000Z", ticks };
+    return renderToStaticMarkup(
+      createElement(ServiceRow, {
+        cronConfig,
+        now,
+        samples,
+        service: {
+          checked_at: now,
+          latency_ms: null,
+          message: null,
+          service: "web",
+          since: now,
+          status: "ok",
+        },
+      }),
+    );
+  }
+
+  it("pads short histories on the left and highlights only the latest check", () => {
+    const html = renderHistory(["down", "degraded", "ok"]);
+    expect(html.match(/min-w-px/g)).toHaveLength(90);
+    expect(html.match(/bg-muted-foreground\/10/g)).toHaveLength(87);
+    expect(html.match(/animate-pulse/g)).toHaveLength(1);
+    expect(html).toMatch(
+      /bg-destructive.*bg-\[var\(--eclipse-glow\)\].*bg-primary motion-safe:animate-pulse/,
+    );
+    expect(html).toContain("33.3% uptime");
+    expect(html).toContain("2h ago");
+  });
+
+  it("shows the latest 90 checks but counts all stored checks for uptime", () => {
+    const html = renderHistory(["down", ...Array<ServiceHealthStatus>(90).fill("ok")]);
+    expect(html.match(/min-w-px/g)).toHaveLength(90);
+    expect(html).not.toContain("bg-destructive");
+    expect(html).toContain("98.9% uptime");
   });
 });

@@ -38,11 +38,9 @@ export type StatusEventRow = {
   status: ServiceHealthStatus;
 };
 
-export type ServiceCheckSampleRow = {
-  at: string;
-  latency_ms: number | null;
-  service: string;
-  status: ServiceHealthStatus;
+export type ServiceCheckHistory = {
+  oldest: string;
+  ticks: ServiceHealthStatus[];
 };
 
 export type StatusCronConfig = {
@@ -298,25 +296,27 @@ export async function getRecentStatusEvents(limit = 15): Promise<StatusEventRow[
   return typedRows<StatusEventRow>(result.rows);
 }
 
-export async function getServiceCheckSamples(): Promise<Record<string, ServiceCheckSampleRow[]>> {
+export async function getServiceCheckSamples(): Promise<Record<string, ServiceCheckHistory>> {
   const db = await getDb();
   const result = await db.execute(
-    `select service, status, latency_ms, at
-       from service_check_samples
-       order by service asc, at asc`,
+    `select service, min(at) as oldest, group_concat(status) as ticks
+       from (
+         select service, status, at
+           from service_check_samples
+           order by service, at, rowid
+       )
+       group by service`,
   );
 
-  const byService: Record<string, ServiceCheckSampleRow[]> = {};
-
-  for (const row of typedRows<ServiceCheckSampleRow>(result.rows)) {
-    if (!isPublicStatusService(row.service)) {
-      continue;
-    }
-
-    (byService[row.service] ??= []).push(row);
-  }
-
-  return byService;
+  const rows = typedRows<{ oldest: string; service: string; ticks: string }>(result.rows);
+  return Object.fromEntries(
+    rows
+      .filter((row) => isPublicStatusService(row.service))
+      .map(({ oldest, service, ticks }) => [
+        service,
+        { oldest, ticks: ticks.split(",") as ServiceHealthStatus[] },
+      ]),
+  );
 }
 
 async function writeHealthSnapshot(

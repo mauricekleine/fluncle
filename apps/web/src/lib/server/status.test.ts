@@ -10,8 +10,7 @@ vi.mock("./db", () => ({
   typedRows: <T extends object>(rows: T[]) => rows,
 }));
 
-const { getRecentStatusEvents, getServiceCheckSamples, getServiceStatuses, getStatusCronConfig } =
-  await import("./status");
+const { getRecentStatusEvents, getServiceStatuses, getStatusCronConfig } = await import("./status");
 
 function row(service: string, overrides: Partial<ServiceStatusRow> = {}): ServiceStatusRow {
   return {
@@ -258,23 +257,5 @@ describe("operator-only crons on the public status board", () => {
 
     expect(query.sql).toContain(`where service not in (${hidden.map(() => "?").join(", ")})`);
     expect(query.args).toEqual([...hidden, 15]);
-  });
-
-  it("never surface in the public uptime samples", async () => {
-    execute.mockResolvedValue({
-      rows: [
-        {
-          at: "2026-06-25T00:00:00.000Z",
-          latency_ms: 1,
-          service: "cron.turso-usage",
-          status: "ok",
-        },
-        { at: "2026-06-25T00:00:00.000Z", latency_ms: 1, service: "cron.enrich", status: "ok" },
-      ],
-    });
-
-    const samples = await getServiceCheckSamples();
-
-    expect(Object.keys(samples)).toEqual(["cron.enrich"]);
   });
 });

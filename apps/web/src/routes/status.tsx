@@ -16,7 +16,7 @@ import {
   getServiceCheckSamples,
   getServiceStatuses,
   getStatusCronConfig,
-  type ServiceCheckSampleRow,
+  type ServiceCheckHistory,
   type ServiceHealthStatus,
   type ServiceStatusRow,
   type StatusCronConfig,
@@ -115,7 +115,7 @@ type StatusPageData = {
   cronConfig: StatusCronConfig;
   events: StatusEventRow[];
   now: string;
-  samples: Record<string, ServiceCheckSampleRow[]>;
+  samples: Record<string, ServiceCheckHistory>;
   services: ServiceStatusRow[];
 };
 
@@ -253,14 +253,14 @@ function UptimeBar({
   samples,
   status,
 }: {
-  samples: ServiceCheckSampleRow[];
+  samples: ServiceHealthStatus[];
   status: ServiceHealthStatus;
 }) {
   const recent = samples.slice(-BAR_SLOTS);
   const padCount = Math.max(0, BAR_SLOTS - recent.length);
   const slots = [
     ...Array.from({ length: padCount }, (_, index) => ({ key: `pad-${index}`, status: null })),
-    ...recent.map((sample, index) => ({ key: `${sample.at}-${index}`, status: sample.status })),
+    ...recent.map((tick, index) => ({ key: `tick-${index}`, status: tick })),
   ];
   const liveKey = slots[slots.length - 1]?.key;
 
@@ -285,12 +285,12 @@ function UptimeBar({
   );
 }
 
-function uptimePercent(samples: ServiceCheckSampleRow[]): number | null {
+function uptimePercent(samples: ServiceHealthStatus[]): number | null {
   if (samples.length === 0) {
     return null;
   }
 
-  const ok = samples.filter((sample) => sample.status === "ok").length;
+  const ok = samples.filter((sample) => sample === "ok").length;
 
   return Math.round((ok / samples.length) * 1000) / 10;
 }
@@ -361,12 +361,12 @@ export function ServiceRow({
 }: {
   cronConfig: StatusCronConfig;
   now: string;
-  samples: ServiceCheckSampleRow[];
+  samples: ServiceCheckHistory | undefined;
   service: ServiceStatusRow;
 }) {
-  const pct = uptimePercent(samples);
+  const ticks = samples?.ticks ?? [];
+  const pct = uptimePercent(ticks);
   const subtitle = serviceSubtitle(service.service, cronConfig);
-  const oldest = samples[0];
   const statusAge =
     pct !== null
       ? `${pct}% uptime`
@@ -417,11 +417,11 @@ export function ServiceRow({
       ) : undefined}
 
       <div className="mt-4">
-        <UptimeBar samples={samples} status={service.status} />
+        <UptimeBar samples={ticks} status={service.status} />
       </div>
 
       <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span>{oldest ? `${elapsedShort(oldest.at, now)} ago` : "no history yet"}</span>
+        <span>{samples ? `${elapsedShort(samples.oldest, now)} ago` : "no history yet"}</span>
         {statusAge !== null ? <span className="text-foreground/80">{statusAge}</span> : undefined}
         <span>now</span>
       </div>
@@ -440,7 +440,7 @@ function ServiceGroup({
   label: string;
   now: string;
   rows: ServiceStatusRow[];
-  samples: Record<string, ServiceCheckSampleRow[]>;
+  samples: Record<string, ServiceCheckHistory>;
 }) {
   if (rows.length === 0) {
     return undefined;
@@ -460,7 +460,7 @@ function ServiceGroup({
             key={service.service}
             cronConfig={cronConfig}
             now={now}
-            samples={samples[service.service] ?? []}
+            samples={samples[service.service]}
             service={service}
           />
         ))}
