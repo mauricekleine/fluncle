@@ -232,8 +232,35 @@ const BLACKHOLE_HORIZON = 34;
 
 const BLACKHOLE_MIN_STAR_GAP = 220;
 
-function tooCloseToStar(x: number, y: number, stars: Star[], gap: number): boolean {
-  return stars.some((star) => Math.hypot(star.x - x, star.y - y) < gap);
+function starColumns(stars: Star[]): Map<number, Star[]> {
+  const columns = new Map<number, Star[]>();
+
+  for (const star of stars) {
+    const column = Math.floor(star.x / BLACKHOLE_MIN_STAR_GAP);
+    const group = columns.get(column) ?? [];
+
+    group.push(star);
+    columns.set(column, group);
+  }
+
+  return columns;
+}
+
+function tooCloseToStar(x: number, y: number, columns: Map<number, Star[]>): boolean {
+  const gap = BLACKHOLE_MIN_STAR_GAP;
+  const column = Math.floor(x / gap);
+
+  for (let offset = -1; offset <= 1; offset++) {
+    for (const star of columns.get(column + offset) ?? []) {
+      const dy = star.y - y;
+
+      if (Math.abs(dy) < gap && Math.hypot(star.x - x, dy) < gap) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 export function placeBlackHoles(stars: Star[], seed: number): FrontierEntity[] {
@@ -251,6 +278,7 @@ export function placeBlackHoles(stars: Star[], seed: number): FrontierEntity[] {
   const span = frontier - FRONTIER_INNER;
   const rng = makeRng(seed ^ 0x5bd1e995);
   const entities: FrontierEntity[] = [];
+  const columns = starColumns(stars);
 
   for (let system = 0; system < systems; system++) {
     const slots: Vec2[] = [];
@@ -263,7 +291,7 @@ export function placeBlackHoles(stars: Star[], seed: number): FrontierEntity[] {
       const x = Math.cos(angle) * radius;
       const y = Math.sin(angle) * radius;
 
-      if (!tooCloseToStar(x, y, stars, BLACKHOLE_MIN_STAR_GAP)) {
+      if (!tooCloseToStar(x, y, columns)) {
         slots.push({ x, y });
       }
     }

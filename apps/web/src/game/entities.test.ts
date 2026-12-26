@@ -139,6 +139,33 @@ describe("black holes", () => {
     }
   });
 
+  it.each([-1, 1])("keeps the exact 220-unit gap with a star on side %i", (side) => {
+    const stars = placeStars(manyTracks(16)).reverse();
+    const [hole] = placeBlackHoles(stars, SEED);
+    const star = stars.at(-1);
+
+    if (!hole || !star) {
+      throw new Error("expected a black hole and a star");
+    }
+
+    star.x = hole.x + side * Math.sqrt(220 ** 2 - 110 ** 2);
+    star.y = hole.y + 110;
+    star.radius = Math.hypot(star.x, star.y);
+
+    expect(Math.hypot(star.x - hole.x, star.y - hole.y)).toBe(220);
+    expect(placeBlackHoles(stars, SEED)).toEqual([hole]);
+
+    star.x -= side;
+    star.radius = Math.hypot(star.x, star.y);
+
+    const [replacement] = placeBlackHoles(stars, SEED);
+    const blocked = { x: hole.x, y: hole.y };
+
+    expect(replacement).toBeDefined();
+    expect(replacement).not.toMatchObject(blocked);
+    expect(replacement?.exits).not.toContainEqual(blocked);
+  });
+
   it("stays empty below the finding-count threshold", () => {
     expect(placeBlackHoles(placeStars(manyTracks(8)), SEED)).toEqual([]);
   });
