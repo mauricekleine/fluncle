@@ -101,10 +101,10 @@ export function runSkillCopiesGate(
       `skills: ${findings.length} installed-copy mismatches`,
       ...findings.map((finding) => `- ${finding}`),
       "",
-      `Edit the source under packages/skills, carrying over any edit made only to the ${INSTALLED_ROOT} copy, then reinstall:`,
+      `Edit the source under packages/skills, carrying over any edit made only to the ${INSTALLED_ROOT} copy, then symlink ${INSTALLED_ROOT} to the source:`,
       ...names.map(
         (name) =>
-          `  bunx skills@latest add ./packages/skills/${name} --skill ${name} --agent claude-code codex opencode --yes`,
+          `  rm -rf ${INSTALLED_ROOT}/${name} && ln -s ../../packages/skills/${name} ${INSTALLED_ROOT}/${name}`,
       ),
       "",
     ].join("\n"),

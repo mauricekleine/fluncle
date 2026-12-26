@@ -1,6 +1,6 @@
-# Safety doctrine — your judgment is the gate
+# Safety doctrine: no human approves; Hyperspeed and CI do
 
-This routine runs with **no human approving a merge**. There is no approval prompt before a bump **ships** — merged to `main`, and for a baked pin the box self-deploys it. So the model's judgment is the only safety mechanism on the repo side — and the doctrine is built around one asymmetry:
+This routine runs with **no human approving a merge**: Hyperspeed and CI approve and merge green PRs to `main`, and for a baked pin the box self-deploys it. Your judgment is the first safety check before opening a bump PR, built around one asymmetry:
 
 > **A missed bump is a non-event. A bad shipped bump that takes the box down — with nobody watching — is a real incident.**
 
@@ -22,7 +22,7 @@ Edit the pin → open the PR → wait for CI green → merge. For a baked pin, t
 
 1. **A patch or minor bump of the `fluncle` CLI** (first-party; a stale CLI just lacks a recent command; a patch/minor never removes one). Baked → pin-watch pre-smoke validates it before the live container is touched.
 2. **A patch or minor bump of bun**, edited in **both** places at once (the Dockerfile `FROM oven/bun:` tag + digest and `package.json` `packageManager`, which every workflow reads) — the CI runs on the new bun (the repo-side validation), and the box gets it via pin-watch on the same rebuild as any baked pin.
-3. **SHA-pinning a GitHub Action at its CURRENT major** (replace `@v6` with the commit SHA `v6` resolves to today, recording its major in `references/version-inventory.md`). Changes **no behaviour** — pins the same commit — and the PR's CI run proves the workflow still parses and runs. Fully repo-side; ships on merge. It is the safest thing in the skill.
+3. **Pinning a stray bare GitHub Action tag at its CURRENT major** (replace a bare `@v6` with the commit SHA `v6` resolves to today; the nightly `mk-dependency-upgrades` routine owns routine Actions digest refreshes). Changes **no behaviour**, pins the same commit, and the PR's CI run proves the workflow still parses and runs. Fully repo-side; ships on merge. It is the safest thing in the skill.
 4. **Any newer yt-dlp release.** It is calendar-versioned, so the major rule does not apply, and staleness is its failure mode (inventory § 7).
 
 ## PULL THE BRAKE — report, never ship

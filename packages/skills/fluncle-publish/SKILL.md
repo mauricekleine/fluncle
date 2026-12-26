@@ -64,7 +64,7 @@ No inbox, no manual finish: the push **posts a public Short directly**. The endp
 fluncle admin tracks draft <track_id|log_id> --platform youtube     # uploads a public Short now
 ```
 
-- **The push is the publish.** The operator's run/click is the only gate — there's no review stage, so push only when the video is final. Postiz doesn't return the public URL on create, so the row lands at `published` with no `url`; record the real link later with `… social … --platform youtube --url <url>`.
+- **The push is the publish.** On this manual path there is no review stage after the push, so run it only when the video is final (eligible findings also publish automatically on the 30-minute auto-advance when unpaused; see _The auto-advance_ below). Postiz doesn't return the public URL on create, so the row lands at `published` with no `url`; record the real link later with `… social … --platform youtube --url <url>`.
 - **Content ID is expected.** A short clip with the master usually gets _claimed_ (the rights holder monetizes it, we don't) rather than blocked — that's accepted; the goal is reach, not revenue. (`unlisted`/`private` is in the schema if a review gate is ever wanted — change `type` in `pushYouTubeShort`.)
 
 ## The auto-advance

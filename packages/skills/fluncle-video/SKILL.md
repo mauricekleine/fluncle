@@ -182,7 +182,7 @@ Run from `packages/video` (or `bun run --cwd packages/video <script>`). Use `bun
 
 ## Hard rails
 
-- **Never publish to social.** Rendering is local unless the operator explicitly asks you to upload the R2 bundle. Social publishing is a separate, approval-gated step.
+- **Never publish to social.** Rendering is local unless the operator explicitly asks you to upload the R2 bundle. This skill never posts; social publishing runs separately through the `fluncle-publish` skill (operator-triggered pushes or the gated 30-minute auto-advance).
 - **Audio: the pipeline resolver only (Deezer/iTunes).** Never source audio from YouTube or rip full tracks. No legal audio means no video; stop and report.
 - **One video per run. Never commit or push.** The workbench composition is gitignored scratch; leave it.
 - **Every fact on screen comes from the props' Spotify metadata; every word passes VOICE.md.** Release year and label are authoritative and need no citation. Render only fields the props expose — never invent a fact, never web-search for one.
