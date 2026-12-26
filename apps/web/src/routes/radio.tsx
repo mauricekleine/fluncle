@@ -62,6 +62,9 @@ const SOFT_CORRECT_RATE = 1.03;
 const SKEW_POLL_MS = 45_000;
 
 const CONTROLLER_TICK_MS = 200;
+const SLOT_TIMEOUT_MS = 10_000;
+const INITIAL_RETRY_MS = 1_000;
+const MAX_RETRY_MS = 8_000;
 
 function isNotAllowedError(error: unknown): boolean {
   return error instanceof Error && error.name === "NotAllowedError";
@@ -191,6 +194,14 @@ function silentPosterUrl(track: Track, desktop: boolean, atSeconds = 0): string 
     videoVersion(track.videoSquaredAt),
   );
 }
+
+type SlotMode = "resolve" | "refresh" | "poll" | "online";
+
+type SlotRequest = {
+  controller: AbortController;
+  pending: Promise<RadioNowPlaying> | undefined;
+  reconnecting: boolean;
+};
 
 type Playhead = {
   joinedMidSegment: boolean;
@@ -399,10 +410,8 @@ export function RadioPage() {
   const serverOffsetPerfMsRef = useRef<number | null>(null);
 
   const nextRef = useRef<Track | undefined>(undefined);
-  nextRef.current = next;
 
   const playheadRef = useRef<Playhead | undefined>(undefined);
-  playheadRef.current = playhead;
 
   const needsResumeRef = useRef(false);
   needsResumeRef.current = needsResume;
@@ -419,95 +428,105 @@ export function RadioPage() {
     return perf + serverOffsetPerfMsRef.current;
   }, []);
 
-  const updateSkewFromSample = useCallback(
-    (serverEpochMs: number, sentPerf: number, receivedPerf: number) => {
-      const rtt = Math.max(0, receivedPerf - sentPerf);
-      const sampleOffset = serverEpochMs + rtt / 2 - receivedPerf;
-      serverOffsetPerfMsRef.current =
-        serverOffsetPerfMsRef.current === null
-          ? sampleOffset
-          : serverOffsetPerfMsRef.current * 0.7 + sampleOffset * 0.3;
+  const applySlot = useCallback((slot: RadioNowPlaying, sentPerf: number, mode: SlotMode) => {
+    const receivedPerf = performance.now();
+    const rtt = Math.max(0, receivedPerf - sentPerf);
+    const sampleOffset = slot.serverEpochMs + rtt / 2 - receivedPerf;
+    serverOffsetPerfMsRef.current =
+      serverOffsetPerfMsRef.current === null
+        ? sampleOffset
+        : serverOffsetPerfMsRef.current * 0.7 + sampleOffset * 0.3;
+
+    const head = playheadRef.current;
+    if (mode === "poll" && (!head || slot.currentTrack.trackId === nextRef.current?.trackId)) {
+      return;
+    }
+
+    nextRef.current = slot.nextTrack;
+    setNext(slot.nextTrack);
+    if (
+      (mode === "refresh" || mode === "poll") &&
+      slot.currentTrack.trackId === head?.track.trackId
+    ) {
+      return;
+    }
+
+    setExhausted(false);
+    playheadRef.current = {
+      joinedMidSegment: slot.offsetMs > 0,
+      offsetMs: slot.offsetMs,
+      segmentStartServerMs: receivedPerf + serverOffsetPerfMsRef.current - slot.offsetMs,
+      track: slot.currentTrack,
+    };
+    setPlayhead(playheadRef.current);
+  }, []);
+
+  const requestRef = useRef<SlotRequest | undefined>(undefined);
+  const retryRef = useRef<{ at: number; delay: number } | undefined>(undefined);
+
+  useEffect(
+    () => () => {
+      requestRef.current?.controller.abort();
+      requestRef.current = undefined;
     },
     [],
   );
 
   const resolveSlot = useCallback(
-    async (fromHead = false): Promise<RadioNowPlaying | undefined> => {
+    async (mode: SlotMode = "resolve") => {
+      const previous = requestRef.current;
+      const retry = retryRef.current;
+      const reconnecting = mode === "online";
+      const background = mode === "refresh" || mode === "poll";
+      if (mode === "refresh" || reconnecting) {
+        if (reconnecting && previous?.reconnecting) {
+          return;
+        }
+        previous?.controller.abort();
+        retryRef.current = undefined;
+      } else if (previous || (retry && (mode === "poll" || performance.now() < retry.at))) {
+        return;
+      }
+
+      const controller = new AbortController();
+      const request = { controller, pending: previous?.pending, reconnecting };
+      requestRef.current = request;
+      if (previous?.pending) {
+        await previous.pending.catch(() => {});
+        if (requestRef.current !== request) {
+          return;
+        }
+      }
+
       const sentPerf = performance.now();
-      const slot = await fetchRadioNowPlaying();
-      const receivedPerf = performance.now();
+      const timeout = window.setTimeout(() => controller.abort(), SLOT_TIMEOUT_MS);
+      try {
+        request.pending = fetchRadioNowPlaying(controller.signal);
+        const slot = await request.pending;
+        if (requestRef.current !== request) {
+          return;
+        }
 
-      updateSkewFromSample(slot.serverEpochMs, sentPerf, receivedPerf);
-
-      const offsetMs = fromHead ? 0 : slot.offsetMs;
-
-      setExhausted(false);
-      setPlayhead({
-        joinedMidSegment: !fromHead && slot.offsetMs > 0,
-        offsetMs,
-        segmentStartServerMs:
-          receivedPerf + (serverOffsetPerfMsRef.current ?? Date.now() - receivedPerf) - offsetMs,
-        track: slot.currentTrack,
-      });
-      setNext(slot.nextTrack);
-
-      return slot;
+        retryRef.current = undefined;
+        applySlot(slot, sentPerf, mode);
+      } catch {
+        if (requestRef.current !== request || background) {
+          return;
+        }
+        if (playheadRef.current) {
+          const delay = retry ? Math.min(MAX_RETRY_MS, retry.delay * 2) : INITIAL_RETRY_MS;
+          retryRef.current = { at: performance.now() + delay, delay };
+        }
+        setExhausted(true);
+      } finally {
+        window.clearTimeout(timeout);
+        if (requestRef.current === request) {
+          requestRef.current = undefined;
+        }
+      }
     },
-    [updateSkewFromSample],
+    [applySlot],
   );
-
-  const refreshNextAndSkew = useCallback(async (): Promise<void> => {
-    const sentPerf = performance.now();
-    const slot = await fetchRadioNowPlaying();
-    const receivedPerf = performance.now();
-
-    updateSkewFromSample(slot.serverEpochMs, sentPerf, receivedPerf);
-
-    const head = playheadRef.current;
-    if (!head || slot.currentTrack.trackId === head.track.trackId) {
-      setNext(slot.nextTrack);
-      return;
-    }
-
-    setExhausted(false);
-    setPlayhead({
-      joinedMidSegment: slot.offsetMs > 0,
-      offsetMs: slot.offsetMs,
-      segmentStartServerMs:
-        receivedPerf + (serverOffsetPerfMsRef.current ?? Date.now() - receivedPerf) - slot.offsetMs,
-      track: slot.currentTrack,
-    });
-    setNext(slot.nextTrack);
-  }, [updateSkewFromSample]);
-
-  const advance = useCallback(async () => {
-    const current = playheadRef.current;
-    const preloaded = nextRef.current;
-    nextRef.current = undefined;
-    setNext(undefined);
-
-    if (current && preloaded) {
-      const nextStart = current.segmentStartServerMs + trackSegmentMs(current.track);
-
-      setExhausted(false);
-      setPlayhead({
-        joinedMidSegment: false,
-        offsetMs: 0,
-        segmentStartServerMs: nextStart,
-        track: preloaded,
-      });
-
-      void refreshNextAndSkew().catch(() => {});
-
-      return;
-    }
-
-    try {
-      await resolveSlot();
-    } catch {
-      setExhausted(true);
-    }
-  }, [refreshNextAndSkew, resolveSlot]);
 
   const begin = useCallback(() => {
     setNeedsResume(false);
@@ -526,7 +545,7 @@ export function RadioPage() {
       }
     }
     setPhase("tuning");
-    void resolveSlot().catch(() => setExhausted(true));
+    void resolveSlot();
   }, [muted, resolveSlot]);
 
   const resumePlayback = useCallback(() => {
@@ -594,7 +613,6 @@ export function RadioPage() {
     return () => window.clearTimeout(id);
   }, [phase, markPlaying]);
 
-  const busyRef = useRef(false);
   useEffect(() => {
     if (!started || !playhead) {
       return;
@@ -602,7 +620,7 @@ export function RadioPage() {
 
     const reducedMotion = prefersReducedMotion();
 
-    const tick = () => {
+    const tick = (online = false) => {
       const head = playheadRef.current;
       const overlay = breatherRef.current;
 
@@ -617,70 +635,50 @@ export function RadioPage() {
         overlay.style.opacity = reducedMotion ? "0" : String(breatherDimAt(offsetMs, segMs));
       }
 
-      if (busyRef.current) {
-        return;
-      }
-
       const decision = radioBoundaryDecision(head.segmentStartServerMs, segMs, serverNow());
-
-      if (decision === "advance") {
-        busyRef.current = true;
-        void advance().finally(() => {
-          busyRef.current = false;
-        });
-
+      if (decision === "hold") {
         return;
       }
 
-      if (decision === "resync") {
-        busyRef.current = true;
-        void resolveSlot()
-          .catch(() => setExhausted(true))
-          .finally(() => {
-            busyRef.current = false;
-          });
+      const preloaded = nextRef.current;
+      if (decision === "advance" && preloaded) {
+        nextRef.current = undefined;
+        setNext(undefined);
+        setExhausted(false);
+        playheadRef.current = {
+          joinedMidSegment: false,
+          offsetMs: 0,
+          segmentStartServerMs: head.segmentStartServerMs + segMs,
+          track: preloaded,
+        };
+        setPlayhead(playheadRef.current);
+        void resolveSlot("refresh");
+        return;
       }
+
+      void resolveSlot(online ? "online" : "resolve");
     };
+
+    const onOnline = () => tick(true);
 
     tick();
     const id = window.setInterval(tick, CONTROLLER_TICK_MS);
+    window.addEventListener("online", onOnline);
 
-    return () => window.clearInterval(id);
-  }, [started, playhead, advance, resolveSlot, serverNow]);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [started, playhead, resolveSlot, serverNow]);
 
   useEffect(() => {
     if (!started) {
       return;
     }
 
-    const id = window.setInterval(() => {
-      const sentPerf = performance.now();
-      void fetchRadioNowPlaying()
-        .then((slot) => {
-          const receivedPerf = performance.now();
-          updateSkewFromSample(slot.serverEpochMs, sentPerf, receivedPerf);
-
-          const head = playheadRef.current;
-          const expectedNext = nextRef.current;
-          const serverMovedOn =
-            head !== undefined &&
-            slot.currentTrack.trackId !== head.track.trackId &&
-            slot.currentTrack.trackId !== expectedNext?.trackId;
-
-          if (serverMovedOn && !busyRef.current) {
-            busyRef.current = true;
-            void resolveSlot()
-              .catch(() => undefined)
-              .finally(() => {
-                busyRef.current = false;
-              });
-          }
-        })
-        .catch(() => {});
-    }, SKEW_POLL_MS);
-
+    const id = window.setInterval(() => void resolveSlot("poll"), SKEW_POLL_MS);
     return () => window.clearInterval(id);
-  }, [started, resolveSlot, updateSkewFromSample]);
+  }, [started, resolveSlot]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -739,6 +737,7 @@ export function RadioPage() {
     audio.playbackRate = 1;
 
     let hasStarted = false;
+    let disposed = false;
 
     avStartedRef.current = false;
 
@@ -767,16 +766,19 @@ export function RadioPage() {
       }
 
       audio.play().catch((error: unknown) => {
+        if (disposed) {
+          return;
+        }
         if (isNotAllowedError(error)) {
           setNeedsResume(true);
           return;
         }
-        void resolveSlot().catch(() => setExhausted(true));
+        void resolveSlot();
       });
     };
 
     const onError = () => {
-      void resolveSlot().catch(() => setExhausted(true));
+      void resolveSlot();
     };
 
     const onTimeUpdate = () => {
@@ -865,6 +867,7 @@ export function RadioPage() {
     startBoth();
 
     return () => {
+      disposed = true;
       audio.removeEventListener("error", onError);
       audio.removeEventListener("timeupdate", onTimeUpdate);
       document.removeEventListener("visibilitychange", onVisible);
@@ -924,7 +927,7 @@ export function RadioPage() {
     }
 
     videoStalledRef.current = false;
-    void resolveSlot().catch(() => setExhausted(true));
+    void resolveSlot();
   }, [resolveSlot, serverNow]);
 
   useEffect(() => {
@@ -975,7 +978,7 @@ export function RadioPage() {
             key={videoUrl}
             loop
             muted
-            onError={() => void resolveSlot().catch(() => setExhausted(true))}
+            onError={() => void resolveSlot()}
             playsInline
             poster={posterUrl}
             preload="auto"

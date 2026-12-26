@@ -13,6 +13,11 @@ vi.mock("@/lib/tracks", async (importOriginal) => {
   };
 });
 
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  Link: "a",
+}));
+
 type Listener = (event: FakeEvent) => void;
 
 class FakeEvent {
@@ -372,16 +377,45 @@ function deferred<T>() {
   return { promise, reject, resolve };
 }
 
+const observationUrl = "https://found.fluncle.com/001.1.1A/observation.mp3?v=1";
+
+function radioSlot(): RadioNowPlaying {
+  return {
+    currentTrack: {
+      addedAt: "2026-06-10T00:00:00.000Z",
+      addedToSpotify: true,
+      artists: ["Calibre"],
+      durationMs: 240_000,
+      enrichmentStatus: "done",
+      logId: "001.1.1A",
+      observationAudioUrl: observationUrl,
+      observationDurationMs: 20_000,
+      postedToTelegram: true,
+      spotifyUrl: "https://open.spotify.com/track/track-a",
+      title: "Signal",
+      trackId: "track-a",
+      videoSquaredAt: "2026-06-10T00:00:00.000Z",
+    },
+    offsetMs: 4_000,
+    scheduleVersion: "1:2026-06-10T00:00:00.000Z",
+    serverEpochMs: Date.now(),
+    totalLoopDurationMs: 20_000,
+    trackCount: 1,
+  };
+}
+
 describe("RadioPage persistent audio element", () => {
   let dom: ReturnType<typeof installFakeDom>;
 
   beforeEach(() => {
     fetchRadioNowPlaying.mockReset();
+    vi.useFakeTimers();
     dom = installFakeDom();
   });
 
   afterEach(() => {
     dom.restore();
+    vi.useRealTimers();
   });
 
   it("keeps the exact same audio DOM node from the Begin gesture through first slot arrival", async () => {
@@ -415,30 +449,8 @@ describe("RadioPage persistent audio element", () => {
     expect(container.queryAllByTag("audio")).toHaveLength(1);
     expect(container.queryAllByTag("audio")[0]).toBe(unlockedAudio);
 
-    const observationUrl = "https://found.fluncle.com/001.1.1A/observation.mp3?v=1";
     await act(async () => {
-      slotDeferred.resolve({
-        currentTrack: {
-          addedAt: "2026-06-10T00:00:00.000Z",
-          addedToSpotify: true,
-          artists: ["Calibre"],
-          durationMs: 240_000,
-          enrichmentStatus: "done",
-          logId: "001.1.1A",
-          observationAudioUrl: observationUrl,
-          observationDurationMs: 20_000,
-          postedToTelegram: true,
-          spotifyUrl: "https://open.spotify.com/track/track-a",
-          title: "Signal",
-          trackId: "track-a",
-          videoSquaredAt: "2026-06-10T00:00:00.000Z",
-        },
-        offsetMs: 4_000,
-        scheduleVersion: "1:2026-06-10T00:00:00.000Z",
-        serverEpochMs: Date.now(),
-        totalLoopDurationMs: 20_000,
-        trackCount: 1,
-      });
+      slotDeferred.resolve(radioSlot());
       await slotDeferred.promise;
     });
 
@@ -455,5 +467,71 @@ describe("RadioPage persistent audio element", () => {
     await act(async () => {
       root.unmount();
     });
+  });
+
+  async function beginNearBoundary() {
+    fetchRadioNowPlaying
+      .mockResolvedValueOnce({ ...radioSlot(), offsetMs: 19_400 })
+      .mockRejectedValue(new TypeError("offline"));
+    const { RadioPage } = await import("./radio");
+    const container = dom.doc.createElement("div");
+    dom.doc.body.appendChild(container);
+    const root = createRoot(container as unknown as HTMLElement);
+    await act(async () => root.render(<RadioPage />));
+    await act(async () => {
+      container
+        .queryAllByTag("button")[0]
+        ?.dispatchEvent(new FakeEvent("click", { bubbles: true }));
+    });
+    return { container, root };
+  }
+
+  it("paces failed boundary requests through resync and immediately rejoins when online", async () => {
+    const { container, root } = await beginNearBoundary();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(7100);
+    });
+    expect(fetchRadioNowPlaying.mock.calls.length).toBeGreaterThan(2);
+    expect(fetchRadioNowPlaying.mock.calls.length).toBeLessThanOrEqual(4);
+
+    const before = fetchRadioNowPlaying.mock.calls.length;
+    const recovery = deferred<RadioNowPlaying>();
+    fetchRadioNowPlaying.mockReturnValueOnce(recovery.promise);
+    await act(async () => {
+      dom.doc.dispatchEvent(new FakeEvent("online"));
+      dom.doc.dispatchEvent(new FakeEvent("online"));
+      expect(fetchRadioNowPlaying).toHaveBeenCalledTimes(before + 1);
+      await vi.advanceTimersByTimeAsync(2200);
+    });
+    expect(fetchRadioNowPlaying).toHaveBeenCalledTimes(before + 1);
+    await act(async () => {
+      recovery.resolve({
+        ...radioSlot(),
+        currentTrack: { ...radioSlot().currentTrack, observationAudioUrl: "/recovered.mp3" },
+      });
+    });
+    expect(container.queryAllByTag("audio")[0]?.src).toBe("/recovered.mp3");
+    await act(async () => root.unmount());
+    dom.doc.dispatchEvent(new FakeEvent("online"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchRadioNowPlaying).toHaveBeenCalledTimes(before + 1);
+  });
+
+  it("keeps retrying across the skew poll and recovers without an online event", async () => {
+    const { container, root } = await beginNearBoundary();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(45_100);
+    });
+    const attempts = fetchRadioNowPlaying.mock.calls.length;
+    expect(attempts).toBeLessThanOrEqual(9);
+    expect(container.queryAllByTag("output")).toHaveLength(1);
+
+    fetchRadioNowPlaying.mockImplementation(async () => radioSlot());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8200);
+    });
+    expect(fetchRadioNowPlaying).toHaveBeenCalledTimes(attempts + 1);
+    expect(container.queryAllByTag("output")).toHaveLength(0);
+    await act(async () => root.unmount());
   });
 });

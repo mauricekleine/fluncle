@@ -44,8 +44,8 @@ export async function fetchRandomFindingLogId(): Promise<string | undefined> {
   return data.track.logId || undefined;
 }
 
-export async function fetchRadioNowPlaying(): Promise<RadioNowPlaying> {
-  const response = await fetch("/api/v1/radio/now-playing");
+export async function fetchRadioNowPlaying(signal?: AbortSignal): Promise<RadioNowPlaying> {
+  const response = await fetch("/api/v1/radio/now-playing", { signal });
 
   if (!response.ok) {
     throw new Error(`Failed to load now-playing: ${response.status}`);
