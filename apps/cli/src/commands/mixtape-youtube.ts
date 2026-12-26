@@ -140,9 +140,10 @@ async function putChunk(args: {
 }): Promise<PutResult> {
   const { accessToken, contentLength, contentType, offset, sessionUri, videoPath } = args;
 
-  const body = offset > 0 ? Bun.file(videoPath).slice(offset) : Bun.file(videoPath);
+  const body = Bun.file(videoPath).slice(offset);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${accessToken}`,
+    "Content-Length": String(body.size),
     "Content-Type": contentType,
   };
 
@@ -150,7 +151,7 @@ async function putChunk(args: {
     headers["Content-Range"] = `bytes ${offset}-${contentLength - 1}/${contentLength}`;
   }
 
-  const response = await fetch(sessionUri, { body, headers, method: "PUT" });
+  const response = await fetch(sessionUri, { body: body.stream(), headers, method: "PUT" });
 
   if (response.status === 200 || response.status === 201) {
     const video = (await response.json().catch(() => ({}))) as YoutubeVideoResource;
