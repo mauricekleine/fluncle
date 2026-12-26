@@ -106,12 +106,12 @@ async function resolveOembed(
       return undefined;
     }
 
-    const findings = await getFindingsByArtist(artist.id, artist.name);
-    const cover = findings[0];
-
     const thumbnailUrl =
       artist.imageUrl ??
-      (cover ? albumCoverAtSize(cover.albumImageUrl, "large") : undefined) ??
+      albumCoverAtSize(
+        (await getFindingsByArtist(artist.id, artist.name))[0]?.albumImageUrl,
+        "large",
+      ) ??
       `${siteUrl}/fluncle-cover.png`;
 
     return buildLinkResponse({
