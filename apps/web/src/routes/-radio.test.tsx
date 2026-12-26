@@ -488,6 +488,44 @@ describe("RadioPage persistent audio element", () => {
     return { container, root };
   }
 
+  it.each([11_000, 14_000])("continues playback when every lookup takes %i ms", async (delay) => {
+    const { RadioPage } = await import("./radio");
+    const container = dom.doc.createElement("div");
+    dom.doc.body.appendChild(container);
+    const root = createRoot(container as unknown as HTMLElement);
+    let completed = 0;
+    fetchRadioNowPlaying.mockImplementation(async (signal) => {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, delay);
+        signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(signal.reason);
+        });
+      });
+      completed += 1;
+      const slot = radioSlot();
+      return {
+        ...slot,
+        currentTrack: { ...slot.currentTrack, observationAudioUrl: `/slot-${completed}.mp3` },
+      };
+    });
+    await act(async () => root.render(<RadioPage />));
+    await act(async () => {
+      container
+        .queryAllByTag("button")[0]
+        ?.dispatchEvent(new FakeEvent("click", { bubbles: true }));
+    });
+    for (let second = 0; second < 120; second += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+    }
+    expect(completed).toBeGreaterThanOrEqual(4);
+    expect(container.queryAllByTag("output")).toHaveLength(0);
+    expect(container.queryAllByTag("audio")[0]?.src).not.toBe("/slot-1.mp3");
+    await act(async () => root.unmount());
+  });
+
   it("paces failed boundary requests through resync and immediately rejoins when online", async () => {
     const { container, root } = await beginNearBoundary();
     await act(async () => {

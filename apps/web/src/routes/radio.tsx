@@ -62,7 +62,7 @@ const SOFT_CORRECT_RATE = 1.03;
 const SKEW_POLL_MS = 45_000;
 
 const CONTROLLER_TICK_MS = 200;
-const SLOT_TIMEOUT_MS = 10_000;
+const MIN_SLOT_TIMEOUT_MS = 10_000;
 const INITIAL_RETRY_MS = 1_000;
 const MAX_RETRY_MS = 8_000;
 
@@ -461,6 +461,7 @@ export function RadioPage() {
     setPlayhead(playheadRef.current);
   }, []);
 
+  const timeoutMsRef = useRef<number | undefined>(undefined);
   const requestRef = useRef<SlotRequest | undefined>(undefined);
   const retryRef = useRef<{ at: number; delay: number } | undefined>(undefined);
 
@@ -499,9 +500,16 @@ export function RadioPage() {
       }
 
       const sentPerf = performance.now();
-      const timeout = playheadRef.current
-        ? window.setTimeout(() => controller.abort(), SLOT_TIMEOUT_MS)
-        : undefined;
+      const timeoutMs = timeoutMsRef.current;
+      const timeout =
+        timeoutMs === undefined
+          ? undefined
+          : window.setTimeout(() => {
+              if (requestRef.current === request) {
+                timeoutMsRef.current = undefined;
+                controller.abort();
+              }
+            }, timeoutMs);
       try {
         request.pending = fetchRadioNowPlaying(controller.signal);
         const slot = await request.pending;
@@ -510,6 +518,7 @@ export function RadioPage() {
         }
 
         retryRef.current = undefined;
+        timeoutMsRef.current = Math.max(MIN_SLOT_TIMEOUT_MS, 2 * (performance.now() - sentPerf));
         applySlot(slot, sentPerf, mode);
       } catch {
         if (requestRef.current !== request || background) {
