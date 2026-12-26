@@ -1,8 +1,8 @@
-import { type Client } from "@libsql/client";
+import { type Client, type TransactionMode } from "@libsql/client";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createIntegrationDb } from "./integration-db";
 import {
   healthSnapshotOperationKey,
@@ -22,6 +22,32 @@ const CHECK: HealthCheckInput = {
 const CHECKS: HealthCheckInput[] = [CHECK];
 
 describe("receipt-backed health snapshots", () => {
+  it("uses one transaction batch for a full snapshot", async () => {
+    await withFileDb(async (client) => {
+      const begin = client.transaction.bind(client);
+      const sizes: number[] = [];
+      vi.spyOn(client, "transaction").mockImplementation(async (mode?: TransactionMode) => {
+        const transaction = await begin(mode);
+        const batch = transaction.batch.bind(transaction);
+        vi.spyOn(transaction, "batch").mockImplementation((statements) => {
+          sizes.push(statements.length);
+          return batch(statements);
+        });
+        return transaction;
+      });
+      const checks = Array.from({ length: 128 }, (_, i) => ({ ...CHECK, service: `check-${i}` }));
+      const result = await recordHealthSnapshotWithReceiptFor(
+        client,
+        healthSnapshotOperationKey(PRODUCER, AT),
+        PRODUCER,
+        AT,
+        checks,
+      );
+      expect(result.outcome).toBe("committed");
+      expect(sizes).toEqual([4 * checks.length + 1]);
+    });
+  });
+
   it("applies repeated services in order and retains the newest samples and transitions", async () => {
     await withFileDb(async (client) => {
       const earlier = "2026-08-26T11:59:00.000Z";
