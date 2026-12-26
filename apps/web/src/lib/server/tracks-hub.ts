@@ -56,6 +56,8 @@ import { publicTrackWhere } from "../../db/public-track-visibility";
 
 export const TRACKS_HUB_PAGE_SIZE = 48;
 
+const YEAR_FILTER_OFFSET_PAGES = 96;
+
 export const TRACKS_HUB_ORDER_BY = "tracks.release_date desc, tracks.track_id desc";
 
 const PUBLIC_VISIBILITY_CLAUSE: Clause = {
@@ -218,25 +220,21 @@ const HUB_AGGREGATE_TTL_MS = 60_000;
 
 const HUB_AGGREGATE_CACHE_MAX = 32;
 
-type HubAggregateEntry = { expires: number; throughPage: number; value: Promise<unknown> };
+type HubAggregateEntry = { expires: number; value: Promise<unknown> };
 
 const hubAggregateCache = new Map<string, HubAggregateEntry>();
 
-async function memoizedAggregate<T>(
-  key: string,
-  load: () => Promise<T>,
-  throughPage = Infinity,
-): Promise<T> {
+async function memoizedAggregate<T>(key: string, load: () => Promise<T>): Promise<T> {
   const cached = hubAggregateCache.get(key);
   const now = Date.now();
 
-  if (cached && cached.expires > now && cached.throughPage >= throughPage) {
+  if (cached && cached.expires > now) {
     return cached.value as Promise<T>;
   }
 
   const value = load();
 
-  hubAggregateCache.set(key, { expires: now + HUB_AGGREGATE_TTL_MS, throughPage, value });
+  hubAggregateCache.set(key, { expires: now + HUB_AGGREGATE_TTL_MS, value });
 
   if (hubAggregateCache.size > HUB_AGGREGATE_CACHE_MAX) {
     const oldest = hubAggregateCache.keys().next();
@@ -249,9 +247,7 @@ async function memoizedAggregate<T>(
   try {
     return await value;
   } catch (error) {
-    if (hubAggregateCache.get(key)?.value === value) {
-      hubAggregateCache.delete(key);
-    }
+    hubAggregateCache.delete(key);
 
     throw error;
   }
@@ -577,12 +573,24 @@ function isYearOnlyFilter(filters: TracksHubFilters, resolved: ResolvedFilterEnt
   );
 }
 
+function useTracksHubOffset(
+  filters: TracksHubFilters,
+  resolved: ResolvedFilterEntities,
+  page: number,
+): boolean {
+  return (
+    isShallowHubPage(page, TRACKS_HUB_PAGE_SIZE) ||
+    (page <= YEAR_FILTER_OFFSET_PAGES && isYearOnlyFilter(filters, resolved))
+  );
+}
+
 async function extractTracksHubAnchors(
-  clauses: Clause[],
-  throughPage?: number,
+  filters: TracksHubFilters,
+  resolved: ResolvedFilterEntities,
+  today?: string,
 ): Promise<HubPageAnchor[]> {
   const db = await getDb();
-  const query = hubAnchorExtractionQuery(tracksHubOrderedShape(clauses), throughPage);
+  const query = tracksHubAnchorExtractionQuery(filters, resolved, today);
   const result = await db.execute(query);
 
   return hubPageAnchorsFromRows(
@@ -698,19 +706,14 @@ export async function listTracksHubPage(
       ...baseResult,
       rows: [...(headResult?.rows ?? []), ...(projectedRows?.rows.slice(projectedSkip) ?? [])],
     };
-  } else if (isShallowHubPage(page, limit)) {
+  } else if (useTracksHubOffset(filters, resolved, page)) {
     [total, idsResult] = await Promise.all([
       countTracksHub(filters, resolved, today, futureCount),
-      db.execute(tracksHubIdPageQuery(filters, limit, (page - 1) * limit, resolved, today)),
+      db.execute(tracksHubIdPageQuery(filters, limit, logicalRank, resolved, today)),
     ]);
   } else if (!unfiltered || retainedHeadRows > 0) {
-    const throughPage = isYearOnlyFilter(filters, resolved)
-      ? 2 ** Math.ceil(Math.log2(page))
-      : undefined;
-    const anchorsPromise = memoizedAggregate(
-      aggregateKey("anchors", clauses),
-      () => extractTracksHubAnchors(clauses, throughPage),
-      throughPage,
+    const anchorsPromise = memoizedAggregate(aggregateKey("anchors", clauses), () =>
+      extractTracksHubAnchors(filters, resolved, today),
     );
     const result = await Promise.all([
       countTracksHub(filters, resolved, today, futureCount),
