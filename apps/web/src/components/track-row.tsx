@@ -1,5 +1,6 @@
 import { CaretRightIcon, DotsThreeIcon, FilmStripIcon, WaveformIcon } from "@phosphor-icons/react";
 import { Link } from "@tanstack/react-router";
+import { memo } from "react";
 import { siMixcloud, siSoundcloud, siSpotify, siTiktok, siYoutube } from "simple-icons";
 import { BrandIcon } from "@/components/brand-icon";
 import { PlayCover } from "@/components/player/playable-list";
@@ -23,7 +24,13 @@ import { type QueueTrack } from "@/lib/preview-player";
 import { type Track } from "@/lib/tracks";
 import { cn } from "@/lib/utils";
 
-export function TrackRow({ track, trackNumber }: { track: FeedItem; trackNumber: number }) {
+export const TrackRow = memo(function TrackRow({
+  track,
+  trackNumber,
+}: {
+  track: FeedItem;
+  trackNumber: number;
+}) {
   if (track.type === "mixtape") {
     const logId = track.logId as string;
     const bangersLabel = bangersCount(track.memberCount);
@@ -164,7 +171,7 @@ export function TrackRow({ track, trackNumber }: { track: FeedItem; trackNumber:
       </span>
     </li>
   );
-}
+});
 
 function MixtapeLinksMenu({ track }: { track: Extract<FeedItem, { type: "mixtape" }> }) {
   const shareHref = track.logId ? `/log/${track.logId}` : "/";
