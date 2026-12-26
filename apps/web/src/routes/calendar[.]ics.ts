@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { type MixtapeDTO, type RecordingDTO } from "@fluncle/contracts";
+import { type RecordingDTO } from "@fluncle/contracts";
 import { logPageUrl, siteUrl, twitchUrl } from "../lib/fluncle-links";
 import { mixtapeDisplayTitle } from "../lib/mixtapes";
-import { listCalendarMixtapes } from "../lib/server/mixtapes";
+import { type CalendarMixtape, listCalendarMixtapes } from "../lib/server/mixtapes";
 import { listUpcomingPlans } from "../lib/server/recordings";
 
 const PRODID = "-//Fluncle//Live Sessions//EN";
@@ -85,7 +85,7 @@ function buildPlanEvent(plan: RecordingDTO, now: Date, dtstamp: string): string[
   ];
 }
 
-function buildMixtapeEvent(mixtape: MixtapeDTO, dtstamp: string): string[] | null {
+function buildMixtapeEvent(mixtape: CalendarMixtape, dtstamp: string): string[] | null {
   if (mixtape.status !== "published") {
     return null;
   }
@@ -118,7 +118,7 @@ function buildMixtapeEvent(mixtape: MixtapeDTO, dtstamp: string): string[] | nul
   ];
 }
 
-function eventUid(mixtape: MixtapeDTO): string {
+function eventUid(mixtape: CalendarMixtape): string {
   const anchor = mixtape.logId ?? mixtape.id ?? mixtape.title;
   return `mixtape-${anchor}@fluncle.com`;
 }
@@ -132,7 +132,7 @@ function formatCueTracklist(plan: RecordingDTO): string {
     .join("\n");
 }
 
-function formatMemberTracklist(mixtape: MixtapeDTO): string {
+function formatMemberTracklist(mixtape: CalendarMixtape): string {
   if (!mixtape.members || mixtape.members.length === 0) {
     return "";
   }

@@ -1,11 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { mixtapeLogId } from "../mixtape-log-id";
-import { type MixtapeDTO, type MixtapeStatus, rowToMixtape } from "../mixtapes";
+import { type MixtapeDTO, type MixtapeMember, type MixtapeStatus, rowToMixtape } from "../mixtapes";
 import { getDb, typedRow, typedRows } from "./db";
 import { purgeLogCache } from "./edge-cache";
 import { ApiError } from "./api-error";
+import { parseArtistsJson } from "./artist-names";
 import { postMixtapeToTelegram } from "./telegram";
-import { getTrackByIdOrLogId, getTracksForMixtape, toPublicTrackListItem } from "./tracks";
+import {
+  FINDINGS_FROM,
+  getTrackByIdOrLogId,
+  getTracksForMixtape,
+  toPublicTrackListItem,
+} from "./tracks";
 
 function purgeMixtapeLogCache(mixtape: MixtapeDTO): MixtapeDTO {
   purgeLogCache(mixtape.logId);
@@ -559,18 +565,63 @@ export async function listMixtapes({
     : rows.map((row) => rowToMixtape(row, []));
 }
 
-export async function listCalendarMixtapes(): Promise<MixtapeDTO[]> {
+export type CalendarMixtape = Pick<
+  MixtapeDTO,
+  "id" | "logId" | "note" | "recordedAt" | "status" | "title"
+> & {
+  members: Pick<MixtapeMember, "artists" | "title">[];
+};
+
+export async function listCalendarMixtapes(): Promise<CalendarMixtape[]> {
   const db = await getDb();
   const result = await db.execute({
-    sql: `${MIXTAPE_SELECT}
+    sql: `select m.id, m.log_id, m.note, m.recorded_at, m.status, m.title
+          from mixtapes m
           where m.status = 'published'
           order by coalesce(m.recorded_at, m.added_at, m.created_at) asc, m.id asc
           limit 108`,
   });
 
-  const rows = typedRows<MixtapeRow>(result.rows);
+  const rows = typedRows<
+    Pick<MixtapeRow, "id" | "log_id" | "note" | "recorded_at" | "status" | "title">
+  >(result.rows);
+  if (rows.length === 0) {
+    return [];
+  }
 
-  return Promise.all(rows.map((row) => hydrateMixtape(row)));
+  const mixtapes = new Map<string, CalendarMixtape>();
+  for (const row of rows) {
+    mixtapes.set(row.id, {
+      id: row.id,
+      logId: row.log_id ?? undefined,
+      members: [],
+      note: row.note ?? undefined,
+      recordedAt: row.recorded_at ?? undefined,
+      status: row.status,
+      title: row.title,
+    });
+  }
+
+  const ids = [...mixtapes.keys()];
+  const members = await db.execute({
+    args: ids,
+    sql: `select mt.mixtape_id, tracks.title, tracks.artists_json
+          from ${FINDINGS_FROM}
+          join mixtape_tracks mt on mt.track_id = tracks.track_id
+          where mt.mixtape_id in (${ids.map(() => "?").join(", ")})
+          order by mt.mixtape_id, mt.position`,
+  });
+
+  for (const row of typedRows<{ artists_json: string; mixtape_id: string; title: string }>(
+    members.rows,
+  )) {
+    mixtapes.get(row.mixtape_id)?.members.push({
+      artists: parseArtistsJson(row.artists_json),
+      title: row.title,
+    });
+  }
+
+  return [...mixtapes.values()];
 }
 
 const MIXTAPE_SELECT = `select
