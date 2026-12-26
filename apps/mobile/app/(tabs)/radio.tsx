@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, StyleSheet, Text, View } from "react-native";
 import Animated, {
   Easing,
@@ -22,12 +22,8 @@ import {
 import { CosmosBackdrop } from "@/components/cosmos-backdrop";
 import { HeatButton } from "@/components/heat-button";
 import { radioArtworkUrl } from "@/lib/media";
-import {
-  radioBoundaryDecision,
-  radioSkewSample,
-  segmentMs,
-  smoothSkew,
-} from "@/lib/radio-schedule";
+import { createRadioController, type Playhead } from "@/lib/radio-controller";
+import { segmentMs } from "@/lib/radio-schedule";
 import { color, font, radius } from "@/theme/tokens";
 
 const COPY = {
@@ -45,13 +41,6 @@ const COPY = {
 const CONTROLLER_TICK_MS = 250;
 
 const SKEW_POLL_MS = 45_000;
-
-type Playhead = {
-  segmentStartServerMs: number;
-
-  offsetMs: number;
-  track: TrackListItem;
-};
 
 type Phase = "idle" | "playing" | "tuning";
 
@@ -71,26 +60,31 @@ export default function RadioScreen() {
   const [playhead, setPlayhead] = useState<Playhead | undefined>(undefined);
   const [exhausted, setExhausted] = useState(false);
 
-  const skewRef = useRef(0);
-
-  const nextRef = useRef<TrackListItem | undefined>(undefined);
-
-  const playheadRef = useRef<Playhead | undefined>(undefined);
-
   const phaseRef = useRef<Phase>(phase);
 
-  useEffect(() => {
-    playheadRef.current = playhead;
-  }, [playhead]);
   useEffect(() => {
     phaseRef.current = phase;
   }, [phase]);
 
-  const busyRef = useRef(false);
-
   const startedSegRef = useRef(false);
 
-  const serverNow = useCallback(() => Date.now() + skewRef.current, []);
+  const radio = useMemo(
+    () =>
+      createRadioController(
+        fetchSlot,
+        (head) => {
+          startedSegRef.current = false;
+          setExhausted(false);
+          setPlayhead(head);
+          setPhase("playing");
+        },
+        () => {
+          setExhausted(true);
+          setPhase("playing");
+        },
+      ),
+    [fetchSlot],
+  );
 
   const observationUrl = playhead?.track.observationAudioUrl ?? null;
   const player = useAudioPlayer(observationUrl);
@@ -103,77 +97,23 @@ export default function RadioScreen() {
 
   const focusedRef = useRef(true);
 
-  const resolveSlot = useCallback(
-    async (fromHead = false): Promise<void> => {
-      const { receivedAt, sentAt, slot } = await fetchSlot();
-      skewRef.current = smoothSkew(
-        skewRef.current,
-        radioSkewSample(slot.serverEpochMs, sentAt, receivedAt),
-      );
-
-      const offsetMs = fromHead ? 0 : slot.offsetMs;
-
-      nextRef.current = slot.nextTrack;
-      startedSegRef.current = false;
-      setExhausted(false);
-      setPlayhead({
-        offsetMs,
-        segmentStartServerMs: Date.now() + skewRef.current - offsetMs,
-        track: slot.currentTrack,
-      });
-    },
-    [fetchSlot],
-  );
-
-  const advance = useCallback(async () => {
-    const current = playheadRef.current;
-    const preloaded = nextRef.current;
-
-    if (current && preloaded) {
-      nextRef.current = undefined;
-      startedSegRef.current = false;
-      setExhausted(false);
-      setPlayhead({
-        offsetMs: 0,
-        segmentStartServerMs:
-          current.segmentStartServerMs + segmentMs(current.track.observationDurationMs),
-        track: preloaded,
-      });
-
-      void resolveSlot(true).catch(() => {});
-
-      return;
-    }
-
-    try {
-      await resolveSlot();
-    } catch {
-      setExhausted(true);
-    }
-  }, [resolveSlot]);
-
   const begin = useCallback(() => {
     claimAudioFocus();
     configureRadioAudioSession();
     setPhase("tuning");
-    resolveSlot()
-      .then(() => setPhase("playing"))
-      .catch(() => {
-        setExhausted(true);
-        setPhase("playing");
-      });
-  }, [resolveSlot]);
+    void radio.tune();
+  }, [radio]);
 
   const stop = useCallback(() => {
+    radio.stop();
     playerRef.current.pause();
     playerRef.current.setActiveForLockScreen(false);
     configureAudioSession();
     startedSegRef.current = false;
     setPlayhead(undefined);
-    nextRef.current = undefined;
     setExhausted(false);
     setPhase("idle");
-  }, []);
+  }, [radio]);
 
   useEffect(() => {
     if (
@@ -189,86 +129,35 @@ export default function RadioScreen() {
     startedSegRef.current = true;
 
     const seg = segmentMs(playhead.track.observationDurationMs);
-    const expected = serverNow() - playhead.segmentStartServerMs;
+    const expected = radio.serverNow() - playhead.segmentStartServerMs;
 
     void player.seekTo(Math.max(0, Math.min(expected, seg)) / 1000);
     player.play();
 
     player.setActiveForLockScreen(true, lockMeta(playhead.track), { isLiveStream: true });
-  }, [playhead, observationUrl, status.isLoaded, player, serverNow]);
+  }, [playhead, observationUrl, status.isLoaded, player, radio]);
 
   useEffect(() => {
     if (phase !== "playing" || !playhead) {
       return;
     }
 
-    const tick = () => {
-      const head = playheadRef.current;
-
-      if (!focusedRef.current || !head || busyRef.current) {
-        return;
+    const tick = setInterval(() => {
+      if (focusedRef.current) {
+        void radio.tick();
       }
-
-      const seg = segmentMs(head.track.observationDurationMs);
-      const decision = radioBoundaryDecision(head.segmentStartServerMs, seg, serverNow());
-
-      if (decision === "advance") {
-        busyRef.current = true;
-        void advance().finally(() => {
-          busyRef.current = false;
-        });
-
-        return;
+    }, CONTROLLER_TICK_MS);
+    const poll = setInterval(() => {
+      if (focusedRef.current) {
+        void radio.poll();
       }
-
-      if (decision === "resync") {
-        busyRef.current = true;
-        void resolveSlot()
-          .catch(() => setExhausted(true))
-          .finally(() => {
-            busyRef.current = false;
-          });
-      }
-    };
-
-    const id = setInterval(tick, CONTROLLER_TICK_MS);
-
-    return () => clearInterval(id);
-  }, [phase, playhead, advance, resolveSlot, serverNow]);
-
-  useEffect(() => {
-    if (phase !== "playing" || !playhead) {
-      return;
-    }
-
-    const id = setInterval(() => {
-      void fetchSlot()
-        .then(({ receivedAt, sentAt, slot }) => {
-          skewRef.current = smoothSkew(
-            skewRef.current,
-            radioSkewSample(slot.serverEpochMs, sentAt, receivedAt),
-          );
-
-          const head = playheadRef.current;
-          const movedOn =
-            head !== undefined &&
-            slot.currentTrack.trackId !== head.track.trackId &&
-            slot.currentTrack.trackId !== nextRef.current?.trackId;
-
-          if (movedOn && !busyRef.current) {
-            busyRef.current = true;
-            void resolveSlot()
-              .catch(() => undefined)
-              .finally(() => {
-                busyRef.current = false;
-              });
-          }
-        })
-        .catch(() => {});
     }, SKEW_POLL_MS);
 
-    return () => clearInterval(id);
-  }, [phase, playhead, fetchSlot, resolveSlot]);
+    return () => {
+      clearInterval(tick);
+      clearInterval(poll);
+    };
+  }, [phase, playhead, radio]);
 
   useEffect(() => {
     if (phase !== "playing") {
@@ -276,37 +165,32 @@ export default function RadioScreen() {
     }
 
     const sub = AppState.addEventListener("change", (next) => {
-      if (next === "active" && !busyRef.current) {
-        busyRef.current = true;
-        void resolveSlot()
-          .catch(() => setExhausted(true))
-          .finally(() => {
-            busyRef.current = false;
-          });
+      if (next === "active" && focusedRef.current) {
+        void radio.tune();
       }
     });
 
     return () => sub.remove();
-  }, [phase, resolveSlot]);
+  }, [phase, radio]);
 
   useFocusEffect(
     useCallback(() => {
       focusedRef.current = true;
 
-      if (phaseRef.current === "playing") {
+      if (phaseRef.current !== "idle") {
         claimAudioFocus();
         configureRadioAudioSession();
-        startedSegRef.current = false;
-        void resolveSlot().catch(() => setExhausted(true));
+        void radio.tune();
       }
 
       return () => {
         focusedRef.current = false;
+        radio.cancel();
         playerRef.current.pause();
         playerRef.current.setActiveForLockScreen(false);
         configureAudioSession();
       };
-    }, [resolveSlot]),
+    }, [radio]),
   );
 
   if (phase === "idle") {

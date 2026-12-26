@@ -1,0 +1,143 @@
+import { type TrackListItem } from "@fluncle/contracts";
+import { type RadioSlotFetch } from "@/api/hooks";
+import { createRadioController } from "@/lib/radio-controller";
+
+function assertEqual<T>(actual: T, expected: T, message: string): void {
+  if (actual !== expected) {
+    throw new Error(`${message}: expected ${String(expected)}, got ${String(actual)}`);
+  }
+}
+
+function track(trackId: string): TrackListItem {
+  return {
+    addedAt: "2026-06-21T10:00:00.000Z",
+    addedToSpotify: true,
+    artists: ["Tester"],
+    durationMs: 200_000,
+    enrichmentStatus: "done",
+    observationDurationMs: 12_000,
+    postedToTelegram: false,
+    spotifyUrl: "https://open.spotify.com/track/abc",
+    title: trackId,
+    trackId,
+  };
+}
+
+let now = 0;
+function sample(id: string, next?: string): RadioSlotFetch {
+  return {
+    receivedAt: now,
+    sentAt: now,
+    slot: {
+      currentTrack: track(id),
+      nextTrack: next ? track(next) : undefined,
+      offsetMs: 11_400,
+      scheduleVersion: "1",
+      serverEpochMs: now,
+      totalLoopDurationMs: next ? 24_000 : 12_000,
+      trackCount: next ? 2 : 1,
+    },
+  };
+}
+
+const wallClock = Date.now;
+const monotonicClock = Object.getOwnPropertyDescriptors(performance).now;
+try {
+  Date.now = () => now;
+  performance.now = () => now;
+
+  const plays: string[] = [];
+  let errors = 0;
+  let calls = 0;
+  let respond = async () => sample("a", "b");
+  const radio = createRadioController(
+    () => {
+      calls++;
+      return respond();
+    },
+    (head) => plays.push(head.track.trackId),
+    () => errors++,
+  );
+
+  await radio.tune();
+  respond = async () => {
+    throw new Error("unavailable");
+  };
+
+  now = 1000;
+  await radio.tick();
+  assertEqual(plays.join(), "a,b", "the buffered track starts despite the failed refresh");
+  assertEqual(errors, 0, "a failed refresh leaves playback visible");
+
+  for (; now <= 36_000; now += 250) {
+    await radio.tick();
+  }
+  assertEqual(
+    calls,
+    5,
+    "one join, one refresh and three failed handoffs across advance and resync",
+  );
+  assertEqual(errors, 3, "handoff failures surface to the listener");
+
+  respond = async () => sample("live");
+  for (; now <= 45_000; now += 250) {
+    await radio.tick();
+    if (plays.at(-1) === "live") {
+      break;
+    }
+  }
+  assertEqual(plays.join(), "a,b,live", "automatic recovery needs no connectivity event");
+
+  const slowReply = Promise.withResolvers<RadioSlotFetch>();
+  respond = () => slowReply.promise;
+  now += 1000;
+  const slow = radio.tick();
+  now += 11_500;
+  void radio.tick();
+  void radio.poll();
+  void radio.tune();
+  assertEqual(calls, 7, "slow handoffs survive ticks, polls and foregrounding without overlap");
+  slowReply.resolve(sample("slow"));
+  await slow;
+  assertEqual(plays.at(-1), "slow", "a healthy slow response still plays");
+
+  now += 1000;
+  const lateReply = Promise.withResolvers<RadioSlotFetch>();
+  respond = () => lateReply.promise;
+  const late = radio.tick();
+  radio.stop();
+  respond = async () => sample("restart");
+  await radio.tune();
+  lateReply.resolve(sample("stale"));
+  await late;
+  assertEqual(plays.at(-1), "restart", "a stopped session cannot replace the new playhead");
+
+  respond = async () => {
+    throw new Error("network down");
+  };
+  now += 1000;
+  await radio.tick();
+  assertEqual(errors, 4, "a single-track boundary failure surfaces");
+  respond = async () => sample("manual");
+  await radio.tune();
+  assertEqual(plays.at(-1), "manual", "explicit retry bypasses the wait");
+
+  respond = async () => sample("a", "b");
+  await radio.tune();
+  const refresh = Promise.withResolvers<RadioSlotFetch>();
+  respond = () => refresh.promise;
+  now += 1000;
+  const handoff = radio.tick();
+  const playCount = plays.length;
+  now += 11_300;
+  refresh.resolve(sample("b", "c"));
+  await handoff;
+  assertEqual(plays.length, playCount, "a late refresh cannot restart a buffered track");
+  now += 1000;
+  respond = async () => sample("c");
+  await radio.tick();
+  assertEqual(plays.at(-1), "c", "the next handoff still follows the live clock");
+} finally {
+  Date.now = wallClock;
+  Object.defineProperty(performance, "now", monotonicClock);
+}

@@ -129,15 +129,32 @@ export function useMixableTracks(params: {
 
 export type RadioSlotFetch = { receivedAt: number; sentAt: number; slot: RadioNowPlaying };
 
-export function useRadioSlotFetcher(): () => Promise<RadioSlotFetch> {
+export function useRadioSlotFetcher() {
   const queryClient = useQueryClient();
 
-  return useCallback(async () => {
-    const options = orpc.get_radio_now_playing.queryOptions();
-    const sentAt = Date.now();
-    const res = await queryClient.fetchQuery({ ...options, gcTime: 0, staleTime: 0 });
-    const receivedAt = Date.now();
+  return useCallback(
+    async (signal: AbortSignal): Promise<RadioSlotFetch> => {
+      const options = orpc.get_radio_now_playing.queryOptions();
+      const cancel = () =>
+        void queryClient.cancelQueries({ exact: true, queryKey: options.queryKey });
+      signal.addEventListener("abort", cancel);
+      try {
+        let sentAt = Date.now();
+        const res = await queryClient.fetchQuery({
+          ...options,
+          gcTime: 0,
+          queryFn: (context) => {
+            sentAt = Date.now();
+            return options.queryFn(context);
+          },
+          staleTime: 0,
+        });
 
-    return { receivedAt, sentAt, slot: res.nowPlaying };
-  }, [queryClient]);
+        return { receivedAt: Date.now(), sentAt, slot: res.nowPlaying };
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+    },
+    [queryClient],
+  );
 }
