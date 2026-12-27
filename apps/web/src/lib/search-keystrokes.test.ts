@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { bufferPendingKey, type PendingKey } from "./search-keystrokes";
+import { bufferPendingKey, isSearchShortcut, type PendingKey } from "./search-keystrokes";
 
-function press(key: string, modifiers: Partial<PendingKey> = {}): PendingKey {
+function press(key: string | undefined, modifiers: Partial<PendingKey> = {}): PendingKey {
   return { altKey: false, ctrlKey: false, isComposing: false, key, metaKey: false, ...modifiers };
 }
 
@@ -41,5 +41,26 @@ describe("bufferPendingKey", () => {
     expect(bufferPendingKey("", press("Tab"))).toEqual({ kind: "pass" });
     expect(bufferPendingKey("", press("Shift"))).toEqual({ kind: "pass" });
     expect(bufferPendingKey("", press("a", { isComposing: true }))).toEqual({ kind: "pass" });
+  });
+
+  it("ignores a keydown that carries no key", () => {
+    expect(bufferPendingKey("abc", press(undefined))).toEqual({ kind: "pass" });
+  });
+});
+
+describe("isSearchShortcut", () => {
+  it("matches K with either command modifier, in any case", () => {
+    expect(isSearchShortcut(press("k", { metaKey: true }))).toBe(true);
+    expect(isSearchShortcut(press("K", { ctrlKey: true }))).toBe(true);
+  });
+
+  it("ignores a bare K and other modified keys", () => {
+    expect(isSearchShortcut(press("k"))).toBe(false);
+    expect(isSearchShortcut(press("j", { metaKey: true }))).toBe(false);
+  });
+
+  it("ignores a keydown that carries no key", () => {
+    expect(isSearchShortcut(press(undefined))).toBe(false);
+    expect(isSearchShortcut(press(undefined, { metaKey: true }))).toBe(false);
   });
 });

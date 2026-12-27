@@ -12,7 +12,7 @@ import {
 } from "react";
 import { LazyPopupBoundary } from "@/components/lazy-popup-boundary";
 import { lazyNamed } from "@/lib/lazy-named";
-import { bufferPendingKey } from "@/lib/search-keystrokes";
+import { bufferPendingKey, isSearchShortcut } from "@/lib/search-keystrokes";
 
 const loadSearchDialog = () => import("@/components/search/search-dialog");
 const SearchDialog = lazyNamed(loadSearchDialog, "SearchDialog");
@@ -61,7 +61,7 @@ export function SearchProvider({ children }: { children: ReactNode }): ReactNode
         return;
       }
 
-      if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
+      if (isSearchShortcut(event)) {
         event.preventDefault();
         prefetchSearchDialog();
         setOpen((current) => !current);

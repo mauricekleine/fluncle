@@ -5,6 +5,7 @@ import { DropdownMenu, DropdownMenuTrigger } from "@fluncle/ui/components/dropdo
 import { Sheet, SheetTrigger } from "@fluncle/ui/components/sheet";
 import { LazyPopupBoundary } from "@/components/lazy-popup-boundary";
 import { lazyNamed } from "@/lib/lazy-named";
+import { isSearchShortcut } from "@/lib/search-keystrokes";
 
 const loadBrowsePopup = () => import("@/components/nav/browse-popup");
 const BrowseDropdownContent = lazyNamed(loadBrowsePopup, "BrowseDropdownContent");
@@ -31,10 +32,6 @@ type PresentationProps = {
   shortcuts?: BrowseShortcuts;
   triggerRef: RefObject<HTMLButtonElement | null>;
 };
-
-export function isSearchShortcut(event: Pick<KeyboardEvent, "ctrlKey" | "key" | "metaKey">) {
-  return event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey);
-}
 
 function prefetchBrowsePopup(): void {
   void loadBrowsePopup();
