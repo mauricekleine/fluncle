@@ -192,6 +192,15 @@ export function getRequestScopedValue<Value>(key: symbol, create: () => Value): 
   return scope.values.get(key) as Value;
 }
 
+export function keepDatabaseRequestAlive(work: Promise<unknown>): void {
+  databaseRequestScope.getStore()?.waitUntil(
+    work.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+}
+
 export function getRequestScopedDatabaseClient<ClientResult extends Client | undefined>(
   slot: DatabaseClientSlot,
   create: () => Promise<ClientResult>,

@@ -813,6 +813,49 @@ describe("the page-independent aggregates are memoised", () => {
     expect(ids(next.items)).toEqual(["a"]);
   });
 
+  it("keeps the request that started a shared load alive until the load settles", async () => {
+    await seedTrack({ releaseDate: "2024-01-01", trackId: "a" });
+    const loaded = Promise.withResolvers<void>();
+    const execute = db.execute.bind(db);
+    vi.spyOn(db, "execute").mockImplementation(async (statement: InStatement) => {
+      await loaded.promise;
+      return execute(statement);
+    });
+    const held: Promise<unknown>[] = [];
+    let settled = false;
+
+    const total = runWithDatabaseRequestScope(
+      () => countAllTracks(),
+      (work) => held.push(work),
+    );
+
+    expect(held).toHaveLength(1);
+    const release = Promise.all(held).then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).toBe(false);
+
+    loaded.resolve();
+    await release;
+    expect(await total).toBe(1);
+  });
+
+  it("holds the request open on a failed load without rejecting the hold", async () => {
+    vi.spyOn(db, "execute").mockRejectedValue(new Error("unavailable"));
+    const held: Promise<unknown>[] = [];
+
+    await expect(
+      runWithDatabaseRequestScope(
+        () => countAllTracks(),
+        (work) => held.push(work),
+      ),
+    ).rejects.toThrow("unavailable");
+
+    expect(held).toHaveLength(1);
+    await expect(Promise.all(held)).resolves.toEqual([undefined]);
+  });
+
   it("evicts a failed load instead of serving the rejection for the rest of the window", async () => {
     await seedTrack({ releaseDate: "2024-01-01", trackId: "a" });
     await db.execute(`alter table tracks rename to tracks_away`);

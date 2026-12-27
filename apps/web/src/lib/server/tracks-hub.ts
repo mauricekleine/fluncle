@@ -2,7 +2,7 @@ import { type CatalogueTrackListItem, type SearchFilters } from "@fluncle/contra
 import { type Client } from "@libsql/client";
 import { parseArtistsJson } from "./artists";
 import { listedArtistWhere } from "../artist-visibility";
-import { getRequestScopedValue } from "./database-request-scope";
+import { getRequestScopedValue, keepDatabaseRequestAlive } from "./database-request-scope";
 import { getDb, typedRows } from "./db";
 import {
   type FreshCatalogueItem,
@@ -228,6 +228,7 @@ async function memoizedAggregate<T>(key: string, load: () => Promise<T>): Promis
 
   const value = load();
 
+  keepDatabaseRequestAlive(value);
   hubAggregateCache.set(key, { expires: now + HUB_AGGREGATE_TTL_MS, value });
 
   if (hubAggregateCache.size > HUB_AGGREGATE_CACHE_MAX) {
