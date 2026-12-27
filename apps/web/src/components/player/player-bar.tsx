@@ -72,7 +72,7 @@ function usePlayerKeys(enabled: boolean): void {
         return;
       }
 
-      const key = event.key.toLowerCase();
+      const key = event.key?.toLowerCase();
 
       if (key === " " && isActivatable(event.target)) {
         return;

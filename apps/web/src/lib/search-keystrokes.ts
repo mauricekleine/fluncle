@@ -2,7 +2,7 @@ export type PendingKey = {
   altKey: boolean;
   ctrlKey: boolean;
   isComposing: boolean;
-  key: string;
+  key?: string;
   metaKey: boolean;
 };
 
@@ -12,8 +12,18 @@ export type PendingKeyAction =
   | { kind: "swallow" }
   | { buffer: string; kind: "buffer" };
 
+export function isSearchShortcut(event: Pick<PendingKey, "ctrlKey" | "key" | "metaKey">): boolean {
+  return event.key?.toLowerCase() === "k" && (event.metaKey || event.ctrlKey);
+}
+
 export function bufferPendingKey(buffer: string, event: PendingKey): PendingKeyAction {
-  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) {
+  if (
+    event.key === undefined ||
+    event.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey
+  ) {
     return { kind: "pass" };
   }
 
