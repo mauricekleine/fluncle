@@ -24,7 +24,7 @@ import {
   listArtistsMissingBio,
   listArtistSitemapRows,
 } from "./artists";
-import { listFollows } from "./account-data";
+import { listFollows, saveFollow } from "./account-data";
 import { createIntegrationDb, markSeedWork } from "./integration-db";
 import { mentionHandlesFor } from "./mentions";
 import {
@@ -269,6 +269,16 @@ describe("a global unlisted rule takes the artist's PAGE off the site", () => {
       "pop-original",
       "remixer",
     ]);
+  });
+
+  it("refuses a new follow of the unlisted artist and stores nothing", async () => {
+    const refused = await saveFollow(TEST_USER, { entityId: "R_pop", kind: "artist" });
+
+    expect(refused).toBeInstanceOf(Response);
+    expect((refused as Response).status).toBe(404);
+
+    const stored = await db.execute(`select count(*) as n from user_watches`);
+    expect(Number(stored.rows[0]?.n)).toBe(0);
   });
 });
 

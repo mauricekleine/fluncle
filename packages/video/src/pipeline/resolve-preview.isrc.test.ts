@@ -169,11 +169,8 @@ async function run(): Promise<void> {
   );
 }
 
-run()
-  .catch((err) => {
-    console.error(err);
-    process.exitCode = 1;
-  })
-  .finally(() => {
-    globalThis.fetch = realFetch;
-  });
+try {
+  await run();
+} finally {
+  globalThis.fetch = realFetch;
+}

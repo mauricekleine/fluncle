@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 
 import {
+  formatDuration,
   isStaleTikTokDraft,
+  parseDuration,
   r2PublicUrl,
   resolveClipTracks,
   TIKTOK_DRAFT_STALE_MS,
@@ -144,3 +146,44 @@ console.log("isStaleTikTokDraft / tikTokDraftAgeHours: OK");
 }
 
 console.log("r2PublicUrl: OK");
+
+{
+  for (const [input, expected] of [
+    ["4:05", 245_000],
+    ["71:44", 4_304_000],
+    ["1:11:44", 4_304_000],
+    ["0:59.5", 59_500],
+    [" 4:05 ", 245_000],
+    ["245000", 245_000],
+    ["0", 0],
+  ] as const) {
+    assert.equal(parseDuration(input), expected, `parseDuration(${JSON.stringify(input)})`);
+  }
+
+  for (const input of [
+    "",
+    "   ",
+    "4:60",
+    "1:60:00",
+    "1:00:60",
+    "1:2:3:4",
+    "-1:30",
+    "4:x",
+    "-5",
+    "soon",
+    "Infinity",
+  ]) {
+    assert.equal(parseDuration(input), null, `parseDuration(${JSON.stringify(input)}) is refused`);
+  }
+}
+
+console.log("parseDuration: OK");
+
+{
+  assert.equal(formatDuration(0), "0:00", "zero");
+  assert.equal(formatDuration(245_000), "4:05", "seconds are zero-padded");
+  assert.equal(formatDuration(59_500), "1:00", "rounding carries into the minute");
+  assert.equal(formatDuration(4_304_790), "71:45", "a set runs past sixty minutes");
+}
+
+console.log("formatDuration: OK");
