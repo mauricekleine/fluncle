@@ -24,6 +24,7 @@ import {
 import { fanOutDueWorkSourceRepairs } from "./due-work-source-repair";
 import { createIntegrationDb, seedCatalogueTrack } from "./integration-db";
 import { resolveRecordingMbids } from "./recording-mbids";
+import { updateTrackDuplicateIsrcStatement } from "./track-duplicate-keys";
 
 const NOW = "2026-09-27T00:00:00.000Z";
 const IDS = Array.from({ length: 25 }, (_, index) => `id-${String(index).padStart(2, "0")}`);
@@ -365,7 +366,17 @@ describe("a chunk of explicit keys seeks those keys", () => {
 
   it("resolves a small ranking batch's duplicates from its own identity keys", async () => {
     await refreshCatalogueRankStateCache();
-    await seedCatalogueTrack(db, { isrc: "GBAAA2600001", trackId: "rank-one" });
+    await seedCatalogueTrack(db, { trackId: "rank-one" });
+    await db.batch(
+      [
+        {
+          args: ["GBAAA2600001", "rank-one"],
+          sql: "update tracks set isrc = ?, has_isrc = 1 where track_id = ?",
+        },
+        updateTrackDuplicateIsrcStatement("rank-one", "GBAAA2600001"),
+      ],
+      "write",
+    );
     await db.execute({
       args: [NOW],
       sql: `insert into due_work
@@ -376,8 +387,13 @@ describe("a chunk of explicit keys seeks those keys", () => {
     await rankCatalogue(1);
 
     await expectPlans(
-      /from track_duplicate_keys duplicate_keys/,
-      "SEARCH duplicate_keys USING COVERING INDEX track_duplicate_keys_",
+      /partition by duplicate_keys\.match_key/,
+      "SEARCH duplicate_keys USING COVERING INDEX track_duplicate_keys_match_key_track_id_idx",
+      /tracks_catalogue_capture_idx/,
+    );
+    await expectPlans(
+      /partition by duplicate_keys\.normalized_isrc/,
+      "SEARCH duplicate_keys USING COVERING INDEX track_duplicate_keys_isrc_track_id_idx",
       /tracks_catalogue_capture_idx/,
     );
   });
