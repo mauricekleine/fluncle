@@ -375,10 +375,13 @@ export async function recordDemand(
   const writeTime = now.toISOString();
   const sourceVersion = `demand-rewrite:${crypto.randomUUID()}`;
   const wantedNodeIds = demandedArtistMbids.map((mbid) => `musicbrainz:artist:${mbid}`);
-  const wantedPending = `state = 'pending' and (
-      label_slug in (${placeholders(demandedLabelSlugs.length)})
-      or id in (${placeholders(wantedNodeIds.length)})
-    )`;
+  const wantedArms = [
+    ...(demandedLabelSlugs.length > 0
+      ? [`label_slug in (${placeholders(demandedLabelSlugs.length)})`]
+      : []),
+    ...(wantedNodeIds.length > 0 ? [`id in (${placeholders(wantedNodeIds.length)})`] : []),
+  ];
+  const wantedPending = `+state = 'pending' and (${wantedArms.join(" or ") || "false"})`;
   const wantedArgs = [...demandedLabelSlugs, ...wantedNodeIds];
   const [scoreChangesResult, demotedResult, promotedNodesResult] = await Promise.all([
     db.execute(
@@ -436,7 +439,7 @@ export async function recordDemand(
         {
           args: nodes.map((node) => node.id),
           sql: `update crawl_frontier set demand_rank = 0
-                where id in (${placeholders(nodes.length)}) and state = 'pending'`,
+                where id in (${placeholders(nodes.length)}) and +state = 'pending'`,
         },
         ...frontierRepairStatements(nodes, { now: writeTime, sourceVersion }),
       ],

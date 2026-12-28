@@ -690,6 +690,24 @@ export async function batchDueWorkMutationGroups(
   return groupedResults;
 }
 
+export function deleteDueWorkForSubjectsStatement(
+  subjectType: DueWorkSubjectType,
+  subjectIds: readonly string[],
+): { args: string[]; sql: string } {
+  return {
+    args: [subjectType, ...subjectIds],
+    sql: `with recursive present(work_kind) as (
+        select min(work_kind) from due_work
+        union all
+        select (select min(work_kind) from due_work where work_kind > present.work_kind)
+        from present where present.work_kind is not null
+      )
+      delete from due_work
+      where work_kind in (select present.work_kind from present)
+        and subject_type = ? and subject_id in (${subjectIds.map(() => "?").join(", ")})`,
+  };
+}
+
 export async function batchDueWorkSourceMutation(
   client: DueWorkClient,
   statements: readonly InStatement[],
@@ -1157,13 +1175,11 @@ export async function repairDueWorkChunk<WorkKind extends string>(
       sql: `with candidate
         (work_kind, subject_type, subject_id, marker_source_version) as (values ${rows})
         delete from due_work
-        where state = 'repair' and exists (
-          select 1 from candidate
-          where candidate.work_kind = due_work.work_kind
-            and candidate.subject_type = due_work.subject_type
-            and candidate.subject_id = due_work.subject_id
-            and candidate.marker_source_version = due_work.source_version
-        )
+        where (work_kind, subject_type, subject_id, source_version) in (
+          select candidate.work_kind, candidate.subject_type, candidate.subject_id,
+            candidate.marker_source_version
+          from candidate
+        ) and +state = 'repair'
         returning subject_id`,
     });
   }

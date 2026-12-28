@@ -24,6 +24,7 @@ import { FRESH_WINDOW_DAYS, releaseTodayUtc, releaseWindowLowerBound } from "./r
 import { entityPlayableSql } from "./entity-queue";
 import { readPromotedDueWorkPage } from "./due-work-cutover";
 import {
+  deleteDueWorkForSubjectsStatement,
   type DueWorkStatement,
   DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID,
   markDueWorkSourceMaintenanceFromSelectStatements,
@@ -2153,10 +2154,7 @@ export async function mergeLabel(
 
     { args: [loser.id], sql: `delete from artist_rules where label_id = ?` },
 
-    {
-      args: [loser.id, loser.slug],
-      sql: `delete from due_work where subject_type = 'label' and subject_id in (?, ?)`,
-    },
+    deleteDueWorkForSubjectsStatement("label", [loser.id, loser.slug]),
 
     {
       args: [canonical.id, loser.id],
