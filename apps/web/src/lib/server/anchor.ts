@@ -1208,9 +1208,9 @@ export async function requeueAnchorStamps(trackIds: string[]): Promise<number> {
     args: trackIds,
     sql: `select track_id as subject_id from tracks
           where track_id in (${placeholders})
-            and spotify_uri is null
+            and +spotify_uri is null
             and spotify_anchor_attempted_at is not null
-            and has_isrc = 1`,
+            and +has_isrc = 1`,
   };
   const results = await db.batch(
     [
@@ -1227,9 +1227,9 @@ export async function requeueAnchorStamps(trackIds: string[]): Promise<number> {
                   spotify_anchor_invalid_attempts = 0,
                   spotify_anchor_terminal_error = null
               where track_id in (${placeholders})
-                and spotify_uri is null
+                and +spotify_uri is null
                 and spotify_anchor_attempted_at is not null
-                and has_isrc = 1`,
+                and +has_isrc = 1`,
       },
     ],
     "write",
@@ -1249,7 +1249,7 @@ export async function clearPendingAnchorPaidReceipts(trackIds: string[]): Promis
     args: trackIds,
     sql: `select track_id as subject_id from tracks
           where track_id in (${placeholders})
-            and spotify_uri is null
+            and +spotify_uri is null
             and spotify_anchor_paid_state = 'pending'`,
   };
   const results = await db.batch(
@@ -1268,7 +1268,7 @@ export async function clearPendingAnchorPaidReceipts(trackIds: string[]): Promis
                   spotify_anchor_invalid_attempts = 0,
                   spotify_anchor_terminal_error = null
               where track_id in (${placeholders})
-                and spotify_uri is null
+                and +spotify_uri is null
                 and spotify_anchor_paid_state = 'pending'`,
       },
     ],

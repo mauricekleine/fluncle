@@ -187,9 +187,9 @@ export async function creditedArtistStoredOnEnabledLabel(
     const result = await client.execute({
       args: chunk,
       sql: `select 1 from artists
-            join track_artists on track_artists.artist_id = artists.id
-            join tracks on tracks.track_id = track_artists.track_id
-            join labels on labels.id = tracks.label_id
+            cross join track_artists on track_artists.artist_id = artists.id
+            cross join tracks on tracks.track_id = track_artists.track_id
+            cross join labels on labels.id = tracks.label_id
             where artists.mbid in (${chunk.map(() => "?").join(", ")})
               and labels.seed_state = 'enabled'
             limit 1`,
@@ -222,7 +222,7 @@ function recordingProbeChunks(
     ),
   ];
   const probes: StoredProbe[] = [];
-  const owned = "(label_id = ? or label_id is null)";
+  const owned = "(+label_id = ? or +label_id is null)";
   const columns = "select label_id, label from tracks";
 
   for (let index = 0; index < recordingIds.length; index += STORED_PROBE_CHUNK) {

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { type Client } from "@libsql/client/web";
 
+import { deleteDueWorkForSubjectsStatement } from "../../../../apps/web/src/lib/server/due-work";
 import { repairPublicProjectionChunk } from "../../../../apps/web/src/lib/server/public-projections";
 import { createProjectionTestDb } from "../../../../apps/web/src/test/projection-schema";
 
@@ -104,14 +105,11 @@ describe("deleteTracksWithEdges", () => {
 
     expect(batch?.stmts[0]?.sql).toBe("delete from track_artists where track_id in (?,?)");
     expect(batch?.stmts[1]?.sql).toBe("delete from track_embeddings where track_id in (?,?)");
-    expect(batch?.stmts[2]?.sql).toBe(
-      "delete from due_work where subject_type = 'track' and subject_id in (?,?)",
-    );
+    expect(batch?.stmts[2]).toEqual(deleteDueWorkForSubjectsStatement("track", ["t1", "t2"]));
     expect(batch?.stmts[3]?.sql).toBe("delete from tracks where track_id in (?,?)");
 
     expect(batch?.stmts[0]?.args).toEqual(["t1", "t2"]);
     expect(batch?.stmts[1]?.args).toEqual(["t1", "t2"]);
-    expect(batch?.stmts[2]?.args).toEqual(["t1", "t2"]);
     expect(batch?.stmts[3]?.args).toEqual(["t1", "t2"]);
   });
 
@@ -134,7 +132,7 @@ describe("deleteTracksWithEdges", () => {
     expect(s.batches[1]?.stmts[0]?.args).toHaveLength(50);
 
     expect(s.batches[1]?.stmts[0]?.args).toEqual(s.batches[1]?.stmts[1]?.args);
-    expect(s.batches[1]?.stmts[0]?.args).toEqual(s.batches[1]?.stmts[2]?.args);
+    expect(s.batches[1]?.stmts[2]?.args).toEqual(["track", ...ids.slice(200)]);
     expect(s.batches[1]?.stmts[0]?.args).toEqual(s.batches[1]?.stmts[3]?.args);
   });
 

@@ -10,6 +10,7 @@ import {
   purgeCredentialsFromEnv,
   purgeEdgeCacheUrls,
 } from "../../../../apps/web/scripts/lib/edge-cache-purge";
+import { deleteDueWorkForSubjectsStatement } from "../../../../apps/web/src/lib/server/due-work";
 import { markPublicProjectionSourceChangedStatements } from "../../../../apps/web/src/lib/server/public-projection-source-maintenance";
 
 const CATALOGUE_PRUNE_DB_CONCURRENCY = 1;
@@ -352,10 +353,7 @@ export async function deleteTracksWithEdges(
       [
         { args: c, sql: `delete from track_artists where track_id in (${holes})` },
         { args: c, sql: `delete from track_embeddings where track_id in (${holes})` },
-        {
-          args: c,
-          sql: `delete from due_work where subject_type = 'track' and subject_id in (${holes})`,
-        },
+        deleteDueWorkForSubjectsStatement("track", c),
         { args: c, sql: `delete from tracks where track_id in (${holes})` },
         ...markPublicProjectionSourceChangedStatements(
           c.map((subjectId) => ({ subjectId, subjectType: "track" as const })),

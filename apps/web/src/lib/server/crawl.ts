@@ -549,7 +549,7 @@ async function rearmSkippedDisabledReleases(maxHop: number): Promise<number> {
         args: [now, ...ids],
         sql: `update crawl_frontier set state = 'pending', cursor = 0, note = null,
                 updated_at = ? where id in (${ids.map(() => "?").join(", ")})
-                and state = 'skipped' and note = 'disabled own label at terminal hop'`,
+                and +state = 'skipped' and note = 'disabled own label at terminal hop'`,
       },
       markCrawlNodeRepairsByUpdatedAtStatement(
         ids,
@@ -607,7 +607,7 @@ async function rearmReleasedHolds(): Promise<number> {
   writes.push({
     args: [now, ...releaseMbids],
     sql: `update crawl_release_holds set rearmed_at = ?
-          where state = 'released' and rearmed_at is null
+          where +state = 'released' and rearmed_at is null
             and release_mbid in (${releaseMbids.map(() => "?").join(", ")})`,
   });
   await db.batch(writes, "write");
@@ -1187,7 +1187,7 @@ function isTerminalRelease(node: FrontierRow, maxHop: number): boolean {
   return node.kind === "release" && node.hop === 2 && maxHop <= 2;
 }
 
-const DISABLED_WITHOUT_ALLOW_SQL = `label.seed_state = 'disabled'
+const DISABLED_WITHOUT_ALLOW_SQL = `+label.seed_state = 'disabled'
   and not exists (select 1 from artist_rules as rule
     where rule.verdict = 'allow'
       and (rule.label_id = label.id or rule.label_id is null))`;

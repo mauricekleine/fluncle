@@ -739,11 +739,9 @@ export async function repairCrawlDueNodes(
         args: removed.flatMap(({ marker }) => [marker.nodeId, marker.sourceVersion]),
         sql: `with candidate(node_id, marker_source_version) as (values ${rows})
           delete from crawl_due_work
-          where state = 'repair' and exists (
-            select 1 from candidate
-            where candidate.node_id = crawl_due_work.node_id
-              and candidate.marker_source_version = crawl_due_work.source_version
-          )`,
+          where (node_id, source_version) in (
+            select candidate.node_id, candidate.marker_source_version from candidate
+          ) and +state = 'repair'`,
       });
     }
   }

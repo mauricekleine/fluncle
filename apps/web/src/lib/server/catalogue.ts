@@ -548,7 +548,7 @@ async function readCatalogueIdentity(
                                 duplicate_keys.track_id asc
                      ) as canonical_rank
               from track_duplicate_keys duplicate_keys
-              join tracks on tracks.track_id = duplicate_keys.track_id
+              cross join tracks on tracks.track_id = duplicate_keys.track_id
               where duplicate_keys.match_key in (${matchKeys.map(() => "?").join(", ")})
                 and tracks.is_catalogue = 1
                 and tracks.source_audio_key is not null
@@ -577,7 +577,7 @@ async function readCatalogueIdentity(
                                 duplicate_keys.track_id asc
                      ) as canonical_rank
               from track_duplicate_keys duplicate_keys
-              join tracks on tracks.track_id = duplicate_keys.track_id
+              cross join tracks on tracks.track_id = duplicate_keys.track_id
               where duplicate_keys.normalized_isrc in (${isrcKeys.map(() => "?").join(", ")})
                 and tracks.is_catalogue = 1
                 and tracks.source_audio_key is not null

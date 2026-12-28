@@ -94,7 +94,7 @@ async function projectedStrippableCrawlerIds(
     args: [...trackIds, CRAWLER_TRACK_ID_PREFIX],
     sql: `select track_id from tracks
           where track_id in (${trackIds.map(() => "?").join(", ")})
-            and mb_recording_id is null
+            and +mb_recording_id is null
             and mb_recording_id_attempted_at is null
             and substr(track_id, 1, 3) = ?`,
   });
@@ -119,7 +119,7 @@ async function stripProjectedCrawlerPrefixes(
         sql: `update tracks
               set mb_recording_id = substr(track_id, 4)
               where track_id in (${trackIds.map(() => "?").join(", ")})
-                and mb_recording_id is null
+                and +mb_recording_id is null
                 and mb_recording_id_attempted_at is null
                 and substr(track_id, 1, 3) = ?`,
       },

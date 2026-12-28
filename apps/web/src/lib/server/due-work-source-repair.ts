@@ -283,13 +283,11 @@ async function convergeEvaluatedSourceMarkers(
     args: markers.flatMap((marker) => [marker.subjectType, marker.subjectId, marker.sourceVersion]),
     sql: `with marker(subject_type, subject_id, source_version) as (values ${clearRows})
       delete from due_work
-      where work_kind = '${DUE_WORK_SOURCE_REPAIR_KIND}' and state = 'repair'
-        and exists (
-          select 1 from marker
-          where marker.subject_type = due_work.subject_type
-            and marker.subject_id = due_work.subject_id
-            and marker.source_version = due_work.source_version
-        )
+      where (work_kind, subject_type, subject_id, source_version) in (
+        select '${DUE_WORK_SOURCE_REPAIR_KIND}', marker.subject_type, marker.subject_id,
+          marker.source_version
+        from marker
+      ) and +state = 'repair'
       returning subject_id`,
   });
   writes.push(advanceProjectionFenceStatement(TRACK_DUE_AUDIT_FENCE_KEY));
