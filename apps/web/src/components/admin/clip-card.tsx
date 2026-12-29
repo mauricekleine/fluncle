@@ -578,7 +578,7 @@ function ClipCaption({
           {caption}
         </p>
       ) : (
-        <p className="min-w-0 text-xs italic text-muted-foreground/70">No caption yet.</p>
+        <p className="min-w-0 text-xs italic text-muted-foreground">No caption yet.</p>
       )}
       <div className="flex shrink-0 items-center gap-0.5">
         <Button

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mixPlaylistJsonLd } from "./mix-set";
+import { mixPlaylistJsonLd, searchHitToMixTrack } from "./mix-set";
 
 const PAGE = "https://www.fluncle.com/mix?set=a.b";
 
@@ -50,5 +50,35 @@ describe("mixPlaylistJsonLd", () => {
 
     expect(track).not.toHaveProperty("url");
     expect(track?.byArtist).toEqual([]);
+  });
+});
+
+describe("searchHitToMixTrack", () => {
+  const hit = {
+    artists: ["Calibre"],
+    bpm: 172,
+    certified: true,
+    durationMs: 301000,
+    key: "F minor",
+    logId: "001.1.1A",
+    title: "Even If",
+    trackId: "track-a",
+  };
+
+  it("carries the hit's duration, tempo and key into the chain row", () => {
+    expect(searchHitToMixTrack(hit)).toMatchObject({
+      bpm: 172,
+      durationMs: 301000,
+      key: "F minor",
+      logId: "001.1.1A",
+    });
+  });
+
+  it("falls back to a zero duration when the hit has none", () => {
+    expect(searchHitToMixTrack({ ...hit, durationMs: undefined }).durationMs).toBe(0);
+  });
+
+  it("drops the coordinate of an uncertified hit", () => {
+    expect(searchHitToMixTrack({ ...hit, certified: false }).logId).toBeUndefined();
   });
 });

@@ -326,7 +326,7 @@ function StatTile({ area, row }: { area: boolean; row: ReachRow }) {
       </div>
 
       <div className="mt-2 flex items-baseline justify-between gap-2">
-        <span className="text-2xl font-medium tabular-nums text-foreground">
+        <span className="font-display text-2xl font-medium tabular-nums text-foreground">
           {formatValue(latest)}
         </span>
         {delta ? (
@@ -363,7 +363,7 @@ function HangarRow({ row }: { row: ReachRow }) {
         {delta ? (
           <span className="text-xs tabular-nums text-muted-foreground">{delta}</span>
         ) : undefined}
-        <span className="text-sm font-medium tabular-nums text-foreground">
+        <span className="font-display text-sm font-medium tabular-nums text-foreground">
           {formatValue(latest)}
         </span>
       </div>

@@ -1,3 +1,5 @@
+import { type MixTrack, type SearchHit } from "@fluncle/contracts";
+
 export {
   isSetToken,
   MAX_SET_LENGTH,
@@ -9,6 +11,21 @@ export {
   serializeTaste,
   setToken,
 } from "@fluncle/contracts/util/mix-set";
+
+export function searchHitToMixTrack(hit: SearchHit): MixTrack {
+  return {
+    albumImageUrl: hit.albumImageUrl,
+    artists: hit.artists,
+    bpm: hit.bpm,
+    certified: hit.certified,
+    durationMs: hit.durationMs ?? 0,
+    key: hit.key,
+    logId: hit.certified ? hit.logId : undefined,
+    spotifyUrl: hit.spotifyUrl,
+    title: hit.title,
+    trackId: hit.trackId,
+  };
+}
 
 export function mixPlaylistJsonLd(
   chain: { artists: string[]; spotifyUrl?: string; title: string }[],

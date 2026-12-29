@@ -311,7 +311,7 @@ function FindingsPage() {
 
                 {tracks.length === 0 && loadFailed ? (
                   <div className="empty-scanlines px-4 py-10 text-center text-muted-foreground">
-                    <p>{ARCHIVE_UNREACHABLE}</p>
+                    <p role="alert">{ARCHIVE_UNREACHABLE}</p>
                   </div>
                 ) : undefined}
 
@@ -354,7 +354,7 @@ function FindingsPage() {
               </div>
 
               {loadFailed && tracks.length > 0 ? (
-                <p className="mt-4 text-sm text-destructive">
+                <p className="mt-4 text-sm text-destructive" role="alert">
                   {hasNextPage ? NEXT_PAGE_UNREACHABLE : ARCHIVE_UNREACHABLE}
                 </p>
               ) : undefined}

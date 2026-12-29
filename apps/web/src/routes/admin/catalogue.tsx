@@ -750,7 +750,7 @@ function MatchLine({ lead, match }: { lead: string; match: CatalogueMatch }): Re
     <>
       {lead}{" "}
       {match.logId ? (
-        <span className="font-mono text-[11px] tracking-tight tabular-nums">{match.logId}</span>
+        <span className="font-display text-[11px] tracking-tight tabular-nums">{match.logId}</span>
       ) : null}{" "}
       {match.artists.join(", ")} — {match.title}
     </>

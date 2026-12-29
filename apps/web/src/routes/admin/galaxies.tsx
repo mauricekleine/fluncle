@@ -47,7 +47,6 @@ import {
   type GalaxyAdminWithMembers,
   listGalaxiesAdminWithMembers,
 } from "@/lib/server/galaxies-map";
-import { cn } from "@/lib/utils";
 
 const MEMBER_CAP = 24;
 
@@ -206,9 +205,7 @@ function GalaxyCard({ galaxy }: { galaxy: GalaxyAdminWithMembers }) {
   const editing = !named || renaming;
 
   return (
-    <article
-      className={cn("rounded-lg border border-border bg-card/60 p-4", retired && "opacity-70")}
-    >
+    <article className="rounded-lg border border-border bg-card/60 p-4">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           {named ? (

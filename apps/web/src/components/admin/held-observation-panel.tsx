@@ -118,8 +118,10 @@ export function HeldObservationPanel({ trackId }: HeldObservationPanelProps) {
       <div className="space-y-1.5">
         <p className="text-xs text-muted-foreground">
           {held.phrase ? "It lifts a run straight from" : "It reuses the words of"}{" "}
-          <span className="font-mono text-foreground">{held.neighborLogId ?? "a neighbour"}</span>,
-          the finding next to it in vibe space:
+          <span className="font-display text-foreground">
+            {held.neighborLogId ?? "a neighbour"}
+          </span>
+          , the finding next to it in vibe space:
         </p>
         {held.neighborScript ? (
           <blockquote className="border-l-2 border-border pl-3 text-sm leading-relaxed text-muted-foreground">

@@ -771,7 +771,7 @@ function SortableMemberRow({
       />
       <TrackMetaChips bpm={member.bpm} musicalKey={member.key} />
       {member.logId ? (
-        <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+        <span className="shrink-0 font-display text-xs text-muted-foreground tabular-nums">
           {member.logId}
         </span>
       ) : null}

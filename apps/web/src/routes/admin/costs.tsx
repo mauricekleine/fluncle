@@ -61,8 +61,6 @@ import { listSubscriptions } from "@/lib/server/subscriptions";
 import { logEvent } from "@/lib/server/log";
 import { getTursoUsageBoard, TURSO_USAGE_THRESHOLD_DEFAULT_USD } from "@/lib/server/turso-usage";
 
-const OXANIUM_STACK = '"Oxanium", ui-sans-serif, system-ui, sans-serif';
-
 const CATEGORIES = ["infra", "AI", "media", "distribution", "domains", "tooling"] as const;
 const CADENCES = ["monthly", "annual", "one-off", "usage"] as const;
 const STATUSES = ["active", "cancelled", "trial"] as const;
@@ -550,12 +548,9 @@ function CategoryGroup({
         <h2 className="text-sm font-semibold">{CATEGORY_ITEMS[group.category]}</h2>
         <span className="text-xs text-muted-foreground tabular-nums">({group.lines.length})</span>
         {group.monthly.length > 0 ? (
-          <span
-            className="ml-auto text-xs text-muted-foreground tabular-nums"
-            style={{ fontFamily: OXANIUM_STACK }}
-          >
+          <span className="ml-auto font-display text-xs text-muted-foreground tabular-nums">
             {group.monthly.map(([currency, cents]) => formatMoney(cents, currency)).join(" + ")}
-            <span className="text-muted-foreground/70">/mo</span>
+            /mo
           </span>
         ) : null}
       </div>
@@ -654,24 +649,16 @@ function AmountCell({ subscription: sub }: { subscription: SubscriptionDTO }) {
 
   if (isFree) {
     return (
-      <div
-        className="shrink-0 text-right text-sm text-muted-foreground"
-        style={{ fontFamily: OXANIUM_STACK }}
-      >
-        Free
-      </div>
+      <div className="shrink-0 text-right font-display text-sm text-muted-foreground">Free</div>
     );
   }
 
   return (
     <div className="shrink-0 text-right">
-      <div
-        className="text-sm font-semibold tabular-nums text-foreground"
-        style={{ fontFamily: OXANIUM_STACK }}
-      >
+      <div className="font-display text-sm font-semibold tabular-nums text-foreground">
         {formatMoney(sub.amount, sub.currency)}
       </div>
-      <div className="text-[11px] text-muted-foreground/70">{CADENCE_SUFFIX[sub.cadence]}</div>
+      <div className="text-[11px] text-muted-foreground">{CADENCE_SUFFIX[sub.cadence]}</div>
     </div>
   );
 }

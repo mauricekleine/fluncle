@@ -131,13 +131,14 @@
 /* ————— Links: the one sun on the page ————— */
 
 #nd-docs-layout article a {
-  color: var(--color-fd-accent-foreground);
+  color: var(--color-fd-primary);
   text-decoration-color: color-mix(in oklch, var(--eclipse-gold) 40%, transparent);
   text-underline-offset: 0.2em;
 }
 
-#nd-docs-layout article a:hover {
-  color: var(--color-fd-primary);
+#nd-docs-layout article a:hover,
+#nd-docs-layout article a:focus-visible {
+  color: var(--color-fd-accent-foreground);
 }
 
 /* ————— Cards: panes on the cosmos, not light slabs ————— */

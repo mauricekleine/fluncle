@@ -1,7 +1,5 @@
 import { type ReactNode } from "react";
 
-const OXANIUM_STACK = '"Oxanium", ui-sans-serif, system-ui, sans-serif';
-
 export function StatTile({
   accent,
   hint,
@@ -22,8 +20,7 @@ export function StatTile({
         <span>{label}</span>
       </div>
       <div
-        className={`mt-1 text-2xl font-semibold tabular-nums ${accent ? "text-primary" : ""}`}
-        style={{ fontFamily: OXANIUM_STACK }}
+        className={`mt-1 font-display text-2xl font-semibold tabular-nums ${accent ? "text-primary" : ""}`}
       >
         {value}
       </div>
