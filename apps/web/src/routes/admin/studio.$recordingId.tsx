@@ -128,7 +128,7 @@ function StudioPage() {
       subtitle={
         <>
           {recording.logId ? (
-            <span className="font-mono tabular-nums">fluncle://{recording.logId}</span>
+            <span className="font-display tabular-nums">fluncle://{recording.logId}</span>
           ) : (
             "Un-promoted recording"
           )}

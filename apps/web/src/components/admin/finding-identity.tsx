@@ -67,7 +67,7 @@ export function FindingIdentity({
         {titleFormat === "stacked" ? (
           <>
             {logId ? (
-              <p className="truncate font-mono text-[10px] tracking-tight text-muted-foreground tabular-nums">
+              <p className="truncate font-display text-[10px] tracking-tight text-muted-foreground tabular-nums">
                 {logId}
               </p>
             ) : undefined}
@@ -81,7 +81,7 @@ export function FindingIdentity({
             </p>
             {logId && logIdHref ? (
               <a
-                className="font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
+                className="font-display text-xs text-muted-foreground hover:text-foreground hover:underline"
                 href={logIdHref}
                 rel="noreferrer"
                 target="_blank"
@@ -89,7 +89,7 @@ export function FindingIdentity({
                 fluncle://{logId}
               </a>
             ) : logId ? (
-              <p className="truncate font-mono text-xs text-muted-foreground tabular-nums">
+              <p className="truncate font-display text-xs text-muted-foreground tabular-nums">
                 {logId}
               </p>
             ) : undefined}

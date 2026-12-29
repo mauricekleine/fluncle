@@ -55,11 +55,11 @@ export function EnrichDialog({
           <dl className="grid grid-cols-2 gap-3 rounded-lg border border-primary/30 bg-primary/10 p-3 text-sm">
             <div>
               <dt className="text-xs text-muted-foreground">BPM</dt>
-              <dd className="font-mono tabular-nums">{row?.bpm ?? "—"}</dd>
+              <dd className="font-display tabular-nums">{row?.bpm ?? "—"}</dd>
             </div>
             <div>
               <dt className="text-xs text-muted-foreground">Key</dt>
-              <dd className="font-mono">{row?.key ? formatKey(row.key, notation) : "—"}</dd>
+              <dd className="font-display">{row?.key ? formatKey(row.key, notation) : "—"}</dd>
             </div>
             <p className="col-span-2 text-xs text-muted-foreground">
               {hasFeatures ? "Spectral features captured." : "Analysis complete."}

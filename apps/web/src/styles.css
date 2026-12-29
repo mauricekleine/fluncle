@@ -7708,10 +7708,6 @@ a.catalogue-letter:focus-visible {
   width: 100%;
 }
 
-.fd-finding:hover .fd-finding-cover {
-  transform: scale(1.06);
-}
-
 .fd-finding:focus-visible {
   border-radius: var(--rounded-md);
   outline: 2px solid var(--ring);
@@ -7908,10 +7904,6 @@ a.catalogue-letter:focus-visible {
 
   .fd-section-more:hover .fd-section-more-icon,
   .fd-section-more:focus-visible .fd-section-more-icon {
-    transform: none;
-  }
-
-  .fd-finding:hover .fd-finding-cover {
     transform: none;
   }
 }

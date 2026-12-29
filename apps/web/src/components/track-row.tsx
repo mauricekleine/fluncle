@@ -145,16 +145,16 @@ export const TrackRow = memo(function TrackRow({
           </a>
         )}
 
-        {track.label ? (
+        {track.label || releaseYear ? (
           <span className="track-label block truncate">
-            {track.labelSlug ? (
+            {track.label && track.labelSlug ? (
               <GraphLink kind="label" slug={track.labelSlug}>
                 {track.label}
               </GraphLink>
             ) : (
               track.label
             )}
-            {releaseYear ? ` (${releaseYear})` : ""}
+            {track.label && releaseYear ? ` (${releaseYear})` : (releaseYear ?? "")}
           </span>
         ) : null}
         <TrackChips bpm={track.bpm} durationMs={track.durationMs} musicalKey={track.key} />

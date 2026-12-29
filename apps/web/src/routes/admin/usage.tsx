@@ -10,8 +10,6 @@ import { albumCoverAtSize } from "@/lib/media";
 import { isAdminRequest } from "@/lib/server/admin-auth";
 import { type CostInsights, getCostInsights } from "@/lib/server/costs";
 
-const OXANIUM_STACK = '"Oxanium", ui-sans-serif, system-ui, sans-serif';
-
 const USAGE_KEY = ["admin", "usage"] as const;
 
 const STEP_LABELS: Record<string, string> = {
@@ -166,10 +164,7 @@ function FindingSection({ findings }: { findings: CostInsights["topFindings"] })
                 <img alt="" className="size-11 shrink-0 rounded-md object-cover" src={cover} />
                 <div className="min-w-0 flex-1">
                   {finding.logId ? (
-                    <p
-                      className="truncate text-[11px] tracking-tight text-muted-foreground tabular-nums"
-                      style={{ fontFamily: OXANIUM_STACK }}
-                    >
+                    <p className="truncate font-display text-[11px] tracking-tight text-muted-foreground tabular-nums">
                       {finding.logId}
                     </p>
                   ) : null}

@@ -163,7 +163,7 @@ function EditionRow({
         ) : (
           <CaretRightIcon aria-hidden="true" className="shrink-0 text-muted-foreground" />
         )}
-        <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+        <span className="shrink-0 font-display text-xs tabular-nums text-muted-foreground">
           {edition.number ? `#${edition.number}` : "draft"}
         </span>
         <Badge className="shrink-0" variant={isDraft ? "outline" : "default"}>
@@ -271,7 +271,7 @@ function EditionPreview({
         <p className="text-foreground">
           And a new mixtape:{" "}
           <a
-            className="font-mono text-xs tabular-nums text-accent-foreground underline-offset-2 hover:underline"
+            className="font-display text-xs tabular-nums text-accent-foreground underline-offset-2 hover:underline"
             href={logPageUrl(content.mixtapeRef)}
             rel="noreferrer"
             target="_blank"

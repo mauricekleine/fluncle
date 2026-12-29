@@ -129,7 +129,7 @@ export function PipelineBoard({ actions, entries }: BoardProps) {
 function GroupHead({ label, span }: { label: string; span: number }) {
   return (
     <div
-      className="shrink-0 px-1 py-2 text-center text-[11px] font-bold tracking-wide text-muted-foreground/75"
+      className="shrink-0 px-1 py-2 text-center text-[11px] font-bold tracking-wide text-muted-foreground"
       style={{ width: `${span * COL_W}rem` }}
     >
       {label}
@@ -144,7 +144,7 @@ function ColHead({ step }: { step: BoardStep }) {
       title={step.label}
     >
       <step.Icon aria-hidden="true" className="size-4 text-muted-foreground" weight="bold" />
-      <span className="text-[10px] text-muted-foreground/80">{SHORT[step.key]}</span>
+      <span className="text-[10px] text-muted-foreground">{SHORT[step.key]}</span>
     </div>
   );
 }

@@ -19,7 +19,7 @@ import { DotsSixVerticalIcon, PauseIcon, PlayIcon, PlusIcon, XIcon } from "@phos
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type CSSProperties, useCallback, useMemo, useState } from "react";
-import { type MixCandidate, type MixTrack } from "@fluncle/contracts";
+import { type MixCandidate, type MixTrack, type SearchHit } from "@fluncle/contracts";
 import { Badge } from "@fluncle/ui/components/badge";
 import { Button } from "@fluncle/ui/components/button";
 import { Skeleton } from "@fluncle/ui/components/skeleton";
@@ -38,7 +38,7 @@ import { TrackArtwork } from "@/components/track-artwork";
 import { TrackChips } from "@/components/track-row";
 import { formatKey, type KeyNotation, useKeyNotation } from "@/lib/key-notation";
 import { albumCoverAtSize } from "@/lib/media";
-import { mixReasonLabel, serializeTaste, setToken } from "@/lib/mix-set";
+import { mixReasonLabel, searchHitToMixTrack, serializeTaste, setToken } from "@/lib/mix-set";
 import { usePreviewControls } from "@/lib/preview-player";
 import { useDebounced } from "@/lib/use-debounced";
 import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
@@ -272,28 +272,9 @@ async function searchMixTracks(q: string): Promise<MixTrack[]> {
     return [];
   }
 
-  const body = (await response.json()) as {
-    results?: {
-      albumImageUrl?: string;
-      artists: string[];
-      certified: boolean;
-      logId?: string;
-      spotifyUrl?: string;
-      title: string;
-      trackId: string;
-    }[];
-  };
+  const body = (await response.json()) as { results?: SearchHit[] };
 
-  return (body.results ?? []).map((hit) => ({
-    albumImageUrl: hit.albumImageUrl,
-    artists: hit.artists,
-    certified: hit.certified,
-    durationMs: 0,
-    logId: hit.certified ? hit.logId : undefined,
-    spotifyUrl: hit.spotifyUrl,
-    title: hit.title,
-    trackId: hit.trackId,
-  }));
+  return (body.results ?? []).map(searchHitToMixTrack);
 }
 
 function MixRowSkeletonList({ count = 3 }: { count?: number }) {
