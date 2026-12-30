@@ -20,7 +20,7 @@ const metaDescription =
 const faq: Array<{ answer: string; question: string }> = [
   {
     answer:
-      "Fluncle is the selector behind Fluncle's Findings: one uncle with the good records, no team, digging drum & bass since '90. He went out there with a Discman, kept the cable plugged in, and has been logging what he finds ever since. Every track in the archive is one he heard in full and certified before it published.",
+      "Fluncle is the selector behind Fluncle's Findings: one uncle with the good records, no team, digging drum & bass since '90. He went out there with a Discman, kept the cable plugged in, and has been logging what he finds ever since. Every finding in the archive is a track he heard in full and certified before it published.",
     question: "Who is Fluncle?",
   },
   {
