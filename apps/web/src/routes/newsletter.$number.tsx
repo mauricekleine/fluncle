@@ -131,9 +131,7 @@ function EditionPage() {
               <li>
                 <a href={logPageUrl(content.mixtapeRef)}>
                   <span className="log-related-coordinate">{content.mixtapeRef}</span>
-                  <span className="log-related-line">
-                    One long dream I mixed from the week's finds.
-                  </span>
+                  <span className="log-related-line">One long dream I mixed from my finds.</span>
                 </a>
               </li>
             </ul>
