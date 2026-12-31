@@ -101,19 +101,7 @@ func main() {
 		raverCodes: make(map[int64]string),
 	}
 
-	server, err := wish.NewServer(
-		wish.WithAddress(net.JoinHostPort(cfg.host, cfg.port)),
-		wish.WithHostKeyPath(hostKeyPath(cfg.dataDir)),
-		wish.WithIdleTimeout(sessionIdleTimeout),
-		wish.WithMaxTimeout(sessionMaxTimeout),
-		wish.WithMiddleware(
-			logging.Middleware(),
-			activeterm.Middleware(),
-			bubbletea.Middleware(app.teaHandler),
-			app.sessionCountMiddleware,
-			app.routeCommandMiddleware,
-		),
-	)
+	server, err := app.newSSHServer()
 	if err != nil {
 		fatal("could not create SSH server", err)
 	}
@@ -133,6 +121,23 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = server.Shutdown(ctx)
+}
+
+func (app *app) newSSHServer() (*ssh.Server, error) {
+	cfg := app.cfg
+	return wish.NewServer(
+		wish.WithAddress(net.JoinHostPort(cfg.host, cfg.port)),
+		wish.WithHostKeyPath(hostKeyPath(cfg.dataDir)),
+		wish.WithIdleTimeout(sessionIdleTimeout),
+		wish.WithMaxTimeout(sessionMaxTimeout),
+		wish.WithMiddleware(
+			logging.Middleware(),
+			activeterm.Middleware(),
+			bubbletea.Middleware(app.teaHandler),
+			app.sessionCountMiddleware,
+			app.routeCommandMiddleware,
+		),
+	)
 }
 
 func loadConfig() config {
