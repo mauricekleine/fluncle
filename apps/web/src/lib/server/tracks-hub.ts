@@ -171,10 +171,7 @@ export function tracksHubSeekClause(anchor: HubPageAnchor): Clause {
   };
 }
 
-function tracksHubOrderedShape(
-  clauses: Clause[],
-  projection = "tracks.track_id as track_id",
-): HubOrderedPageShape {
+function tracksHubOrderedShape(clauses: Clause[]): HubOrderedPageShape {
   return {
     clauses,
     from: `tracks ${findingsJoinFor(clauses)}`,
@@ -183,7 +180,7 @@ function tracksHubOrderedShape(
     keyExpr: "tracks.release_date",
     orderBy: TRACKS_HUB_ORDER_BY,
     pageSize: TRACKS_HUB_PAGE_SIZE,
-    projection,
+    projection: "tracks.track_id as track_id",
     seekAfter: tracksHubSeekClause,
   };
 }

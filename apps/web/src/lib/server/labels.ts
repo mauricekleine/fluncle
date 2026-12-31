@@ -22,6 +22,7 @@ import {
 import { getDb, typedRows } from "./db";
 import { FRESH_WINDOW_DAYS, releaseTodayUtc, releaseWindowLowerBound } from "./release-day";
 import { entityPlayableSql } from "./entity-queue";
+import { likeContains } from "./query-params";
 import { readPromotedDueWorkPage } from "./due-work-cutover";
 import {
   deleteDueWorkForSubjectsStatement,
@@ -694,10 +695,6 @@ export async function countIndexableHubEntities(
   return Number(typedRows<{ n: number }>(result.rows)[0]?.n ?? 0);
 }
 
-function escapeLikePattern(term: string): string {
-  return term.replace(/[\\%_]/g, (char) => `\\${char}`);
-}
-
 export type CatalogueHubNumberedPage<Entry> = {
   items: Entry[];
   letters?: CatalogueHubLetter[];
@@ -1072,7 +1069,7 @@ export async function listHubPage<Entry>(
       : "";
 
   const result = await db.execute({
-    args: [`%${escapeLikePattern(term)}%`, limit, (page - 1) * limit],
+    args: [likeContains(term), limit, (page - 1) * limit],
     sql: `with gated as materialized (
             select ${query.idExpr} as id, ${query.slugExpr} as slug,
                    ${query.alias}.renderable_track_count as track_count,

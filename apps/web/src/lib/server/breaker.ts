@@ -1,13 +1,13 @@
 import { Effect } from "effect";
 
-function parseCount(raw: string | undefined): number {
+export function parseCount(raw: string | undefined, fallback = 0): number {
   if (raw === undefined || !/^\d+$/.test(raw.trim())) {
-    return 0;
+    return fallback;
   }
 
   const parsed = Number(raw.trim());
 
-  return Number.isSafeInteger(parsed) ? parsed : 0;
+  return Number.isSafeInteger(parsed) ? parsed : fallback;
 }
 
 export type BreakerSnapshot = {

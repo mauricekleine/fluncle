@@ -93,6 +93,12 @@ async function seed(trackId: string, mbid: string, title: string, duration: numb
   });
 }
 
+async function resolveReleaseLink(trackId: string, now = new Date()) {
+  const { resolveReleaseLinkForTrack } = await import("./anchor");
+
+  return resolveReleaseLinkForTrack(trackId, trackId.replace("mb_", ""), now, true);
+}
+
 async function uri(trackId: string) {
   const result = await db.execute({
     args: [trackId],
@@ -172,11 +178,10 @@ describe("release-link anchor rung", () => {
   });
 
   it("settles sibling rows before the box prepares its normal resolver batch", async () => {
-    const { resolveAnchorReleaseLink } = await import("./anchor");
     await seed("mb_rec-1", "rec-1", "Weightless", 261_901, "GBTEST000001");
     await seed("mb_rec-2", "rec-2", "Signals (VIP)", 279_500);
-    const first = await resolveAnchorReleaseLink("mb_rec-1");
-    const second = await resolveAnchorReleaseLink("mb_rec-2");
+    const first = await resolveReleaseLink("mb_rec-1");
+    const second = await resolveReleaseLink("mb_rec-2");
     expect(first.anchoredCount).toBe(2);
     expect(second.anchoredCount).toBe(0);
     expect(first.anchored).toBe(true);
@@ -374,7 +379,6 @@ describe("release-link anchor rung", () => {
   });
 
   it("does not negative-cache an album when the Spotify gate closes between pages", async () => {
-    const { resolveAnchorReleaseLink } = await import("./anchor");
     await seed("mb_rec-1", "rec-1", "Weightless", 261_901);
     fetchSpotifyAlbumTracks.mockImplementationOnce(
       async (_id: string, onPage: () => Promise<void>) => {
@@ -384,22 +388,21 @@ describe("release-link anchor rung", () => {
         return albumTracks;
       },
     );
-    const first = await resolveAnchorReleaseLink("mb_rec-1");
+    const first = await resolveReleaseLink("mb_rec-1");
     expect(first.albumFetchFailed).toBe(0);
     expect(cache.has(`album-error:${albumId}`)).toBe(false);
     spotifyAllowed = true;
-    const second = await resolveAnchorReleaseLink("mb_rec-1");
+    const second = await resolveReleaseLink("mb_rec-1");
     expect(second.albumsFetched).toBe(1);
     expect(fetchSpotifyAlbumTracks).toHaveBeenCalledTimes(2);
   });
 
   it("yields the release operation on a quota response without charging the row", async () => {
-    const { resolveAnchorReleaseLink } = await import("./anchor");
     await seed("mb_rec-1", "rec-1", "Weightless", 261_901);
     fetchSpotifyAlbumTracks.mockRejectedValue(
       new Error("Spotify API request failed: 429 QUOTA_EXCEEDED"),
     );
-    const result = await resolveAnchorReleaseLink("mb_rec-1");
+    const result = await resolveReleaseLink("mb_rec-1");
     expect(result.throttled).toBe(true);
     expect(fetchTrackMetadata).not.toHaveBeenCalled();
     expect(await uri("mb_rec-1")).toMatchObject({
@@ -461,7 +464,6 @@ describe("release-link anchor rung", () => {
   });
 
   it("refreshes a checked album mapping and an expired miss after thirty days", async () => {
-    const { resolveAnchorReleaseLink } = await import("./anchor");
     await seed("mb_rec-1", "rec-1", "Weightless", 261_901);
     await db.execute({
       args: ["release-1", null, "2026-01-01T00:00:00.000Z"],
@@ -474,7 +476,7 @@ describe("release-link anchor rung", () => {
       rateLimited: false,
     }));
     const now = new Date("2026-10-01T00:00:00.000Z");
-    const miss = await resolveAnchorReleaseLink("mb_rec-1", now);
+    const miss = await resolveReleaseLink("mb_rec-1", now);
     expect(miss.noAlbum).toBe(1);
     expect(
       (await db.execute("select checked_at from anchor_release_links")).rows[0]?.checked_at,
@@ -483,7 +485,7 @@ describe("release-link anchor rung", () => {
       args: [albumId, "2026-01-01T00:00:00.000Z", "release-1"],
       sql: "update anchor_release_links set spotify_album_id = ?, checked_at = ? where release_mbid = ?",
     });
-    const album = await resolveAnchorReleaseLink("mb_rec-1", now);
+    const album = await resolveReleaseLink("mb_rec-1", now);
     expect(album.noAlbum).toBe(1);
     expect(
       (await db.execute("select spotify_album_id from anchor_release_links")).rows[0]
@@ -570,7 +572,6 @@ describe("release-link anchor rung", () => {
   });
 
   it("anchors only eligible sibling catalogue rows", async () => {
-    const { resolveAnchorReleaseLink } = await import("./anchor");
     const exclusions = ["dismissed", "duplicate", "capped", "various", "certified", "disabled"];
     await seed("mb_rec-1", "rec-1", "Weightless", 261_901);
     for (const name of exclusions) {
@@ -592,7 +593,7 @@ describe("release-link anchor rung", () => {
     await db.execute(`insert into labels (id, name, slug, seed_state, created_at, updated_at)
                       values ('disabled', 'Disabled', 'disabled', 'disabled', '2026-01-01', '2026-01-01')`);
     await db.execute("update tracks set label_id = 'disabled' where track_id = 'mb_disabled'");
-    const result = await resolveAnchorReleaseLink("mb_rec-1");
+    const result = await resolveReleaseLink("mb_rec-1");
     expect(result.anchoredCount).toBe(1);
     for (const name of exclusions) {
       expect((await uri(`mb_${name}`))?.spotify_uri).toBeNull();
@@ -600,7 +601,6 @@ describe("release-link anchor rung", () => {
   });
 
   it.each([1, 60, 250])("seeks siblings by recording ID across %i recordings", async (count) => {
-    const { resolveAnchorReleaseLink } = await import("./anchor");
     await seed("mb_rec-1", "rec-1", "Weightless", 261_901);
     mbFetch.mockImplementation(async (path: string) => ({
       data: path.startsWith("/recording/")
@@ -618,7 +618,7 @@ describe("release-link anchor rung", () => {
       rateLimited: false,
     }));
     const execute = vi.spyOn(db, "execute");
-    await resolveAnchorReleaseLink("mb_rec-1");
+    await resolveReleaseLink("mb_rec-1");
     const read = execute.mock.calls
       .map(([statement]) => statement as InStatement)
       .find(
@@ -654,7 +654,6 @@ describe("release-link anchor rung", () => {
   });
 
   it("skips a malformed album track and never caches an empty track list", async () => {
-    const { resolveAnchorReleaseLink } = await import("./anchor");
     await seed("mb_rec-1", "rec-1", "Weightless", 261_901);
     cache.set(
       `album:${albumId}`,
@@ -664,7 +663,7 @@ describe("release-link anchor rung", () => {
       ]),
     );
 
-    const result = await resolveAnchorReleaseLink("mb_rec-1");
+    const result = await resolveReleaseLink("mb_rec-1");
     expect(result.cacheHits).toBe(1);
     expect((await uri("mb_rec-1"))?.spotify_uri).toBeNull();
 
@@ -674,7 +673,7 @@ describe("release-link anchor rung", () => {
       await onPage();
       return [];
     });
-    await resolveAnchorReleaseLink("mb_rec-1");
+    await resolveReleaseLink("mb_rec-1");
     expect(cachePut).not.toHaveBeenCalledWith(
       `album:${albumId}`,
       expect.anything(),

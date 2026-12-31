@@ -1150,8 +1150,8 @@ export async function settleGloballyBlockedFrontier(
   return results.reduce((count, group) => count + (group[0]?.rowsAffected ?? 0), 0);
 }
 
-async function rearmNoLongerBlockedFrontier(client?: CrawlDbClient): Promise<number> {
-  const db = client ?? (await getDb());
+async function rearmNoLongerBlockedFrontier(): Promise<number> {
+  const db = await getDb();
   const result = await db.execute({
     args: [REARM_BATCH],
     sql: `select node.id from crawl_frontier as node

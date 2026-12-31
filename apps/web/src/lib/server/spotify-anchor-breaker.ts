@@ -1,3 +1,4 @@
+import { parseCount } from "./breaker";
 import { logEvent } from "./log";
 import { getSettings, setSetting } from "./settings";
 import { clearSpotifyQuotaHold, readSpotifyQuotaHoldUntil } from "./spotify-budget";
@@ -31,16 +32,6 @@ export const SPOTIFY_ANCHOR_BREAKER_COOLDOWN_MS = 60 * 60 * 1000;
 
 export const SPOTIFY_ANCHOR_BREAKER_REASON_THROTTLED = "throttled";
 export const SPOTIFY_ANCHOR_BREAKER_REASON_QUOTA = "quota_exceeded";
-
-function parseCount(raw: string | undefined, fallback = 0): number {
-  if (raw === undefined || !/^\d+$/.test(raw.trim())) {
-    return fallback;
-  }
-
-  const parsed = Number(raw.trim());
-
-  return Number.isSafeInteger(parsed) ? parsed : fallback;
-}
 
 function parseStamp(raw: null | string | undefined): number {
   return raw ? Date.parse(raw) : Number.NaN;

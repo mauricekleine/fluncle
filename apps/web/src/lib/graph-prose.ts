@@ -29,9 +29,7 @@ export function galaxyIntroLine(findingCount: number): string | undefined {
 
 export function graphSignatureLine(
   kind: GraphEntityKind,
-  name: string,
   findingCount: number,
-  _firstFoundAt: string | undefined,
 ): string | undefined {
   switch (kind) {
     case "galaxy": {
@@ -41,11 +39,4 @@ export function graphSignatureLine(
       return undefined;
     }
   }
-}
-
-export function firstFoundAt(findings: { addedAt?: string }[]): string | undefined {
-  return findings
-    .map((finding) => finding.addedAt)
-    .filter((addedAt): addedAt is string => Boolean(addedAt))
-    .sort()[0];
 }

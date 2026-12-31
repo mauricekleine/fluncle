@@ -219,7 +219,7 @@ function docsEntry(page: SitemapDoc): string {
   return `  <url>\n    <loc>${siteUrl}${path}</loc>${lastmodTag(page.lastmod)}\n  </url>`;
 }
 
-function freshest(dates: (string | undefined)[]): string | undefined {
+export function freshest(dates: (string | undefined)[]): string | undefined {
   return dates
     .filter((value): value is string => Boolean(value))
     .sort()

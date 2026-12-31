@@ -5,6 +5,7 @@ import { mixtapeCoverUrl, mixtapeDisplayTitle } from "../mixtapes";
 import { artistTitleLine, definitionalSentences } from "../log-prose";
 import {
   EMPTY_SITEMAP_BAGS,
+  freshest,
   SITEMAP_MAX_URLS,
   type SitemapArtist,
   type SitemapBags,
@@ -316,13 +317,6 @@ async function readGalaxies(): Promise<SitemapGalaxy[]> {
 
 function readDocs(): SitemapDoc[] {
   return [...DOCS_PAGES];
-}
-
-function freshest(dates: (string | undefined)[]): string | undefined {
-  return dates
-    .filter((value): value is string => Boolean(value))
-    .sort()
-    .at(-1);
 }
 
 async function readLogKindStats(): Promise<SitemapKindStats> {

@@ -2,7 +2,12 @@ import { parseArtistsJson } from "./artists";
 import { getSetting, setSetting } from "./settings";
 import { getDb, typedRow, typedRows } from "./db";
 import { type NoteEcho } from "./note";
-import { type EchoThresholds, NOTE_ECHO_DEFAULTS } from "./prose-comparison";
+import {
+  assertEchoThresholds,
+  type EchoThresholds,
+  NOTE_ECHO_DEFAULTS,
+  parseEchoThresholds,
+} from "./prose-comparison";
 import { ApiError } from "./api-error";
 import { FINDINGS_FROM } from "./tracks";
 import { fillEmptyNote } from "./track-update";
@@ -10,50 +15,19 @@ import { fillEmptyNote } from "./track-update";
 const MIN_PHRASE_WORDS_KEY = "note_echo_min_phrase_words";
 const MAX_OVERLAP_KEY = "note_echo_max_overlap";
 
-function parseDial(raw: string | undefined, fallback: number, min: number, max: number): number {
-  const parsed = Number(raw);
-
-  return raw !== undefined && Number.isFinite(parsed) && parsed >= min && parsed <= max
-    ? parsed
-    : fallback;
-}
-
 export async function getNoteEchoThresholds(): Promise<EchoThresholds> {
   const [phrase, overlap] = await Promise.all([
     getSetting(MIN_PHRASE_WORDS_KEY),
     getSetting(MAX_OVERLAP_KEY),
   ]);
 
-  return {
-    maxOverlap: parseDial(overlap, NOTE_ECHO_DEFAULTS.maxOverlap, 0.05, 1),
-    minPhraseWords: parseDial(phrase, NOTE_ECHO_DEFAULTS.minPhraseWords, 2, 20),
-  };
+  return parseEchoThresholds({ maxOverlap: overlap, minPhraseWords: phrase }, NOTE_ECHO_DEFAULTS);
 }
 
 export async function setNoteEchoThresholds(
   next: Partial<EchoThresholds>,
 ): Promise<EchoThresholds> {
-  if (
-    next.minPhraseWords !== undefined &&
-    (!Number.isInteger(next.minPhraseWords) || next.minPhraseWords < 2 || next.minPhraseWords > 20)
-  ) {
-    throw new ApiError(
-      "invalid_request",
-      "minPhraseWords must be a whole number between 2 and 20 (a lift is a run of words; below 2 it would catch every sentence).",
-      400,
-    );
-  }
-
-  if (
-    next.maxOverlap !== undefined &&
-    (!Number.isFinite(next.maxOverlap) || next.maxOverlap < 0.05 || next.maxOverlap > 1)
-  ) {
-    throw new ApiError(
-      "invalid_request",
-      "maxOverlap must be between 0.05 and 1 (it is a Jaccard overlap; at 0 the gate would reject every note).",
-      400,
-    );
-  }
+  assertEchoThresholds(next, "note");
 
   if (next.minPhraseWords !== undefined) {
     await setSetting(MIN_PHRASE_WORDS_KEY, String(next.minPhraseWords));

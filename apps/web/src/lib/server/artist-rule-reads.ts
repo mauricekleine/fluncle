@@ -1,6 +1,7 @@
 import { isMbid } from "../identity-key";
 import { type ArtistRuleVerdict, type LabelArtistRuleVerdict } from "./artist-rules";
 import { getDb, typedRows } from "./db";
+import { likeContains } from "./query-params";
 
 export type LabelRuleCounts = { allow: number; block: number };
 
@@ -15,10 +16,6 @@ const TYPEAHEAD_LIMIT = 8;
 
 function placeholders(count: number): string {
   return Array.from({ length: count }, () => "?").join(", ");
-}
-
-function likeContains(term: string): string {
-  return `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
 }
 
 export async function labelRuleCounts(

@@ -826,7 +826,7 @@ function briefPhrase(source: AttentionSource, rows: AttentionItem[]): string {
   }
 }
 
-export function attentionBrief(items: AttentionItem[], _now: number): string {
+export function attentionBrief(items: AttentionItem[]): string {
   const phrases: string[] = [];
 
   for (const source of SOURCE_ORDER) {
@@ -859,5 +859,5 @@ export function deriveAttentionDigest(
     }
   }
 
-  return { brief: attentionBrief(items, now), counts, rows, total: items.length };
+  return { brief: attentionBrief(items), counts, rows, total: items.length };
 }

@@ -176,8 +176,8 @@ function oldestCrawlOutstandingMarkerAge(
   );
 }
 
-function emptyRebuild(total = 1): RebuildStatus {
-  return { complete: false, completed: 0, projected: 0, running: 0, scanned: 0, total };
+function emptyRebuild(): RebuildStatus {
+  return { complete: false, completed: 0, projected: 0, running: 0, scanned: 0, total: 1 };
 }
 
 function digest(value: unknown): null | string {

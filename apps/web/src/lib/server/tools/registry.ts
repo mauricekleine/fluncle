@@ -104,7 +104,7 @@ export type ToolDef = ToolSpec & {
   execute: (args: Record<string, unknown>, ctx: ToolCtx) => Promise<unknown>;
 };
 
-function asTrimmedString(value: unknown): string {
+export function asTrimmedString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
