@@ -1,9 +1,4 @@
-import {
-  firstFoundAt,
-  type GraphEntityKind,
-  type GraphPreview,
-  graphSignatureLine,
-} from "../graph-prose";
+import { type GraphEntityKind, type GraphPreview, graphSignatureLine } from "../graph-prose";
 import { albumCoverAtSize } from "../media";
 import { getAlbumBySlug } from "./albums";
 import { getPublicArtistBySlug } from "./artists";
@@ -42,7 +37,7 @@ export async function getGraphPreview(kind: GraphEntityKind, slug: string): Prom
       covers: coversOf(findings),
       findingCount: galaxy.memberCount,
       kind,
-      line: graphSignatureLine(kind, galaxy.name, galaxy.memberCount, undefined),
+      line: graphSignatureLine(kind, galaxy.memberCount),
       name: galaxy.name,
       slug: galaxy.slug,
     };
@@ -62,7 +57,7 @@ export async function getGraphPreview(kind: GraphEntityKind, slug: string): Prom
     covers: coversOf(findings, entity.leadCover),
     findingCount: findings.length,
     kind,
-    line: graphSignatureLine(kind, entity.name, findings.length, firstFoundAt(findings)),
+    line: graphSignatureLine(kind, findings.length),
     name: entity.name,
     slug: entity.slug,
   };

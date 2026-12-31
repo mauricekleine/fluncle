@@ -1,7 +1,7 @@
 import { mixcloudSectionFields, mixcloudSections } from "@fluncle/contracts/util";
 import { adminContractRequest } from "../admin-contract-api";
 import { CliError } from "../output";
-import { type MixtapeListItem, mixtapeGetCommand } from "./mixtape-api";
+import { mixtapeGetCommand } from "./mixtape-api";
 import { startMixtapeMixcloudAuth } from "./mixtape-oauth-transport";
 
 export type MixcloudDistributeResult = { url: string };
@@ -12,6 +12,7 @@ const MIXCLOUD_API = "https://api.mixcloud.com";
 const DESCRIPTION_MAX = 1000;
 
 const PICTURE_MAX_BYTES = 10 * 1024 * 1024;
+const MIXCLOUD_TAGS = ["Drum & Bass", "Fluncle"];
 const COVER_BASE = "https://www.fluncle.com/api/mixtape-cover";
 
 export async function distributeMixcloud(
@@ -48,7 +49,7 @@ export async function distributeMixcloud(
     form.append("picture", picture, "cover.png");
   }
 
-  for (const [index, tag] of mixtapeTags(mixtape).entries()) {
+  for (const [index, tag] of MIXCLOUD_TAGS.entries()) {
     form.append(`tags-${index}-tag`, tag);
   }
 
@@ -137,10 +138,6 @@ export function mixtapeDescription(note: string | undefined, logId: string): str
   const trimmedNote = body.slice(0, Math.max(room, 0)).trimEnd();
 
   return trimmedNote ? `${trimmedNote}\n\n${breadcrumb}` : breadcrumb;
-}
-
-function mixtapeTags(_mixtape: MixtapeListItem): string[] {
-  return ["Drum & Bass", "Fluncle"];
 }
 
 async function fetchMixcloudToken(): Promise<string> {

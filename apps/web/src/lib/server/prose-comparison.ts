@@ -1,3 +1,5 @@
+import { ApiError } from "./api-error";
+
 export function echoWords(text: string): string[] {
   return text
     .toLowerCase()
@@ -39,6 +41,65 @@ export type EchoThresholds = {
   maxOverlap: number;
   minPhraseWords: number;
 };
+
+const MIN_OVERLAP_DIAL = 0.05;
+const MAX_OVERLAP_DIAL = 1;
+const MIN_PHRASE_DIAL = 2;
+const MAX_PHRASE_DIAL = 20;
+
+function parseDial(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const parsed = Number(raw);
+
+  return raw !== undefined && Number.isFinite(parsed) && parsed >= min && parsed <= max
+    ? parsed
+    : fallback;
+}
+
+export function parseEchoThresholds(
+  raw: { maxOverlap: string | undefined; minPhraseWords: string | undefined },
+  defaults: EchoThresholds,
+): EchoThresholds {
+  return {
+    maxOverlap: parseDial(raw.maxOverlap, defaults.maxOverlap, MIN_OVERLAP_DIAL, MAX_OVERLAP_DIAL),
+    minPhraseWords: parseDial(
+      raw.minPhraseWords,
+      defaults.minPhraseWords,
+      MIN_PHRASE_DIAL,
+      MAX_PHRASE_DIAL,
+    ),
+  };
+}
+
+export function assertEchoThresholds(
+  next: Partial<EchoThresholds>,
+  gated: "note" | "script",
+): void {
+  const { maxOverlap, minPhraseWords } = next;
+
+  if (
+    minPhraseWords !== undefined &&
+    (!Number.isInteger(minPhraseWords) ||
+      minPhraseWords < MIN_PHRASE_DIAL ||
+      minPhraseWords > MAX_PHRASE_DIAL)
+  ) {
+    throw new ApiError(
+      "invalid_request",
+      `minPhraseWords must be a whole number between ${MIN_PHRASE_DIAL} and ${MAX_PHRASE_DIAL} (a lift is a run of words; below ${MIN_PHRASE_DIAL} it would catch every sentence).`,
+      400,
+    );
+  }
+
+  if (
+    maxOverlap !== undefined &&
+    (!Number.isFinite(maxOverlap) || maxOverlap < MIN_OVERLAP_DIAL || maxOverlap > MAX_OVERLAP_DIAL)
+  ) {
+    throw new ApiError(
+      "invalid_request",
+      `maxOverlap must be between ${MIN_OVERLAP_DIAL} and ${MAX_OVERLAP_DIAL} (it is a Jaccard overlap; at 0 the gate would reject every ${gated}).`,
+      400,
+    );
+  }
+}
 
 const ECHO_STOPWORDS = new Set(
   (

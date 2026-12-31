@@ -385,7 +385,7 @@ describe("deriveAttentionItems", () => {
     const items = deriveAttentionItems({ ...EMPTY_INPUTS, bioReviews: [] }, NOW);
 
     expect(items.filter((item) => item.source === "bio-review")).toEqual([]);
-    expect(attentionBrief(items, NOW)).toBe("All clear. Quiet sector.");
+    expect(attentionBrief(items)).toBe("All clear. Quiet sector.");
   });
 
   it("orders bypassed bios oldest-acceptance-first and keys each row by kind and slug", () => {
@@ -591,7 +591,7 @@ describe("deriveAttentionItems", () => {
       NOW,
     );
 
-    expect(attentionBrief(one, NOW)).toBe("A note the echo gate held back.");
+    expect(attentionBrief(one)).toBe("A note the echo gate held back.");
   });
 
   it("names the mechanism when a bio landed past the voice gate", () => {
@@ -610,7 +610,7 @@ describe("deriveAttentionItems", () => {
       },
       NOW,
     );
-    expect(attentionBrief(one, NOW)).toBe("A bio that landed past the voice gate.");
+    expect(attentionBrief(one)).toBe("A bio that landed past the voice gate.");
 
     const two = deriveAttentionItems(
       {
@@ -634,7 +634,7 @@ describe("deriveAttentionItems", () => {
       },
       NOW,
     );
-    expect(attentionBrief(two, NOW)).toBe("Two bios that landed past the voice gate.");
+    expect(attentionBrief(two)).toBe("Two bios that landed past the voice gate.");
   });
 
   it("rows each release the crawl held back, deep-linked to its hold on /admin/labels", () => {
@@ -669,7 +669,7 @@ describe("deriveAttentionItems", () => {
       kind: "open",
       label: "Rule on it",
     });
-    expect(attentionBrief(items, NOW)).toBe("Two releases the crawl held back.");
+    expect(attentionBrief(items)).toBe("Two releases the crawl held back.");
   });
 
   it("speaks the label queue in the dispatch", () => {
@@ -680,7 +680,7 @@ describe("deriveAttentionItems", () => {
       },
       NOW,
     );
-    expect(attentionBrief(one, NOW)).toBe("A new label to rule on.");
+    expect(attentionBrief(one)).toBe("A new label to rule on.");
 
     const three = deriveAttentionItems(
       {
@@ -693,7 +693,7 @@ describe("deriveAttentionItems", () => {
       },
       NOW,
     );
-    expect(attentionBrief(three, NOW)).toBe("Three new labels to rule on.");
+    expect(attentionBrief(three)).toBe("Three new labels to rule on.");
   });
 
   it("rows each pending submission oldest-first, deep-linked to the exact review-tray candidate", () => {
@@ -965,7 +965,7 @@ describe("attentionRowPath", () => {
 
 describe("attentionBrief", () => {
   it("reads a quiet all-clear when nothing waits", () => {
-    expect(attentionBrief([], NOW)).toBe("All clear. Quiet sector.");
+    expect(attentionBrief([])).toBe("All clear. Quiet sector.");
   });
 
   it("names the missing distribution leg and spells small counts", () => {
@@ -975,7 +975,7 @@ describe("attentionBrief", () => {
       item({ id: "m", missing: ["mixcloud"], source: "distribute", title: "Mixtape 12" }),
     ];
 
-    expect(attentionBrief(items, NOW)).toBe(
+    expect(attentionBrief(items)).toBe(
       "Two TikTok drafts to finish, a mixtape waiting on Mixcloud.",
     );
   });
@@ -986,9 +986,7 @@ describe("attentionBrief", () => {
       item({ id: "t", source: "post-tiktok" }),
     ];
 
-    expect(attentionBrief(items, NOW)).toBe(
-      "A clip to push to TikTok, an artist's links to review.",
-    );
+    expect(attentionBrief(items)).toBe("A clip to push to TikTok, an artist's links to review.");
   });
 
   it("phrases a drafted newsletter, slotted after the publish loop and before submissions", () => {
@@ -997,7 +995,7 @@ describe("attentionBrief", () => {
       item({ href: "/admin/newsletter", id: "n", source: "newsletter" }),
     ];
 
-    expect(attentionBrief(items, NOW)).toBe(
+    expect(attentionBrief(items)).toBe(
       "The Friday letter waiting on your send, a crew submission to hear.",
     );
   });

@@ -1,3 +1,4 @@
+import { parseCount } from "./breaker";
 import { getDb, typedRow } from "./db";
 import { getSetting, setSetting } from "./settings";
 import { bumpRateLimitCounter, readRateLimitCount } from "./rate-limit-counters";
@@ -195,16 +196,6 @@ export async function recordSpotifyDailyCall(
       windowMs: DAY_MS,
     });
   }
-}
-
-function parseCount(raw: string | undefined, fallback = 0): number {
-  if (raw === undefined || !/^\d+$/.test(raw.trim())) {
-    return fallback;
-  }
-
-  const parsed = Number(raw.trim());
-
-  return Number.isSafeInteger(parsed) ? parsed : fallback;
 }
 
 export async function readSpotifyCallCount(now: number = Date.now()): Promise<number> {

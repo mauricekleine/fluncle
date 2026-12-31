@@ -19,3 +19,7 @@ export function parseLimit(
 export function parseBool(value: string | null | undefined): boolean {
   return value === "1" || value === "true";
 }
+
+export function likeContains(term: string): string {
+  return `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+}

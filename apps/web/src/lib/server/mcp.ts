@@ -14,7 +14,13 @@ import { artistTitleLine } from "../log-prose";
 import { type FeedItem, mixtapeDisplayTitle } from "../mixtapes";
 import { getLiveState, type LiveState } from "./live";
 import { ApiError } from "./api-error";
-import { readCoordinate, resourceUri, SHARED_TOOLS, toMcpTool } from "./tools/registry";
+import {
+  asTrimmedString,
+  readCoordinate,
+  resourceUri,
+  SHARED_TOOLS,
+  toMcpTool,
+} from "./tools/registry";
 import { searchTracks } from "./track-search";
 import { listTracks } from "./tracks";
 
@@ -450,10 +456,6 @@ function allowedOrigin(origin: string | null): boolean {
   } catch {
     return false;
   }
-}
-
-function asTrimmedString(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
 }
 
 function liveNote(live: LiveState): string {

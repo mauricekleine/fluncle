@@ -773,23 +773,6 @@ function releaseLinkFields(result: ReleaseLinkResult) {
   };
 }
 
-export async function resolveAnchorReleaseLink(
-  trackId: string,
-  now: Date = new Date(),
-  spotifyAllowed = true,
-): Promise<ReleaseLinkResult> {
-  const db = await getDb();
-  const found = await db.execute({
-    args: [trackId],
-    sql: "select mb_recording_id from tracks where track_id = ? limit 1",
-  });
-  const row = typedRows<{ mb_recording_id: null | string }>(found.rows)[0];
-  if (!row) {
-    throw new AnchorTrackError("not_found", `No track with id ${trackId}`);
-  }
-  return resolveReleaseLinkForTrack(trackId, row.mb_recording_id, now, spotifyAllowed);
-}
-
 function isSpotifyThrottle(error: unknown): boolean {
   return (
     error instanceof Error &&
@@ -799,7 +782,6 @@ function isSpotifyThrottle(error: unknown): boolean {
 
 async function metadataCandidate(
   spotifyTrackId: string,
-  _now: Date,
 ): Promise<{ candidate: AnchorCandidate | undefined; throttled: boolean }> {
   try {
     const metadata = await fetchTrackMetadata(spotifyTrackId, "anchor");
@@ -883,7 +865,7 @@ async function resolveViaListenBrainz(
     return { outcome: "yielded-on-breaker" };
   }
 
-  const read = await metadataCandidate(spotifyTrackId, now);
+  const read = await metadataCandidate(spotifyTrackId);
 
   if (!read.candidate) {
     return { outcome: "metadata-failed", throttled: read.throttled };
@@ -928,7 +910,6 @@ async function resolveViaSpotifySearch(
   isrc: null | string,
   artists: string[],
   title: string,
-  now: Date,
 ): Promise<FreeResolveOutcome> {
   let freeDurationMsOmitted = 0;
 
@@ -951,7 +932,7 @@ async function resolveViaSpotifySearch(
     }
 
     if (lookup.match) {
-      const read = await metadataCandidate(lookup.match.trackId, now);
+      const read = await metadataCandidate(lookup.match.trackId);
 
       if (read.throttled) {
         return {
@@ -1634,13 +1615,7 @@ export async function resolveAnchorFree(
     };
   }
 
-  const searchOutcome = await resolveViaSpotifySearch(
-    trackId,
-    isrc,
-    rowArtists,
-    row.title ?? "",
-    now,
-  );
+  const searchOutcome = await resolveViaSpotifySearch(trackId, isrc, rowArtists, row.title ?? "");
 
   const throttled = searchOutcome.spotifyThrottled || Boolean(listenbrainz.throttled);
   const settled = !apifyEnabled && !searchOutcome.anchored && !throttled;
@@ -2200,7 +2175,7 @@ async function probeListenBrainzPhase(
       throttled: false,
     };
   }
-  const read = await metadataCandidate(spotifyTrackId, now);
+  const read = await metadataCandidate(spotifyTrackId);
   if (!read.candidate) {
     return {
       candidate: null,
@@ -2233,10 +2208,7 @@ type AnchorSpotifyProbe = {
   throttled: boolean;
 };
 
-async function probeSpotifyIsrcPhase(
-  plan: AnchorPreparedPhase,
-  now: Date,
-): Promise<AnchorSpotifyProbe> {
+async function probeSpotifyIsrcPhase(plan: AnchorPreparedPhase): Promise<AnchorSpotifyProbe> {
   const isrc = plan.effectiveIsrc;
   if (!isrc) {
     return {
@@ -2263,7 +2235,7 @@ async function probeSpotifyIsrcPhase(
       throttled: lookup.rateLimited,
     };
   }
-  const read = lookup.match ? await metadataCandidate(lookup.match.trackId, now) : null;
+  const read = lookup.match ? await metadataCandidate(lookup.match.trackId) : null;
   const accepted = read?.candidate
     ? verifiedAnchorPhaseCandidate(plan.row, isrc, read.candidate)
     : false;
@@ -2279,10 +2251,7 @@ async function probeSpotifyIsrcPhase(
   };
 }
 
-async function probeSpotifyFuzzyPhase(
-  plan: AnchorPreparedPhase,
-  _now: Date,
-): Promise<AnchorSpotifyProbe> {
+async function probeSpotifyFuzzyPhase(plan: AnchorPreparedPhase): Promise<AnchorSpotifyProbe> {
   let candidate: AnchorCandidate | null = null;
   let candidates: AnchorCandidate[] = [];
   let durationMsOmitted = 0;
@@ -2347,12 +2316,12 @@ export async function probeAnchorFreePhase(
     spotifySearch &&
     (await anchorSpotifySearchAllowed(now))
   ) {
-    spotify = await probeSpotifyIsrcPhase(plan, now);
+    spotify = await probeSpotifyIsrcPhase(plan);
     if (spotify.candidates.length > 0) {
       attempts.push({ candidates: spotify.candidates, source: "spotify-isrc" });
     }
     if (!spotify.searchDone) {
-      const fuzzy = await probeSpotifyFuzzyPhase(plan, now);
+      const fuzzy = await probeSpotifyFuzzyPhase(plan);
       attempts.push({ candidates: fuzzy.candidates, source: "spotify-search" });
       spotify = {
         ...fuzzy,

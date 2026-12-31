@@ -48,6 +48,7 @@ import {
   listHubThisMonth,
 } from "./labels";
 import { logEvent } from "./log";
+import { likeContains } from "./query-params";
 import { bestArtistAvatarUrl } from "../media";
 import { fetchArtistImages } from "./artist-images";
 import { deriveRemixerNames, fold } from "./track-match";
@@ -1449,10 +1450,6 @@ function decodeArtistCursor(cursor: string | undefined): { id: string; name: str
     return null;
   }
   return { id: cursor.slice(at + 1), name: cursor.slice(0, at) };
-}
-
-function likeContains(term: string): string {
-  return `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
 }
 
 type ArtistOverviewBase = { id: string; name: string; slug: string; spotifyUrl: string | null };
