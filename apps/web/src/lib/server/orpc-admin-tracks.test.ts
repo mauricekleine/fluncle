@@ -410,6 +410,39 @@ describe("oRPC update_track (PATCH /admin/tracks/{trackId})", () => {
     expect(updateTrack).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["analyzedAt", 256],
+    ["bpmSource", 256],
+    ["captureVerifiedAt", 256],
+    ["features", 16_384],
+    ["galaxyId", 256],
+    ["key", 256],
+    ["keySource", 256],
+    ["sourceAudioAttemptedAt", 256],
+    ["sourceAudioCapturedAt", 256],
+    ["sourceAudioKey", 1024],
+    ["sourceAudioRejected", 16_384],
+    ["youtubeVideoId", 128],
+  ])("writes %s AT its %i-character ceiling and 400s one past it", async (field, max) => {
+    updateTrack.mockResolvedValueOnce({ fields: [field], trackId: TRACK_ID });
+
+    const { handleOrpc } = await import("./orpc");
+    const atCap = await handleOrpc(patch(AGENT_TOKEN, { [field]: "x".repeat(max) }));
+
+    expect(atCap?.status).toBe(200);
+    expect(updateTrack).toHaveBeenCalledWith(
+      TRACK_ID,
+      { [field]: "x".repeat(max) },
+      { writer: "agent" },
+    );
+
+    const pastCap = await handleOrpc(patch(AGENT_TOKEN, { [field]: "x".repeat(max + 1) }));
+
+    expect(pastCap?.status).toBe(400);
+    expect(((await readJson(pastCap)) as { code: string }).code).toBe("field_too_long");
+    expect(updateTrack).toHaveBeenCalledTimes(1);
+  });
+
   it("lets the AGENT write analysis fields", async () => {
     updateTrack.mockResolvedValueOnce({ fields: ["bpm", "key"], trackId: TRACK_ID });
 
@@ -989,6 +1022,30 @@ describe("oRPC context_track (POST /admin/tracks/{trackId}/context)", () => {
     });
     expect(renderObservationCartesia).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
+  });
+
+  it("fetches with a query AT the 1024-character ceiling and 400s one past it", async () => {
+    getTrackByIdOrLogId.mockResolvedValueOnce(TRACK);
+    getTrackContextNote.mockResolvedValueOnce(null);
+    fetchTrackContext.mockResolvedValueOnce({
+      contextNote: "",
+      distilled: false,
+      sources: [],
+      status: "empty",
+    });
+    updateTrack.mockResolvedValueOnce({ fields: ["context_status"], trackId: TRACK_ID });
+
+    const { handleOrpc } = await import("./orpc");
+    const atCap = await handleOrpc(post("/context", AGENT_TOKEN, { query: "x".repeat(1024) }));
+
+    expect(atCap?.status).toBe(200);
+    expect(fetchTrackContext).toHaveBeenCalledTimes(1);
+
+    const pastCap = await handleOrpc(post("/context", AGENT_TOKEN, { query: "x".repeat(1025) }));
+
+    expect(pastCap?.status).toBe(400);
+    expect(((await readJson(pastCap)) as { code: string }).code).toBe("field_too_long");
+    expect(fetchTrackContext).toHaveBeenCalledTimes(1);
   });
 
   it("is idempotent: an existing context note is a no-op (skipped, no fetch)", async () => {
