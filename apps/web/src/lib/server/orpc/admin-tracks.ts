@@ -61,6 +61,37 @@ import { type Implementer, parseLimit, requireTrack, toFault } from "./_shared";
 
 const OPERATOR_ONLY_FIELDS: (keyof TrackUpdate)[] = ["isrc", "logId", "note", "videoUrl"];
 
+const MAX_TRACK_LABEL_LENGTH = 256;
+const MAX_CONTEXT_QUERY_LENGTH = 1024;
+const TRACK_TEXT_CEILINGS = {
+  analyzedAt: MAX_TRACK_LABEL_LENGTH,
+  bpmSource: MAX_TRACK_LABEL_LENGTH,
+  captureVerifiedAt: MAX_TRACK_LABEL_LENGTH,
+  features: 16_384,
+  galaxyId: MAX_TRACK_LABEL_LENGTH,
+  key: MAX_TRACK_LABEL_LENGTH,
+  keySource: MAX_TRACK_LABEL_LENGTH,
+  sourceAudioAttemptedAt: MAX_TRACK_LABEL_LENGTH,
+  sourceAudioCapturedAt: MAX_TRACK_LABEL_LENGTH,
+  sourceAudioKey: 1024,
+  sourceAudioRejected: 16_384,
+  youtubeVideoId: 128,
+} as const satisfies Partial<Record<keyof TrackUpdate, number>>;
+
+function assertTextCeiling(field: string, value: unknown, max: number): void {
+  if (typeof value !== "string" || value.length <= max) {
+    return;
+  }
+
+  const message = `${field} must be at most ${max} characters`;
+
+  throw new ORPCError("BAD_REQUEST", {
+    data: { apiCode: "field_too_long", apiMessage: message },
+    message,
+    status: 400,
+  });
+}
+
 type AdminTrackInputs = InferContractRouterInputs<typeof contract>;
 type PatchBody = AdminTrackInputs["update_track"];
 
@@ -583,6 +614,12 @@ export function adminTracksHandlers(os: Implementer) {
         }
       }
 
+      for (const field of Object.keys(
+        TRACK_TEXT_CEILINGS,
+      ) as (keyof typeof TRACK_TEXT_CEILINGS)[]) {
+        assertTextCeiling(field, update[field], TRACK_TEXT_CEILINGS[field]);
+      }
+
       const result = await updateTrack(trackId, update, { writer: context.role });
 
       return { ok: true as const, ...result };
@@ -745,8 +782,11 @@ export function adminTracksHandlers(os: Implementer) {
 
   const contextTrackHandler = os.context_track.use(adminAuth).handler(async ({ input }) => {
     try {
+      const query = typeof input.query === "string" ? input.query.trim() || undefined : undefined;
+      assertTextCeiling("query", query, MAX_CONTEXT_QUERY_LENGTH);
+
       const result = await refreshTrackContext({
-        query: typeof input.query === "string" ? input.query.trim() || undefined : undefined,
+        query,
         refresh: input.refresh === true || input.refresh === "true",
         trackId: input.trackId,
       });
