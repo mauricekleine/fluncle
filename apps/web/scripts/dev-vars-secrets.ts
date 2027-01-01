@@ -25,21 +25,29 @@ export function declareDevVarsAsSecrets(
 function readDevVarsNames(root: string): string[] {
   const path = join(root, ".dev.vars");
 
-  return existsSync(path) ? Object.keys(parse(readFileSync(path))) : [];
+  if (existsSync(path)) {
+    return Object.keys(parse(readFileSync(path)));
+  }
+
+  if (process.env.CLOUDFLARE_INCLUDE_PROCESS_ENV !== "true") {
+    return [];
+  }
+
+  const template = parse(readFileSync(join(root, ".dev.vars.tpl")));
+  return Object.keys(template).filter((key) => process.env[key] !== undefined);
 }
 
 export function devServerSecretsFromDevVars(root: string): {
   config: (config: CloudflareConfig) => CloudflareConfig;
   plugin: Plugin;
 } {
-  let command: "build" | "serve" = "build";
+  let local = false;
 
   return {
-    config: (config) =>
-      command === "serve" ? declareDevVarsAsSecrets(config, readDevVarsNames(root)) : config,
+    config: (config) => (local ? declareDevVarsAsSecrets(config, readDevVarsNames(root)) : config),
     plugin: {
       config(_, env) {
-        command = env.command;
+        local = env.command === "serve" || process.env.FLUNCLE_LOCAL_PREVIEW === "1";
       },
       enforce: "pre",
       name: "fluncle-dev-server-secrets-from-dev-vars",
