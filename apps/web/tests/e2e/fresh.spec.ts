@@ -5,6 +5,12 @@ import { SEEDED_DESTINATION_NEIGHBOUR, SEEDED_DESTINATION_TRACK, SEEDED_LEAD } f
 
 const VISIT_KEY = "fluncle:fresh-visit";
 
+function thisWeekReleaseCount(now = new Date()): number {
+  const yearOnlyReleaseIsThisWeek = now.getUTCMonth() === 0 && now.getUTCDate() <= 7;
+
+  return yearOnlyReleaseIsThisWeek ? 3 : 2;
+}
+
 function watchForErrors(page: Page): string[] {
   const problems: string[] = [];
 
@@ -44,7 +50,9 @@ test.describe("Marcus at 1440×900", () => {
     const thisWeek = page.getByRole("region", { exact: true, name: "This week" });
 
     await expect(thisWeek).toBeVisible();
-    await expect(thisWeek.locator(".fresh-week-count")).toHaveText("2 releases");
+    await expect(thisWeek.locator(".fresh-week-count")).toHaveText(
+      `${thisWeekReleaseCount()} releases`,
+    );
     await expect(thisWeek.getByText(SEEDED_LEAD.title, { exact: true })).toBeVisible();
 
     const record = page.locator(".fresh-release").filter({
@@ -133,7 +141,7 @@ test.describe("Marcus at 1440×900", () => {
     await hydrate(page, "/fresh?view=tracks");
     await expect(
       page.getByRole("region", { exact: true, name: "This week" }).locator(".fresh-week-count"),
-    ).toHaveText("2 tracks");
+    ).toHaveText(`${thisWeekReleaseCount()} tracks`);
     await expect(page.locator(".fresh-end")).toHaveText(
       "That's every track from the last 30 days. You're caught up.",
     );
