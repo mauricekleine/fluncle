@@ -36,11 +36,6 @@ const holds = [
       "@resvg/resvg-wasm pinned ~2.4.0 to match the copy workers-og bundles because a newer copy adds ~1 MB of Worker wasm for zero gain.",
   },
   {
-    exclude: ["@cloudflare/vite-plugin@>=1.65.0", "cf"],
-    reason:
-      "@cloudflare/vite-plugin 1.65 removes experimental.newConfig.cfBuildOutput and changes how it loads config, env files and types, and the cf CLI deploys that Build Output with cf deploy --prebuilt. Upgrade them together as one deploy-path change, then remove this hold.",
-  },
-  {
     exclude: ["undici@>=8"],
     reason:
       "The root undici override is a security floor, and wrangler, @cloudflare/workers-utils and every miniflare copy pin undici 7.x exactly, so the override stays on the 7.x line. Remove this hold when wrangler and miniflare accept undici 8.",

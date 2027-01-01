@@ -40,6 +40,8 @@ bun run --cwd apps/web db:secrets -- true
 
 Process-only mode requires a worktree without `.dev.vars`, because Cloudflare gives that file precedence over process secrets. `dev` enables Cloudflare's process environment input in that worktree and uses the same deterministic local database port as `db:refresh-dev` when the template leaves the database URL empty. It seeds the local database, starts `turso dev`, applies migrations and starts Vite. Existing macOS `.dev.vars` configuration keeps its current behavior.
 
+Run `bun run --cwd apps/web preview` to preview a local build. The preview script declares local Worker bindings at build time because Vite preview uses the generated Worker configuration. A `.dev.vars` file takes precedence. In process-only mode, only supplied names from `.dev.vars.tpl` become local bindings. The plugin resolves their values at runtime. A regular production build omits these local declarations.
+
 Credentials set to `disabled-for-agents` and Discord webhook URLs on `discord.invalid` disable those integrations. Optional consumers skip them; required consumers report the disabled variable by name. A disabled admin bearer never authorizes a request.
 
 ## Migrations
