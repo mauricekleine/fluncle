@@ -3,6 +3,8 @@ import {
   FOUND_BASE,
   type CropOrientation,
   albumCoverAtSize,
+  avatarDisplayUrl,
+  storedAvatarUrl,
   bestAlbumCoverUrl,
   bestArtistAvatarUrl,
   coverPreloadLink,
@@ -72,12 +74,21 @@ describe.each([
 
 describe("coverSrcSet", () => {
   it("offers the bounded owned-master ladder with the source vintage", () => {
-    const source = `${FOUND_BASE}/albums/cover.jpg?v=42`;
-    const transform = `${FOUND_BASE}/cdn-cgi/image/width=`;
+    const source = "albums/cover.jpg?v=42";
+    const base = "https://www.fluncle.com/artwork";
 
-    expect(coverSrcSet(`${transform}640,format=auto/${source}`)).toBe(
-      `${transform}64%2Cformat=auto/${source} 64w, ${transform}128%2Cformat=auto/${source} 128w, ${transform}300%2Cformat=auto/${source} 300w, ${transform}640%2Cformat=auto/${source} 640w`,
+    expect(coverSrcSet(`${base}/640/${source}`)).toBe(
+      `${base}/64/${source} 64w, ${base}/128/${source} 128w, ${base}/300/${source} 300w, ${base}/640/${source} 640w`,
     );
+  });
+
+  it("leaves transparent logos on the versioned master with no spurious candidates", () => {
+    const logo = labelLogoUrl("labels/example.png", null);
+
+    expect(logo).toBe(`${FOUND_BASE}/labels/example.png?v=1`);
+    expect(coverSrcSet(logo)).toBeUndefined();
+    expect(hubCoverSrcSet(logo)).toBeUndefined();
+    expect(freshStandoutSrcSet(logo)).toBeUndefined();
   });
 
   it("uses Spotify's album widths directly at the source", () => {
@@ -134,27 +145,20 @@ describe("coverPreloadLink", () => {
   });
 });
 
-describe("videoPosterImage", () => {
-  it.each([
-    ["portrait", 480, 854],
-    ["portrait", 720, 1280],
-    ["landscape", 1080, 608],
-  ] as const)("uses an even %s crop height at width %i", (orientation, width, height) => {
-    expect(videoPosterImage("ABC123", { orientation, width })).toBe(
-      `${FOUND_BASE}/cdn-cgi/image/fit=cover,width=${width},height=${height},format=auto/${FOUND_BASE}/ABC123/poster.jpg?v=1`,
-    );
+describe("versioned R2 images", () => {
+  it("encodes the Log ID and re-keys the poster with an explicit vintage", () => {
+    expect(videoPosterImage("a/b c", 42)).toBe(`${FOUND_BASE}/a%2Fb%20c/poster.jpg?v=42`);
   });
 
-  it("preserves the stored aspect without an orientation", () => {
-    expect(videoPosterImage("ABC123", { width: 480 })).toBe(
-      `${FOUND_BASE}/cdn-cgi/image/width=480,format=auto/${FOUND_BASE}/ABC123/poster.jpg?v=1`,
-    );
-  });
+  it("uses direct portraits for uploads and previously stored transforms", () => {
+    const source = `${FOUND_BASE}/avatars/user.jpg?v=42`;
+    const legacy = `${FOUND_BASE}/cdn-cgi/image/width=256,format=auto/${source}`;
 
-  it("encodes the Log ID and re-keys the rendition with an explicit vintage", () => {
-    expect(videoPosterImage("a/b c", { version: 42, width: 720 })).toBe(
-      `${FOUND_BASE}/cdn-cgi/image/width=720,format=auto/${FOUND_BASE}/a%2Fb%20c/poster.jpg?v=42`,
-    );
+    expect(avatarDisplayUrl("user", "jpg", 42)).toBe(source);
+    expect(storedAvatarUrl(legacy)).toBe(source);
+    expect(storedAvatarUrl(source)).toBe(source);
+    expect(storedAvatarUrl(null)).toBeUndefined();
+    expect(storedAvatarUrl("https://example.com/avatar")).toBe("https://example.com/avatar");
   });
 });
 
@@ -589,20 +593,18 @@ describe("videoVersion (the transform vintage token)", () => {
 
 const KEY = "albums/some-album.jpg";
 
-describe("ownedCoverUrl — Cloudflare Images transform", () => {
-  it("builds a /cdn-cgi/image URL at the requested rung, ?v riding the source", () => {
+describe("ownedCoverUrl", () => {
+  it("builds a versioned artwork URL at the requested width", () => {
     const url = ownedCoverUrl(KEY, "2026-07-13T00:00:00.000Z", "large");
     const v = Date.parse("2026-07-13T00:00:00.000Z");
 
-    expect(url).toBe(
-      `${FOUND_BASE}/cdn-cgi/image/width=640,format=auto/${FOUND_BASE}/albums/some-album.jpg?v=${v}`,
-    );
+    expect(url).toBe(`https://www.fluncle.com/artwork/640/albums/some-album.jpg?v=${v}`);
   });
 
   it("maps each ladder rung to its width", () => {
-    expect(ownedCoverUrl(KEY, "x", "small")).toContain("width=64,");
-    expect(ownedCoverUrl(KEY, "x", "medium")).toContain("width=300,");
-    expect(ownedCoverUrl(KEY, "x", "xl")).toContain("width=1200,");
+    expect(ownedCoverUrl(KEY, "x", "small")).toContain("/artwork/64/");
+    expect(ownedCoverUrl(KEY, "x", "medium")).toContain("/artwork/300/");
+    expect(ownedCoverUrl(KEY, "x", "xl")).toBe(`${FOUND_BASE}/${KEY}?v=1`);
   });
 
   it("returns undefined when there is no owned master", () => {
@@ -611,7 +613,7 @@ describe("ownedCoverUrl — Cloudflare Images transform", () => {
 
   it("floors a null vintage to the constant bust rather than failing", () => {
     expect(ownedCoverUrl(KEY, null, "large")).toBe(
-      `${FOUND_BASE}/cdn-cgi/image/width=640,format=auto/${FOUND_BASE}/albums/some-album.jpg?v=1`,
+      `https://www.fluncle.com/artwork/640/albums/some-album.jpg?v=1`,
     );
   });
 
@@ -629,17 +631,17 @@ describe("labelLogoUrl — the label logo on the owned-cover ladder", () => {
   it("re-sizes through albumCoverAtSize like any other owned master", () => {
     const large = labelLogoUrl(LOGO, "2026-07-13T00:00:00.000Z");
 
-    expect(albumCoverAtSize(large, "small")).toContain("width=64,");
+    expect(albumCoverAtSize(large, "small")).toContain("/artwork/64/");
     expect(albumCoverAtSize(large, "small")).toContain("labels/hospital-records.jpg?v=");
   });
 });
 
 describe("albumCoverAtSize — resizes BOTH providers", () => {
-  it("rewrites an owned-master transform width to the requested rung", () => {
+  it("rewrites an owned thumbnail width to the requested rung", () => {
     const large = ownedCoverUrl(KEY, "2026-07-13T00:00:00.000Z", "large");
 
-    expect(albumCoverAtSize(large, "small")).toContain("width=64,");
-    expect(albumCoverAtSize(large, "tile")).toContain("width=300,");
+    expect(albumCoverAtSize(large, "small")).toContain("/artwork/64/");
+    expect(albumCoverAtSize(large, "tile")).toContain("/artwork/300/");
 
     expect(albumCoverAtSize(large, "small")).toContain("?v=");
   });
@@ -686,7 +688,7 @@ describe("hubCoverSrcSet", () => {
   it("offers a 128px owned image for a 104px tile and a sharper 300px candidate", () => {
     const large = ownedCoverUrl(KEY, "2026-07-13T00:00:00.000Z", "large");
 
-    expect(albumCoverAtSize(large, "hub")).toContain("width=128,");
+    expect(albumCoverAtSize(large, "hub")).toContain("/artwork/128/");
     expect(hubCoverSrcSet(large)).toBe(
       `${albumCoverAtSize(large, "hub")?.replaceAll(",", "%2C")} 128w, ${albumCoverAtSize(large, "tile")?.replaceAll(",", "%2C")} 300w`,
     );
@@ -748,7 +750,7 @@ describe("bestAlbumCoverUrl — owned master preferred, Spotify floor", () => {
       spotifyUrl: "https://i.scdn.co/image/ab67616d00001e02cafe",
     });
 
-    expect(url).toContain("/cdn-cgi/image/width=640,");
+    expect(url).toContain("/artwork/640/");
   });
 
   it("falls through to the Spotify 640 chain when there is no owned master", () => {
@@ -772,7 +774,7 @@ describe("bestArtistAvatarUrl — owned master preferred, raw avatar floor", () 
       imageUrl: "https://i.scdn.co/image/ab6761610000e5ebcafe",
     });
 
-    expect(url).toContain("/cdn-cgi/image/width=640,format=auto/");
+    expect(url).toContain("/artwork/640/");
     expect(url).toContain("artists/some-artist.jpg");
   });
 
@@ -804,13 +806,14 @@ describe("srcset candidate separation", () => {
   it.each([coverSrcSet, hubCoverSrcSet, freshStandoutSrcSet])(
     "keeps every comma-delimited candidate absolute and width-qualified",
     (build) => {
-      const source = ownedCoverUrl("albums/cover,one.jpg", undefined);
+      const source =
+        "https://coverartarchive.org/release/99b09d02-9cc9-3fed-8431-f162165a9371/front?tag=a,b";
       const candidates = (build(source) ?? "").split(",").map((value) => value.trim());
       expect(candidates.length).toBeGreaterThan(1);
       for (const candidate of candidates) {
         expect(candidate).toMatch(/^https:\/\/\S+ \d+w$/);
         const url = candidate.split(" ")[0] ?? "";
-        expect(decodeURIComponent(url)).toContain("format=auto/");
+        expect(decodeURIComponent(url)).toContain("?tag=a,b");
       }
     },
   );

@@ -1,6 +1,8 @@
 import { r2PublicUrl } from "@fluncle/contracts/util";
+import { imageTransformSource } from "./image-transform-fallback";
 
 export const FOUND_BASE = "https://found.fluncle.com";
+const ARTWORK_BASE = "https://www.fluncle.com/artwork";
 
 export function mixtapeAudioUrl(logId: string): string {
   return `${FOUND_BASE}/${encodeURIComponent(logId)}/mixtape.m4a`;
@@ -107,9 +109,12 @@ const COVER_ART_ARCHIVE_WIDTH: Record<Exclude<CoverSize, "large">, number> = {
   xl: 1200,
 };
 
-const IMAGE_TRANSFORM_BASE = `${FOUND_BASE}/cdn-cgi/image`;
+const OWNED_JPEG =
+  /^https:\/\/found\.fluncle\.com\/((?:albums|artists|labels)\/[a-z0-9-]+\.jpg\?v=\d+)$/;
 
-const OWNED_COVER_WIDTH_RE = /(\/cdn-cgi\/image\/width=)\d+(,)/;
+function ownedJpegPath(url: string): string | undefined {
+  return OWNED_JPEG.exec(imageTransformSource(url) ?? url)?.[1];
+}
 
 function ownedCoverVintage(imageUpdatedAt: string | null | undefined): number {
   if (!imageUpdatedAt) {
@@ -132,7 +137,7 @@ export function ownedCoverUrl(
 
   const source = `${r2PublicUrl(FOUND_BASE, imageKey)}?v=${ownedCoverVintage(imageUpdatedAt)}`;
 
-  return `${IMAGE_TRANSFORM_BASE}/width=${OWNED_COVER_WIDTH[size]},format=auto/${source}`;
+  return albumCoverAtSize(source, size);
 }
 
 export function labelLogoUrl(
@@ -148,8 +153,12 @@ export function albumCoverAtSize(url: string | undefined, size: CoverSize): stri
     return url;
   }
 
-  if (OWNED_COVER_WIDTH_RE.test(url)) {
-    return url.replace(OWNED_COVER_WIDTH_RE, `$1${OWNED_COVER_WIDTH[size]}$2`);
+  const path = ownedJpegPath(url);
+
+  if (path) {
+    return size === "xl"
+      ? `${FOUND_BASE}/${path}`
+      : `${ARTWORK_BASE}/${OWNED_COVER_WIDTH[size]}/${path}`;
   }
 
   const album = SPOTIFY_ALBUM_IMAGE_RE.exec(url);
@@ -211,7 +220,7 @@ const COVER_ART_ARCHIVE_LADDER: CoverLadder = [
 ];
 
 function coverLadder(url: string): CoverLadder | undefined {
-  if (OWNED_COVER_WIDTH_RE.test(url)) {
+  if (ownedJpegPath(url)) {
     return OWNED_COVER_LADDER;
   }
 
@@ -279,7 +288,7 @@ export function hubCoverSrcSet(url: string | undefined): string | undefined {
     return undefined;
   }
 
-  if (OWNED_COVER_WIDTH_RE.test(url)) {
+  if (ownedJpegPath(url)) {
     return `${small} 128w, ${large} 300w`;
   }
 
@@ -354,19 +363,15 @@ export function bestArtistAvatarUrl(avatar: {
   return albumCoverAtSize(avatar.imageUrl ?? undefined, "large");
 }
 
-function avatarKey(userId: string, ext: string): string {
-  return `avatars/${userId}.${ext}`;
+export function avatarDisplayUrl(userId: string, ext: string, version: number): string {
+  return `${r2PublicUrl(FOUND_BASE, `avatars/${userId}.${ext}`)}?v=${version}`;
 }
 
-export function avatarDisplayUrl(
-  userId: string,
-  ext: string,
-  version: number,
-  width = 256,
-): string {
-  const source = `${r2PublicUrl(FOUND_BASE, avatarKey(userId, ext))}?v=${version}`;
-
-  return `${IMAGE_TRANSFORM_BASE}/width=${width},format=auto/${source}`;
+export function storedAvatarUrl(image: string | null | undefined): string | undefined {
+  return image?.replace(
+    /^https:\/\/found\.fluncle\.com\/cdn-cgi\/image\/width=\d+,format=auto\/(?=https:\/\/found\.fluncle\.com\/avatars\/)/,
+    "",
+  );
 }
 
 const MEDIA_TRANSFORM_BASE = `${FOUND_BASE}/cdn-cgi/media`;
@@ -410,22 +415,8 @@ export function videoPoster(logId: string, master = "footage.mp4", version?: num
 
 export type CropOrientation = "landscape" | "portrait";
 
-export function videoPosterImage(
-  logId: string,
-  {
-    orientation,
-    version,
-    width,
-  }: { orientation?: CropOrientation; version?: number; width: number },
-): string {
-  const source = versionedSource(`${FOUND_BASE}/${encodeURIComponent(logId)}/poster.jpg`, version);
-  const height = orientation
-    ? Math.round((width * (orientation === "portrait" ? 16 / 9 : 9 / 16)) / 2) * 2
-    : undefined;
-  const crop =
-    height === undefined ? `width=${width}` : `fit=cover,width=${width},height=${height}`;
-
-  return `${IMAGE_TRANSFORM_BASE}/${crop},format=auto/${source}`;
+export function videoPosterImage(logId: string, version?: number): string {
+  return versionedSource(trackMedia(logId).posterUrl, version);
 }
 
 const CROP_GEOMETRY: Record<CropOrientation, { nativeWidth: number; ratio: number }> = {

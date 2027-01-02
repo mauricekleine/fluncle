@@ -2,8 +2,6 @@ import { PauseIcon, PlayIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@fluncle/ui/components/button";
 import {
-  type CropOrientation,
-  type RenditionWidth,
   albumCoverAtSize,
   videoCrop,
   videoCropPoster,
@@ -25,25 +23,12 @@ import {
 } from "@/lib/use-responsive-width";
 import { useVideoStallRecovery } from "@/lib/use-video-recovery";
 
-const PANE_CEILING_WIDTH: Record<CropOrientation, RenditionWidth> = {
-  landscape: 1080,
-  portrait: 720,
-};
-
-const FIRST_PAINT_POSTER_WIDTH = stepDownRenditionWidth(PANE_CEILING_WIDTH.portrait, 1);
-
 export function firstPaintFootagePoster(track: Track): string | undefined {
   if (!track.logId || !track.videoUrl) {
     return undefined;
   }
 
-  const version = videoVersion(track.videoSquaredAt);
-
-  return videoPosterImage(track.logId, {
-    orientation: track.videoSquaredAt ? "portrait" : undefined,
-    version,
-    width: FIRST_PAINT_POSTER_WIDTH,
-  });
+  return videoPosterImage(track.logId, videoVersion(track.videoSquaredAt));
 }
 
 export function LogFootage({ track }: { track: Track }) {
@@ -103,18 +88,17 @@ export function LogFootage({ track }: { track: Track }) {
   const [posterFailed, setPosterFailed] = useState(false);
   const [framePosterFailed, setFramePosterFailed] = useState(false);
 
-  const posterWidth = stepDownRenditionWidth(paneWidth ?? PANE_CEILING_WIDTH[orientation], 1);
-  const posterImage = track.logId
-    ? videoPosterImage(track.logId, {
-        orientation: squared ? orientation : undefined,
-        version,
-        width: posterWidth,
-      })
-    : undefined;
+  const posterImage = track.logId ? videoPosterImage(track.logId, version) : undefined;
   const framePoster =
     track.logId && !framePosterFailed
       ? squared
-        ? videoCropPoster(track.logId, orientation, posterWidth, 0, version)
+        ? videoCropPoster(
+            track.logId,
+            orientation,
+            stepDownRenditionWidth(paneWidth ?? (isDesktop ? 1080 : 720), 1),
+            0,
+            version,
+          )
         : videoPoster(track.logId, undefined, version)
       : undefined;
   const posterUrl =

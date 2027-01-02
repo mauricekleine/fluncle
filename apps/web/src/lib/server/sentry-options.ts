@@ -30,6 +30,7 @@ const NOISE_TRACE_MATCHERS = [
   "/preview/",
   "/favicon",
   "/assets/",
+  "/artwork/",
   "/cdn-cgi",
 ];
 

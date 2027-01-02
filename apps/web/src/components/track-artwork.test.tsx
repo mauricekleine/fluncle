@@ -5,7 +5,7 @@ import { labelLogoUrl } from "@/lib/media";
 import { type ArtworkFailure, artworkAttempt, artworkFailure, TrackArtwork } from "./track-artwork";
 
 const transformed = labelLogoUrl("albums/drift.jpg", "2026-11-21T08:00:00.000Z", "medium") ?? "";
-const ownedSource = transformed.slice(transformed.indexOf("https://", 1));
+const ownedSource = `https://found.fluncle.com/albums/drift.jpg?v=${Date.parse("2026-11-21T08:00:00.000Z")}`;
 const srcSet = `${transformed} 300w`;
 
 function renderedAfter(failedUrls: string[], src = transformed) {
@@ -29,7 +29,7 @@ describe("TrackArtwork fallback sequence", () => {
     expect(renderedAfter([transformed, transformed])).toEqual({ kind: "image", src: ownedSource });
   });
 
-  it("goes straight to the eclipse for a source that is not a Cloudflare transform", () => {
+  it("goes straight to the eclipse for a source that is not an owned thumbnail", () => {
     const spotify = "https://i.scdn.co/image/ab67616d0000b273abc";
 
     expect(renderedAfter([spotify], spotify)).toEqual({ kind: "eclipse" });
@@ -37,7 +37,7 @@ describe("TrackArtwork fallback sequence", () => {
 
   it("restarts the sequence when the requested source changes", () => {
     const exhausted = artworkFailure(transformed, ownedSource);
-    const replaced = transformed.replace("width=300", "width=640");
+    const replaced = transformed.replace("/300/", "/640/");
 
     expect(artworkAttempt(replaced, undefined, undefined, exhausted)).toEqual({
       kind: "image",

@@ -8,6 +8,7 @@ import {
   handleAgentDiscovery,
 } from "./lib/server/agent-discovery";
 import { edgeCachePolicyFor, isPublicHtmlPagePath, withEdgeCache } from "./lib/server/edge-cache";
+import { serveArtwork } from "./lib/server/artwork";
 import { ADMIN_COOKIE_NAME } from "./lib/server/admin-auth";
 import { runWithDatabaseRequestScope } from "./lib/server/database-request-scope";
 import { handleMcp } from "./lib/server/mcp";
@@ -43,7 +44,13 @@ const serverEntry = createServerEntry({
 const NULL_ID_PATH = /^\/(?:track|log)\/null\/?$/;
 
 async function dispatch(request: Request): Promise<Response> {
-  if (isMalformedEntityPagePath(new URL(request.url).pathname)) {
+  const url = new URL(request.url);
+
+  if (url.pathname.startsWith("/artwork/")) {
+    return serveArtwork(request, url);
+  }
+
+  if (isMalformedEntityPagePath(url.pathname)) {
     return new Response(null, { status: 404 });
   }
 
@@ -64,8 +71,6 @@ async function dispatch(request: Request): Promise<Response> {
   if (discovery) {
     return discovery;
   }
-
-  const url = new URL(request.url);
 
   if (NULL_ID_PATH.test(url.pathname)) {
     return new Response("Gone\n", {

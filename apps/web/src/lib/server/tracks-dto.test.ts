@@ -282,11 +282,24 @@ describe("toLeanTrackListItem — albumImageUrl upgraded to 640² at the DTO bou
     expect(item.albumImageUrl).toBe(already640);
   });
 
-  it("passes a non-Spotify cover URL (an owned master, once U3b lands) through untouched", () => {
-    const owned = "https://found.fluncle.com/cdn-cgi/image/width=640/albums/some-album.jpg";
+  it("passes a non-provider cover URL through untouched", () => {
+    const owned = "https://example.com/some-album.jpg";
     const item = toLeanTrackListItem({ ...BASE_ROW, album_image_url: owned });
 
     expect(item.albumImageUrl).toBe(owned);
+  });
+
+  it("delivers a sized first-party JPEG to API and mobile clients", () => {
+    const item = toLeanTrackListItem({
+      ...BASE_ROW,
+      album_image_key: "albums/some-album.jpg",
+      album_image_state: "resolved",
+      album_image_updated_at: "2026-07-20T00:00:00.000Z",
+    });
+
+    expect(item.albumImageUrl).toBe(
+      "https://www.fluncle.com/artwork/640/albums/some-album.jpg?v=1784505600000",
+    );
   });
 
   it("stays undefined when the row carries no cover", () => {

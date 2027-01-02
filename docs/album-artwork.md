@@ -1,6 +1,6 @@
-# Album & artist artwork — the owned cover master
+# Album and artist artwork
 
-How Fluncle serves cover art. The rule is **own a bounded display derivative, never hotlink and never store the original.** Every album and every artist gets ONE ≤1200²-capped cover master in Fluncle's own R2, served at any display size through Cloudflare Images. This is the owned-master half of the artwork story; the video render's full-res, render-time-only path is [docs/video-variants.md](./video-variants.md) territory. It is the album/artist cousin of the label logo ([docs/label-entity.md](./label-entity.md)).
+Fluncle keeps one bounded display master per album or artist in R2. The web Worker sizes JPEG thumbnails from that master on demand. [Label logos](./label-entity.md) use the same delivery path. [Video rendering](./video-variants.md) has a separate, ephemeral high-resolution path.
 
 ## The master model
 
@@ -30,25 +30,20 @@ A transient source failure (5xx/429) falls through to the next rung; if no rung 
 
 An entity with no usable source is terminal `image_state='none'` and falls through to the raw URL — nothing regresses.
 
-## Serving (Cloudflare Images)
+## Serving artwork
 
-Account portraits use a separate `avatars/<session-user-id>.<ext>` key in the public R2 bucket. The binary upload route derives the owner from the session, requires a same-origin request and a valid CSRF token, and checks MIME type, byte size, and intrinsic dimensions before writing. The served image URL carries a version query so an overwrite cannot show a stale face; removing a portrait clears the database URL while the object may be overwritten by a later upload.
+The default URL for a resolved JPEG on the web, in the API and in feeds looks like this.
 
-Owned masters are served through **Cloudflare Images URL transforms** (`/cdn-cgi/image/…` — a SEPARATE zone toggle from the video `/cdn-cgi/media` one; decision B, source restricted to this zone). The URL shape (verified against the [Cloudflare Images docs](https://developers.cloudflare.com/images/optimization/features/), URL interface — `<ZONE>/cdn-cgi/image/<OPTIONS>/<SOURCE>`):
-
-```
-https://found.fluncle.com/cdn-cgi/image/width=640,format=auto/https://found.fluncle.com/albums/<slug>.jpg?v=<image_updated_at>
+```text
+https://www.fluncle.com/artwork/640/albums/<slug>.jpg?v=<image_updated_at_epoch>
 ```
 
-- **Srcset URLs percent-encode commas as `%2C`.** Only candidate separators contain literal commas; decoding a candidate preserves its Cloudflare options and source URL. Fixed `src` URLs retain the same transform options.
-- **Impossible entity paths stop before application dispatch.** Album, artist and label segments must match the canonical slug generator; track segments use the shared track-ID pattern. Encoded path separators and image-option fragments return an empty HTTP 404 without invoking a router loader or database admission.
-- **Slot-sized covers use width-descriptor srcsets and the rendered CSS width in `sizes`.** `coverSrcSet` offers 64 / 128 / 300 / 640px for owned masters, 64 / 300 / 640px for Spotify albums, 160 / 320 / 640px for Spotify artists, and 250 / 500px for Cover Art Archive release-front thumbnails. Unknown sources have no srcset. The fixed `src` remains the fallback; 1200px is reserved for larger artwork surfaces.
-- **Spotify and Cover Art Archive use their own source ladders.** Cloudflare Images accepts only owned sources on this zone; remote Spotify and CAA transforms return 403. Spotify's 160px artist image and CAA's 250px front thumbnail are their smallest available rungs.
-- **A refused transform falls back to its owned source.** Cloudflare refuses a rendition it cannot make (`cf-resized: err=9422` once the account's transformation allowance runs out), and an uncached size then fails on every surface. A capture-phase `error` listener inlined in the root head (`imageTransformFallbackScript`) swaps any failed `/cdn-cgi/image/…` image to the source URL after the options segment and drops its `srcset`, so it also catches images that fail before React hydrates. It registers once per document, because the router re-injects head scripts on navigation. Images marked `data-managed-fallback` run their own chain instead.
-- **A failed cover falls back to its owned source, then to the eclipse artwork.** `TrackArtwork` marks its image `data-managed-fallback` and checks it on mount because an image can fail before React hydrates. A failed transform retries once with the owned source and no srcset, and each failure names the URL that failed, so a replayed report cannot skip a step; a failed source, or a failed cover that was never a transform, replaces the whole image with the eclipse fallback. Changing the requested source restarts the chain.
-- **The DTO prefers the owned master server-side.** `bestAlbumCoverUrl` / `bestArtistAvatarUrl` return the CF Images URL once the sweep resolved one, else the stored source URL (the label `logoKey ?? image_url` precedent). The finding DTO (`toLeanTrackListItem`) emits it as `albumImageUrl`, so **web, mobile, and the video pipeline all upgrade at once** — no consumer changes.
-- **The `?v` bust.** A replaced master bumps `image_updated_at`; the `?v=<epoch>` rides the source URL, so Cloudflare re-keys every rendition. A transform cache survives a zone purge (the video-variants lesson), so the `?v` is the ONLY reliable rendition eviction.
-- **Bare masters are edge-cached by a dashboard Cache Rule.** `found.fluncle.com/albums/<slug>.jpg` falls under the media-by-extension rule (edge 1 day, browser 1 hour, 404s included); see [Edge caching on found.fluncle.com](video-variants.md#edge-caching-on-foundflunclecom).
+- `ownedCoverUrl`, `labelLogoUrl` and `albumCoverAtSize` select 64, 128, 300 or 640px. Preloads and responsive candidates use the same URLs. The mobile app reads the 640px URL directly. Unresolved covers retain the Spotify, Deezer or Cover Art Archive source and its available sizes.
+- The web Worker accepts only GET and HEAD for these widths, a JPEG key under `albums/`, `artists/` or `labels/`, and a numeric version. On a Cache API miss it reads the public bucket binding directly, checks the byte and dimension bounds, and downsizes with Photon in WebAssembly. It preserves aspect ratio, skips upscaling and keeps the master bytes if re-encoding costs more. There are no database reads, derivative writes, catalogue backfills or Cloudflare Images calls on this path.
+- Successful responses cache for a week. Each width and version has its own cache entry. Replacing a master bumps `image_updated_at` and changes every URL. A missing timestamp uses version 1. Edge eviction only causes another resize on the next request.
+- XML sitemaps and extra-large artwork link to the [edge-cached R2 master](./video-variants.md#edge-caching-on-foundflunclecom) with the same version. Non-JPEG images also use the master directly, preserving transparency and animation. They have no synthetic width candidates.
+- On missing or unsupported data, a read failure or a codec error, the Worker returns an uncached redirect to the versioned master. The document capture listener also retries failed thumbnails directly without a srcset, even before hydration. `TrackArtwork` owns its own retry and shows the eclipse if the master fails.
+- Account portraits use versioned `avatars/<session-user-id>.<ext>` URLs directly. The upload route checks origin, CSRF, MIME, size and dimensions (up to 512px). Reads unwrap old portrait URLs without rewriting account records. Removing a portrait clears the database URL.
 
 ## The sweep (agent-tier, Worker-paced)
 
@@ -72,16 +67,11 @@ fluncle admin backfills cover-masters --kind album --retry-none             # he
 
 ## Operator verification
 
-The Cloudflare Images zone toggle (decision B) is ON, but confirm a transform actually serves in prod after the first masters resolve (any resolved `albums/<slug>.<ext>` key):
+Use a resolved JPEG and its current version from the findings API. Request the same URL twice from the same location and check for a JPEG response and an `x-edge-cache` hit once the cache write completes.
 
 ```bash
-# 1. The bare master resolves (R2 behind found.fluncle.com):
-curl -sI 'https://found.fluncle.com/albums/<slug>.jpg' | head -1        # → 200
-
-# 2. The Cloudflare Images transform serves a resized, format-negotiated rendition:
-curl -sI 'https://found.fluncle.com/cdn-cgi/image/width=300,format=auto/https://found.fluncle.com/albums/<slug>.jpg' \
-  | grep -iE '^(HTTP|content-type|cf-)'
-# → HTTP 200, content-type image/webp (or image/avif), NOT a 404/redirect.
+curl -sSI 'https://www.fluncle.com/artwork/128/albums/<slug>.jpg?v=<epoch>'
+curl -sSI 'https://found.fluncle.com/albums/<slug>.jpg?v=<epoch>'
 ```
 
-A 404 or a pass-through of the original `content-type` (never `image/webp`) means the zone toggle is off or the source is not on the allowed zone — the DTO still works (it falls back to the stored source URL), but the owned masters are not being served until it is fixed.
+Check fresh API, HTML and sitemap responses for the absence of `/cdn-cgi/image/`. Old cached pages, saved URLs and external crawlers can still request historical transforms while the zone accepts them. Compare Images Transformed usage over the next complete billing month and monitor Worker CPU and R2 reads on cache misses. The separate `/cdn-cgi/media/` video path remains in use.

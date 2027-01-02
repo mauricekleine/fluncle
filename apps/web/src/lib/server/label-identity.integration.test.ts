@@ -146,7 +146,7 @@ describe("the label-images resolve sweep stamps the serving vintage", () => {
     const page = await listLabelsPage("undecided", 1);
     const served = page.items[0]?.logoImageUrl;
 
-    expect(served).toContain("/cdn-cgi/image/width=640,format=auto/");
+    expect(served).toContain("/artwork/640/");
     expect(served).toContain("labels/hospital-records.jpg");
     expect(served).toContain(`?v=${Date.parse(String(vintage))}`);
   });

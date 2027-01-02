@@ -1,3 +1,4 @@
+import { storedAvatarUrl } from "@/lib/media";
 import { type UserAdminItem } from "@fluncle/contracts";
 import { getDb, typedRows } from "./db";
 
@@ -53,7 +54,7 @@ export async function listAdminUsers(): Promise<UserAdminItem[]> {
     emailVerified: Boolean(row.email_verified),
     hasGalaxyProgress: Boolean(row.has_galaxy),
     id: row.id,
-    image: row.image,
+    image: storedAvatarUrl(row.image) ?? null,
     lastSeenAt: row.last_seen_at == null ? null : msToIso(row.last_seen_at),
     name: row.name,
     savedFindingCount: Number(row.saved_finding_count),

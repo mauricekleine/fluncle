@@ -9,7 +9,7 @@ class EdgeCacheFailed extends Data.TaggedError("EdgeCacheFailed")<{
   cause: unknown;
 }> {}
 
-function edgeCache(): Cache | undefined {
+export function edgeCache(): Cache | undefined {
   const store = (globalThis as { caches?: { default?: Cache } }).caches;
 
   return store?.default;

@@ -961,7 +961,7 @@ describe("the hub tiles: the owned cover master + the 48-tile window", () => {
     const [album] = (await listAlbumsHubPage(1)).items;
 
     expect(album?.coverImageUrl).toBe(
-      "https://found.fluncle.com/cdn-cgi/image/width=640,format=auto/https://found.fluncle.com/albums/wormhole.jpg?v=1784505600000",
+      "https://www.fluncle.com/artwork/640/albums/wormhole.jpg?v=1784505600000",
     );
 
     const [label] = (await listLabelsHubPage(1)).items;
@@ -997,7 +997,7 @@ describe("the hub tiles: the owned cover master + the 48-tile window", () => {
 
     const page = await listAlbumsHubPage(1);
 
-    expect(page.items[0]?.coverImageUrl).toContain("/cdn-cgi/image/width=640,format=auto/");
+    expect(page.items[0]?.coverImageUrl).toContain("/artwork/640/");
     expect(page.items[0]?.coverImageUrl).toContain("albums/deep-record.jpg");
   });
 

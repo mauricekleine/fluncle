@@ -383,8 +383,7 @@ describe("the album page", () => {
   });
 
   it("shows a findings-free album's own cover in its link preview and MusicAlbum image", async () => {
-    const cover =
-      "https://found.fluncle.com/cdn-cgi/image/width=640,format=auto/https://found.fluncle.com/albums/wormhole.jpg?v=1";
+    const cover = "https://www.fluncle.com/artwork/640/albums/wormhole.jpg?v=1";
     getAlbumBySlug.mockResolvedValue({ ...ALBUM, renderableTrackCount: 12 });
     getFindingsByAlbum.mockResolvedValue([]);
     listCatalogueTracksByAlbum.mockResolvedValue(albumCatalogue(12));

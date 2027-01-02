@@ -137,6 +137,7 @@
         "@ai-sdk/react": "catalog:",
         "@better-auth/expo": "1.7.29",
         "@breezystack/lamejs": "~1.2.7",
+        "@cf-wasm/photon": "~0.4.2",
         "@dnd-kit/core": "~6.3.1",
         "@dnd-kit/sortable": "~10.0.0",
         "@dnd-kit/utilities": "~3.2.2",
@@ -608,6 +609,10 @@
     "@better-fetch/fetch": ["@better-fetch/fetch@1.3.3", "", {}, "sha512-U6SlDt/GUWtK2JAxS/NhdoYTEim+EL1G5byz2TUj83KjLZBUpYzb5SmX0aXaCnbGkAjFKnV/o/0+cyXMbEcqqg=="],
 
     "@breezystack/lamejs": ["@breezystack/lamejs@1.2.7", "", {}, "sha512-6wc7ck65ctA75Hq7FYHTtTvGnYs6msgdxiSUICQ+A01nVOWg6rqouZB8IdyteRlfpYYiFovkf67dIeOgWIUzTA=="],
+
+    "@cf-wasm/internals": ["@cf-wasm/internals@0.2.1", "", {}, "sha512-7B/kSUSuL5P4gC0cGrgJFeIvk67BSZdsDliq7SiSOeKRdp24QpFa0KbOYtyzQp5Wk5wlcN8jGrovFimR/a4lNw=="],
+
+    "@cf-wasm/photon": ["@cf-wasm/photon@0.4.2", "", { "dependencies": { "@cf-wasm/internals": "^0.2.1" } }, "sha512-3KcuSPoWa9C4r+7x6mbpphYSUfYbdxJ7IOXGOHTKAbqYscnPCYOa9y0h5MXBxRINdXQ9vfms3htvF4rqWAGgig=="],
 
     "@cloudflare/build-output-utils": ["@cloudflare/build-output-utils@1.0.0", "", { "dependencies": { "@cloudflare/config": "1.0.0" } }, "sha512-xhImRDZSyBr1KqzxipIo325NjysfaX9NMEqVX6FQmUc9N5iYb5U6zwv9IBigngzZNDgUCl0fbH3eHjjENUtGnA=="],
 
