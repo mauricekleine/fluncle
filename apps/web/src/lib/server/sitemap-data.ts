@@ -1,3 +1,4 @@
+import { imageTransformSource } from "../image-transform-fallback";
 import { DOCS_PAGES } from "../docs-pages";
 import { formatSector } from "../log-id-shared";
 import { albumCoverAtSize, bestAlbumCoverUrl, mixtapeSetVideoUrl, trackMedia } from "../media";
@@ -55,6 +56,11 @@ import {
 import { purgePathsNow, SITEMAP_CACHE_POLICY } from "./edge-cache";
 import { listTrackSitemapRows, maxTrackSitemapLastmod } from "./track-page";
 import { getMixChainDepth } from "./tracks";
+
+function sitemapCover(url: string | undefined): string | undefined {
+  return imageTransformSource(url) ?? albumCoverAtSize(url, "large");
+}
+
 type SitemapWindow = { after?: string; limit: number };
 
 export function sitemapBoundaryStatement(
@@ -159,7 +165,7 @@ function trackPage(row: TrackRow): SitemapLogPage {
     imageUpdatedAt: row.album_image_updated_at,
     spotifyUrl: row.album_image_url,
   });
-  const imageLoc = albumCoverAtSize(cover, "large") ?? media.coverUrl;
+  const imageLoc = sitemapCover(cover) ?? media.coverUrl;
 
   if (!row.video_url) {
     return { imageLoc, lastmod: row.lastmod, logId };
@@ -257,7 +263,7 @@ async function readArtists(window: SitemapWindow): Promise<SitemapArtist[]> {
       limit: window.limit,
     })
   ).map((artist) => ({
-    imageLoc: albumCoverAtSize(artist.coverImageUrl, "large"),
+    imageLoc: sitemapCover(artist.coverImageUrl),
     lastmod: artist.lastmod,
     slug: artist.slug,
   }));
@@ -270,7 +276,7 @@ async function readLabels(window: SitemapWindow): Promise<SitemapEntity[]> {
       limit: window.limit,
     })
   ).map((label) => ({
-    imageLoc: albumCoverAtSize(label.coverImageUrl, "large"),
+    imageLoc: sitemapCover(label.coverImageUrl),
     lastmod: label.lastmod,
     slug: label.slug,
   }));
@@ -283,7 +289,7 @@ async function readAlbums(window: SitemapWindow): Promise<SitemapEntity[]> {
       limit: window.limit,
     })
   ).map((album) => ({
-    imageLoc: albumCoverAtSize(album.coverImageUrl, "large"),
+    imageLoc: sitemapCover(album.coverImageUrl),
     lastmod: album.lastmod,
     slug: album.slug,
   }));

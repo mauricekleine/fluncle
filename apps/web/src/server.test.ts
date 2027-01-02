@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { decode, encode } from "jpeg-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { takeWaitUntilPromises } from "./test/cloudflare-workers-stub";
+import { env, takeWaitUntilPromises } from "./test/cloudflare-workers-stub";
 import { enterDatabaseRequestOperation } from "./lib/server/database-request-scope";
 import { noteTransientDatabaseFailure } from "./lib/server/db";
 import { BROWSER_SENTRY_DSN, SENTRY_TUNNEL_PATH } from "./lib/sentry-config";
@@ -342,6 +344,87 @@ describe("server.ts shared-cache isolation", () => {
 
     return response;
   }
+
+  describe("owned artwork", () => {
+    const get = vi.fn();
+    const url = "https://www.fluncle.com/artwork/128/albums/cover.jpg?v=1";
+
+    beforeEach(() => {
+      get.mockReset();
+      Object.assign(env, { VIDEOS: { get } });
+    });
+
+    afterEach(() => {
+      Reflect.deleteProperty(env, "VIDEOS");
+    });
+
+    it("resizes once, serves a warm HEAD and GET, then reads a replaced master", async () => {
+      const first = readFileSync(new URL("../public/fluncle-small.jpg", import.meta.url));
+      const replacement = encode({
+        data: Buffer.alloc(512 * 256 * 4),
+        height: 256,
+        width: 512,
+      }).data;
+      for (const data of [first, replacement]) {
+        get.mockResolvedValueOnce({
+          arrayBuffer: async () => new Uint8Array(data).buffer,
+          size: data.length,
+        });
+      }
+
+      const cold = await dispatchAndSettle(url);
+      expect(cold.status).toBe(200);
+      expect(cold.headers.get("content-type")).toBe("image/jpeg");
+      expect(cold.headers.get("x-edge-cache")).toBe("miss");
+      const bytes = await cold.arrayBuffer();
+      expect(bytes.byteLength).toBeLessThan(first.length);
+      expect(decode(new Uint8Array(bytes))).toMatchObject({ height: 128, width: 128 });
+      expect(get).toHaveBeenCalledWith("albums/cover.jpg");
+
+      const head = await dispatchAndSettle(url, {}, "HEAD");
+      expect(head.headers.get("x-edge-cache")).toBe("hit");
+      expect(head.body).toBeNull();
+      expect(await (await dispatchAndSettle(url)).arrayBuffer()).toEqual(bytes);
+      expect(get).toHaveBeenCalledTimes(1);
+
+      const next = await dispatchAndSettle(url.replace("v=1", "v=2"));
+      expect(decode(new Uint8Array(await next.arrayBuffer()))).toMatchObject({
+        height: 64,
+        width: 128,
+      });
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(hoisted.getDb).not.toHaveBeenCalled();
+      expect(hoisted.routerFetch).not.toHaveBeenCalled();
+    });
+
+    it("falls back to the versioned R2 image without caching a failure", async () => {
+      get
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ arrayBuffer: async () => new ArrayBuffer(16), size: 16 });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await dispatchAndSettle(url);
+        expect(response.status).toBe(302);
+        expect(response.headers.get("location")).toBe(
+          "https://found.fluncle.com/albums/cover.jpg?v=1",
+        );
+        expect(response.headers.get("cache-control")).toBe("no-store");
+      }
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(entries.size).toBe(0);
+    });
+
+    it.each([
+      "500/albums/a.jpg?v=1",
+      "64/avatars/user.jpg?v=1",
+      "64/labels/x%2Fy.jpg?v=1",
+      "64/artists/a.jpg?v=1&width=2",
+      "64/https://example.com/a.jpg?v=1",
+    ])("rejects %s before storage or routing", async (path) => {
+      expect((await dispatchAndSettle(`https://www.fluncle.com/artwork/${path}`)).status).toBe(404);
+      expect(get).not.toHaveBeenCalled();
+      expect(hoisted.routerFetch).not.toHaveBeenCalled();
+    });
+  });
 
   it.each(["GET", "HEAD"] as const)(
     "rewrites a failed public %s render inside the request scope without storing the error",

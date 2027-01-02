@@ -1,3 +1,4 @@
+import { storedAvatarUrl } from "@/lib/media";
 import { NavLink } from "@/components/nav/nav-links";
 import { CaretDownIcon, UserCircleIcon, UsersThreeIcon } from "@phosphor-icons/react";
 import { type ReactNode, Suspense, useState } from "react";
@@ -79,5 +80,5 @@ export function CrewSlot({ home }: { home: boolean }): ReactNode {
 
   const name = user.name || (user.displayUsername ?? user.username ?? "cosmonaut");
 
-  return <AccountMenu image={user.image ?? null} name={name} />;
+  return <AccountMenu image={storedAvatarUrl(user.image) ?? null} name={name} />;
 }

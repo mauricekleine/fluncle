@@ -1,3 +1,4 @@
+import { storedAvatarUrl } from "@/lib/media";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { waitUntil } from "cloudflare:workers";
 import { expo } from "@better-auth/expo";
@@ -445,7 +446,7 @@ export async function getPublicSession(request: Request): Promise<PublicUser | u
     email: user.email ?? "",
     emailVerified: user.email_verified === 1,
     id: user.id,
-    image: user.image ?? undefined,
+    image: storedAvatarUrl(user.image),
     name: user.name ?? "",
     username: user.username ?? undefined,
   };

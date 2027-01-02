@@ -862,7 +862,9 @@ describe("a child sitemap fetches only its own bag", () => {
 
     const xml = buildSitemapShardXml("findings", 1, await collectSitemapBag("findings")) ?? "";
 
-    expect(xml).toContain("albums/wormhole.jpg");
+    expect(xml).toContain(
+      "<image:loc>https://found.fluncle.com/albums/wormhole.jpg?v=1782950400000</image:loc>",
+    );
     expect(xml).not.toContain("i.scdn.co/image/track-1");
   });
 

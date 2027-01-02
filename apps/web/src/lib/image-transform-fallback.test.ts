@@ -52,13 +52,13 @@ function fakeImage(src: string, currentSrc = src) {
 
 describe("image transform fallback script", () => {
   const logo = labelLogoUrl("labels/a-tech.jpg", "2026-11-21T08:00:00.000Z", "small");
-  const source = logo?.slice(logo.indexOf("https://", 1));
+  const source = `https://found.fluncle.com/labels/a-tech.jpg?v=${Date.parse("2026-11-21T08:00:00.000Z")}`;
 
   it("listens in the capture phase, since image errors do not bubble", () => {
     expect(runShippedScript().capture).toBe(true);
   });
 
-  it("swaps a refused Cloudflare transform for its owned source and drops the srcset", () => {
+  it("swaps a failed thumbnail for its owned source and drops the srcset", () => {
     const { fire } = runShippedScript();
     const image = fakeImage(logo ?? "");
 
@@ -69,19 +69,19 @@ describe("image transform fallback script", () => {
     expect([...image.attributes]).toEqual([]);
   });
 
-  it("falls back from the srcset candidate the browser picked, percent-encoded options included", () => {
+  it("falls back from the srcset candidate the browser picked", () => {
     const { fire } = runShippedScript();
-    const candidate = `https://found.fluncle.com/cdn-cgi/image/width=300%2Cformat=auto/${source}`;
+    const candidate = "https://www.fluncle.com/artwork/300/labels/other.jpg?v=42";
     const image = fakeImage(logo ?? "", candidate);
 
     fire(image);
 
-    expect(image.src).toBe(source);
+    expect(image.src).toBe("https://found.fluncle.com/labels/other.jpg?v=42");
   });
 
-  it("leaves images that are not Cloudflare transforms alone, so a failed source cannot loop", () => {
+  it("leaves images that are not artwork thumbnails alone, so a failed source cannot loop", () => {
     const { fire } = runShippedScript();
-    const image = fakeImage(source ?? "");
+    const image = fakeImage(source);
 
     fire(image);
 

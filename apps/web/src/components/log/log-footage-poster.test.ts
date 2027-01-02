@@ -22,20 +22,18 @@ const track = (over: Partial<Track> = {}): Track => ({
 });
 
 describe("firstPaintFootagePoster", () => {
-  it("preloads the stored poster at the portrait pane's 480 rung", () => {
+  it("preloads the versioned stored poster", () => {
     const url = firstPaintFootagePoster(track({ videoSquaredAt: "2026-07-13T00:00:00.000Z" }));
 
     expect(url).toBe(
-      `https://found.fluncle.com/cdn-cgi/image/fit=cover,width=480,height=854,format=auto/https://found.fluncle.com/001.1.1A/poster.jpg?v=${Date.parse("2026-07-13T00:00:00.000Z")}`,
+      `https://found.fluncle.com/001.1.1A/poster.jpg?v=${Date.parse("2026-07-13T00:00:00.000Z")}`,
     );
   });
 
   it("preserves the stored aspect for legacy footage", () => {
     const url = firstPaintFootagePoster(track());
 
-    expect(url).toBe(
-      "https://found.fluncle.com/cdn-cgi/image/width=480,format=auto/https://found.fluncle.com/001.1.1A/poster.jpg?v=1",
-    );
+    expect(url).toBe("https://found.fluncle.com/001.1.1A/poster.jpg?v=1");
   });
 
   it.each([undefined, "2026-07-13T00:00:00.000Z"])(
@@ -48,16 +46,14 @@ describe("firstPaintFootagePoster", () => {
     },
   );
 
-  it("renders a transformed stored poster as an image without master footage", () => {
+  it("renders the stored poster as an image without master footage", () => {
     const html = renderToStaticMarkup(
       createElement(LogFootage, { track: track({ videoUrl: undefined }) }),
     );
 
     expect(html).toContain("<img");
     expect(html).not.toContain("<video");
-    expect(html).toContain(
-      'src="https://found.fluncle.com/cdn-cgi/image/width=480,format=auto/https://found.fluncle.com/001.1.1A/poster.jpg?v=1"',
-    );
+    expect(html).toContain('src="https://found.fluncle.com/001.1.1A/poster.jpg?v=1"');
   });
 
   it("is undefined without footage — a preload has to be a certainty, not a guess", () => {

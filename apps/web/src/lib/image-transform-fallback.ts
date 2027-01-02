@@ -18,17 +18,11 @@ type ErrorTarget = {
 export const MANAGED_FALLBACK_ATTRIBUTE = "data-managed-fallback";
 
 export function imageTransformSource(url: string | undefined): string | undefined {
-  const marker = "/cdn-cgi/image/";
-  const at = url ? url.indexOf(marker) : -1;
+  const match = url?.match(
+    /^https:\/\/www\.fluncle\.com\/artwork\/\d+\/((?:albums|artists|labels)\/[^/?]+\.jpg\?v=\d+)$/,
+  );
 
-  if (!url || at === -1) {
-    return undefined;
-  }
-
-  const transformed = url.slice(at + marker.length);
-  const sourceStart = transformed.indexOf("/");
-
-  return sourceStart === -1 ? undefined : transformed.slice(sourceStart + 1);
+  return match ? `https://found.fluncle.com/${match[1]}` : undefined;
 }
 
 export function installImageTransformFallback(

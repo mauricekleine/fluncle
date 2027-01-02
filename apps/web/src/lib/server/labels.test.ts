@@ -494,7 +494,7 @@ describe("listLabels (the read, and the crawler's seed set)", () => {
     const bySlug = new Map((await listLabels()).map((label) => [label.slug, label]));
 
     expect(bySlug.get("hospital-records")?.logoImageUrl).toBe(
-      `https://found.fluncle.com/cdn-cgi/image/width=640,format=auto/https://found.fluncle.com/labels/hospital-records.jpg?v=${Date.parse("2026-07-29T00:00:00.000Z")}`,
+      `https://www.fluncle.com/artwork/640/labels/hospital-records.jpg?v=${Date.parse("2026-07-29T00:00:00.000Z")}`,
     );
     expect(bySlug.get("anjunabeats")?.logoImageUrl).toBeUndefined();
   });

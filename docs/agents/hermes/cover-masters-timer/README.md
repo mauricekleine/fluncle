@@ -29,7 +29,7 @@ Every automation cron runs off repo-checked-in host timers so the SCHEDULE is co
 
 ## Activation (OPERATOR-GATED — the repo half ships; the box enable does not)
 
-The repo carries the scripts, the timer units, and this doc. Enabling it on the box is one manual pass — **no new secret**: `backfill_cover_masters` is AGENT tier, so the box's existing agent-scoped token drives it. **Prerequisite (decision B):** the Cloudflare Images zone toggle must be ON (it is — the operator flipped it; see [docs/album-artwork.md](../../../album-artwork.md) for the one-line prod verification `curl`).
+The timer uses the existing agent-scoped token for `backfill_cover_masters`. [Artwork delivery](../../../album-artwork.md) works with existing masters and requires no image service setup.
 
 ```bash
 # On the rave-02 HOST, from a repo checkout, as root:

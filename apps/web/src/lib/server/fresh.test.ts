@@ -546,8 +546,7 @@ describe("listFreshRecords", () => {
     const raw = records.find((record) => record.slug === "raw-record");
 
     expect(owned?.coverImageUrl).toBe(
-      "https://found.fluncle.com/cdn-cgi/image/width=640,format=auto/" +
-        `https://found.fluncle.com/albums/owned-record.jpg?v=${Date.parse("2026-07-01T00:00:00.000Z")}`,
+      `https://www.fluncle.com/artwork/640/albums/owned-record.jpg?v=${Date.parse("2026-07-01T00:00:00.000Z")}`,
     );
     expect(owned?.coverImageUrl).not.toContain("coverartarchive.org");
 
