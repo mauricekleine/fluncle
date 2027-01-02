@@ -9,6 +9,7 @@ import {
   boxStateCandidates,
   boxStateKeyFromEnv,
   buildBoxStateArchive,
+  checkBoxStateCoverage,
   isBoxStateExcluded,
   openBoxState,
   sealBoxState,
@@ -153,6 +154,12 @@ describe("the seal", () => {
     reheaded[0] = 0x00;
     expect(await rejectionMessage(openBoxState(reheaded, KEY))).toContain("bad magic");
   });
+});
+
+test("the render ledger remains optional for both new and legacy snapshots", () => {
+  const entries = ["cron/output", "home/.fluncle-secrets.env"];
+  expect(checkBoxStateCoverage({ entries })).toEqual([]);
+  expect(checkBoxStateCoverage({ entries: [...entries, "home/.render-conductor"] })).toEqual([]);
 });
 
 describe("buildBoxStateArchive", () => {

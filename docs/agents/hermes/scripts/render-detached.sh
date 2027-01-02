@@ -16,7 +16,7 @@ refuse() {
 }
 
 if [ ! -f "$WORKSPACE/node_modules/browserslist/package.json" ]; then
-	refuse deps-missing "the workspace has no complete node_modules — the conductor's wake install did not land"
+	refuse deps-missing "the workspace has no complete node_modules"
 fi
 
 if ! CLAUDE_JSON="$CLAUDE_JSON" WORKSPACE="$WORKSPACE" bun -e '
@@ -51,8 +51,7 @@ setsid bash -c '
   # Foreground-render rails: a full render must fit in ONE blocking Bash call
   # (the prompt forbids run_in_background — under -p the process exits with the
   # turn and a backgrounded render dies unshipped), so raise the Bash tool
-  # timeout ceiling to 60 min. --max-turns bounds a wedged run (healthy renders
-  # measure 76-98 turns) so a stall fails fast and the next hourly tick retries.
+  # timeout ceiling to 60 min.
   export BASH_MAX_TIMEOUT_MS=3600000
   export BASH_DEFAULT_TIMEOUT_MS=900000
   # Harness-level guarantee behind the prompt rail: no background tasks at all

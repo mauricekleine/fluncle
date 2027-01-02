@@ -1701,20 +1701,6 @@ export const SURFACES: readonly Surface[] = [
     weights: { status: "hidden" },
   },
   {
-    command: "fluncle admin tracks queue",
-    exposedContent: [
-      "wake the rave-03 render box → render + ship one finding's video → park (conductor)",
-    ],
-    kind: "cron",
-    name: "cron.render",
-    operatorNotes:
-      "every 60m. A conductor: triggers a detached @fluncle-video render on a scale-to-zero box.ascii box (rave-03). Never posts to social (operator-tier 403). Probed on /status as service `cron.render` (its own last-run freshness); the box's reachability is the SEPARATE `render-box` probe (the conductor state file).",
-    probeConfig: { cadenceMs: 60 * MINUTE_MS, cronName: "fluncle-render", kind: "cron" },
-    statusDescription: "the conductor's last run",
-    title: "Render cron",
-    weights: { status: "hidden" },
-  },
-  {
     exposedContent: [
       "probe each service → Discord-ping on a status flip → POST the /status snapshot (--no-agent)",
     ],

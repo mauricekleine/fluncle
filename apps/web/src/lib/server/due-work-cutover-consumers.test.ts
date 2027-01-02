@@ -25,14 +25,15 @@ describe("Goal C due-work cutover consumers", () => {
     }
   });
 
-  test("38 recurring kinds and the three on-demand kinds are classified honestly", () => {
+  test("37 recurring kinds and the four on-demand kinds are classified honestly", () => {
     const rows = Object.entries(DUE_WORK_CUTOVER_CONSUMERS);
     const recurring = rows.filter(([, row]) => row.mode === "recurring");
     const onDemand = rows.filter(([, row]) => row.mode === "on-demand");
 
-    expect(recurring).toHaveLength(38);
+    expect(recurring).toHaveLength(37);
     expect(onDemand.map(([kind]) => kind).sort()).toEqual([
       "finding.context.retry-empty",
+      "finding.render",
       "finding.render.requires-observation",
       "lastfm-track",
     ]);

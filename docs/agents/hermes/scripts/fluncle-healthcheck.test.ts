@@ -993,10 +993,10 @@ describe("buildEscalationAlert", () => {
   const TICK_MS = 10 * 60_000;
 
   test("carries the service, the streak, and the wall-clock duration", () => {
-    const alert = buildEscalationAlert([{ service: "cron.render", streak: 6 }], TICK_MS);
+    const alert = buildEscalationAlert([{ service: "cron.enrich", streak: 6 }], TICK_MS);
 
     expect(alert).toBe(
-      "🚨 cron.render STILL DOWN — 6 consecutive checks (~1h). This is not a transient.",
+      "🚨 cron.enrich STILL DOWN — 6 consecutive checks (~1h). This is not a transient.",
     );
   });
 
@@ -1008,14 +1008,14 @@ describe("buildEscalationAlert", () => {
     const alert =
       buildEscalationAlert(
         [
-          { service: "cron.render", streak: 12 },
+          { service: "cron.enrich", streak: 12 },
           { service: "web", streak: 6 },
         ],
         TICK_MS,
       ) ?? "";
 
     expect(alert.split("\n")).toHaveLength(2);
-    expect(alert).toContain("cron.render STILL DOWN — 12 consecutive checks (~2h)");
+    expect(alert).toContain("cron.enrich STILL DOWN — 12 consecutive checks (~2h)");
     expect(alert).toContain("web STILL DOWN — 6 consecutive checks (~1h)");
   });
 
@@ -1048,7 +1048,7 @@ describe("normalizeState — the state file round-trip", () => {
 
   test("a v2 file round-trips streaks and escalation stamps intact", () => {
     const state: Record<string, ServiceState> = {
-      "cron.render": { downStreak: 13, escalatedStreak: 12, status: "down" },
+      "cron.enrich": { downStreak: 13, escalatedStreak: 12, status: "down" },
       web: { downStreak: 0, escalatedStreak: 0, status: "ok" },
     };
 
@@ -1068,14 +1068,14 @@ describe("normalizeState — the state file round-trip", () => {
   });
 
   test("the LEGACY flat map still parses — it just restarts the counters", () => {
-    expect(normalizeState({ "cron.render": "down", web: "ok" })).toEqual({
-      "cron.render": { downStreak: 0, escalatedStreak: 0, status: "down" },
+    expect(normalizeState({ "cron.enrich": "down", web: "ok" })).toEqual({
+      "cron.enrich": { downStreak: 0, escalatedStreak: 0, status: "down" },
       web: { downStreak: 0, escalatedStreak: 0, status: "ok" },
     });
   });
 
   test("a legacy down entry earns its escalation from this tick, never retroactively", () => {
-    const migrated = normalizeState({ "cron.render": "down" })["cron.render"];
+    const migrated = normalizeState({ "cron.enrich": "down" })["cron.enrich"];
     const advanced = nextServiceState(migrated, "down");
 
     expect(advanced.downStreak).toBe(1);
@@ -1555,6 +1555,17 @@ describe("the sweep-errors row + the strain alert", () => {
     expect(buildStrainAlert(["cron.capture"], [])).toContain("cron.capture");
     expect(buildStrainAlert([], ["cron.crawl"])).toContain("quiet again: cron.crawl");
   });
+});
+
+test("retired render state drops out without failure or recovery alerts", () => {
+  const prior = { buckets: {}, stalled: true, strained: true, watermarkMs: 1 };
+  const result = probeSweepStrain(new Map(), { "cron.render": prior, "render-box": prior });
+  expect(result.next["cron.render"]).toBeUndefined();
+  expect(result.next["render-box"]).toBeUndefined();
+  expect(result.check.status).toBe("ok");
+  expect(
+    buildStrainAlert(result.newly, result.cleared, result.newlyStalled, result.clearedStall),
+  ).toBeNull();
 });
 
 describe("normalizeStrain — persisted state", () => {

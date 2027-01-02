@@ -163,7 +163,7 @@ Use `crf: 23` with the 32 Mbit/s VBV cap. Grain is high-entropy, so the cap boun
 
 ### GPU / ANGLE note
 
-GPU shaders need a real GL context, and the renderer is **one source of truth** — `glRenderer()` in `src/pipeline/gl.ts`, read by `selectComposition`/`renderMedia` (`chromiumOptions.gl`) and by `remotion.config.ts` (so `remotion still`/`render` inherit it — no `--gl` flag needed). It defaults to **ANGLE** (Metal on Apple Silicon — verified "ANGLE Metal Renderer"); a GPU-less host (the remote render box) exports `FLUNCLE_GL=swangle` (SwiftShader-on-ANGLE: software, visually identical, slower).
+GPU shaders need a real GL context, and the renderer is **one source of truth** — `glRenderer()` in `src/pipeline/gl.ts`, read by `selectComposition`/`renderMedia` (`chromiumOptions.gl`) and by `remotion.config.ts` (so `remotion still`/`render` inherit it — no `--gl` flag needed). It defaults to **ANGLE** (Metal on Apple Silicon — verified "ANGLE Metal Renderer"); a GPU-less host exports `FLUNCLE_GL=swangle` (SwiftShader-on-ANGLE: software, visually identical, slower).
 
 ### Determinism rules (non-negotiable)
 

@@ -201,6 +201,15 @@ export function unpackArchive(plaintext: Uint8Array, dir: string, tarBin = "tar"
   }
 }
 
+export function keepRestoredTree(restored: string, keepDir: string): void {
+  if (existsSync(keepDir) && readdirSync(keepDir).length > 0) {
+    throw new Error(`--keep ${keepDir} is not empty. Choose a fresh directory.`);
+  }
+
+  mkdirSync(keepDir, { mode: 0o700, recursive: true });
+  cpSync(restored, keepDir, { preserveTimestamps: true, recursive: true });
+}
+
 export type RestoreCheck = { checks: string[]; problems: string[]; restoredBytes: number };
 
 export function checkRestoredTree(options: {
@@ -241,7 +250,6 @@ export function checkRestoredTree(options: {
 
   const shortfalls = checkBoxStateCoverage({
     entries: present,
-    exists: (relativePath) => existsSync(join(options.root, relativePath)),
   });
 
   for (const shortfall of shortfalls) {
@@ -249,9 +257,7 @@ export function checkRestoredTree(options: {
   }
 
   if (shortfalls.length === 0) {
-    checks.push(
-      "the load-bearing set is present (cron markers, the render conductor's box-id, a 0600 env file)",
-    );
+    checks.push("the load-bearing set is present (cron markers and a 0600 env file)");
   }
 
   return { checks, problems, restoredBytes };
@@ -380,12 +386,7 @@ async function main(): Promise<void> {
     }
 
     if (keepDir !== undefined) {
-      if (existsSync(keepDir) && readdirSync(keepDir).length > 0) {
-        fail(`--keep ${keepDir} is not empty — point it at a fresh directory`);
-      }
-
-      mkdirSync(keepDir, { mode: 0o700, recursive: true });
-      cpSync(join(scratch, "restored"), keepDir, { recursive: true });
+      keepRestoredTree(join(scratch, "restored"), keepDir);
     }
 
     const ok = problems.length === 0;

@@ -230,15 +230,14 @@ export const DUE_WORK_CUTOVER_CONSUMERS = {
   },
   "finding.render": {
     consumerId: "tracks.listTracks.finding-render",
-    mode: "recurring",
-    triggerOperationId: "render.tracks.queue-read",
+    mode: "on-demand",
+    rationale: "Operators select findings from the render queue manually.",
     workKind: "finding.render",
   },
   "finding.render.requires-observation": {
     consumerId: "tracks.listTracks.finding-render-requires-observation",
     mode: "on-demand",
-    rationale:
-      "The --has-observation render filter is an operator-targeted narrowing mode; the recurring conductor reads the ordinary render queue.",
+    rationale: "Operators can narrow the render queue with --has-observation.",
     workKind: "finding.render.requires-observation",
   },
   "isrc-recovery": {

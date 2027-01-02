@@ -4,36 +4,48 @@ The rave-02 (Hermes box) half of the version-currency loop. The [`fluncle-mainte
 
 ## The dual trigger: pins AND baked content
 
-A run rebuilds when **either** signal drifts from `main`:
-
-1. **The CLI pins** — the `fluncle` binary release version + the `@anthropic-ai/claude-code@` pin in the Dockerfile, read off the running container (`fluncle version` / `claude --version`).
-2. **The baked content** — a git-tree fingerprint (`git ls-tree -r HEAD`) of every path the image COPYs from `main`, **derived from the Dockerfile's own `COPY` lines** plus the `Dockerfile` itself. Today that resolves to the sweep scripts (`docs/agents/hermes/scripts`), the Claude Code managed settings (`docs/agents/hermes/claude-managed-settings.d`), the committed `.agents/skills` snapshot plus the enrichment scripts under `packages/skills`, the baked Oxanium TTF (`apps/cli/assets/fonts/`), and the `apps/web/scripts` and `apps/web/src/lib` build inputs for the device and backup bundles. The build stamps this fingerprint into the image at `/opt/.hermes-baked-fp`; each run compares the running image's stamp against `main`'s.
-
-**Why the second signal exists.** The image bakes the sweep scripts and skills, but a **script-only change does not move a CLI pin** — so before this, such a change never reached the box. We hit exactly that: a just-merged bio-cron safety guard sat undeployed while the live cron ran the old script. The fingerprint closes that gap: any content change under the baked paths moves the hash, so the next hourly tick rebuilds and stamps the new fingerprint. An **empty** stamp (an image built before the fingerprint existed) counts as drift too, so the mechanism is self-healing on first deploy.
-
-The fingerprint is a **git-tree** hash, not a `find | sha256sum` of the container filesystem: `git ls-tree -r` is deterministic and immune to filesystem-state noise (timestamps, chmod), so it can never false-positive into an every-hour rebuild loop. It reads only `HEAD`'s tree, so it is safe on the depth-1 shallow clone at `/opt/fluncle-build` (which has no history to diff against). When pins and fingerprint already match the running image, a later commit outside the baked path set causes no rebuild.
+Pin-watch compares the running container's `fluncle version` and `claude --version` with the two Dockerfile pins. It also checks the baked fingerprint at `/opt/.hermes-baked-fp`. A script or skill can change without either CLI changing. A missing, unknown or different stamp counts as drift even when both pins match.
 
 ### Why the watch set is derived, not listed
 
-The set used to be a hand-kept list, and it drifted behind what the image actually bakes. The Dockerfile previously had `COPY packages/skills /opt/claude/skills` — the **whole** skills tree, on purpose ("a new skill needs no Dockerfile change") — while the list named only two skill sub-paths. So a new or edited skill was baked into the next image but **never moved the fingerprint**, and the box ran it stale until some unrelated change happened to force a rebuild. That is not a corner case: the installed skill snapshot is a routinely-changing path, and the nightly audit + voice agents load precisely the skills that were unwatched.
+The Dockerfile and its local `COPY` sources determine the watch set. The parser joins continuations, skips comments and `--from` stages, drops flags and takes the remaining operands before the destination. [The parser tests](../scripts/pin-watch-baked-paths.test.ts) check the actual Dockerfile. If a source fails validation, the watcher warns, alerts on scheduled runs and uses the existing roots in `BAKED_PATHS_FALLBACK`. Keep that list broad enough to cover every source when adding a new top-level root.
 
-So the watch set now comes from the one place that already decides what gets baked — the `COPY` lines in `docs/agents/hermes/Dockerfile`. **Adding a `COPY` needs no change here; it covers itself.**
+The script builds a temporary Git tree from the prepared files, including uncommitted changes, new files, symlinks, executable bits and any `.dockerignore` or `Dockerfile.dockerignore` rules. It hashes the sorted `git ls-tree -r` output with SHA-256. A clean checkout keeps its previous fingerprint. An exported archive with the same files produces that same stamp. The temporary index and objects stay separate from the checkout and are removed after hashing. Changes outside the watch set and file timestamps do not affect the result. The watch set conservatively includes files under a copied directory even when a later rule drops them.
 
-The parser is deliberately narrow, because the Dockerfile uses plain-form `COPY`: per `COPY` instruction it drops comment lines, joins `\` continuation lines the way Docker does, skips `--from=` (a stage/image source, not a repo path), drops the remaining `--flag` tokens, and takes every token but the last (the destination) as a source. `pin-watch-baked-paths.test.ts` checks the derived set against every `COPY` source in the real Dockerfile. **The rail:** every derived path must resolve in `HEAD`'s tree — an unmatched pathspec is the dangerous case, because `git ls-tree` exits `0` and prints nothing, so a mis-parse would silently _shrink_ the fingerprint. If validation fails (a JSON-array `COPY`, a build-arg inside a path), the run falls back to a coarse **superset** — `docs/agents/hermes`, `.agents/skills`, `packages/skills`, `apps/cli/assets/fonts`, `apps/web/src/lib`, `apps/web/scripts` — logs a warning, and fires a Discord alert. The box then over-rebuilds rather than silently running stale content. Keep that fallback a superset if the Dockerfile ever COPYs from a new top-level root.
-
-Check what a box is watching, cheaply — no docker, no network, no sync:
+Inspect a prepared context without Docker or network access. The default context for `--fingerprint` is the watcher's build directory.
 
 ```bash
-sudo /opt/fluncle-pin-watch/rebuild-hermes.sh --fingerprint
+PINWATCH_REPO_DIR="$PWD" bash docs/agents/hermes/pin-watch/rebuild-hermes.sh --fingerprint
 ```
 
-It prints the resolved paths and the hash of `/opt/fluncle-build`'s current `HEAD`, and exits. Point it at any checkout with `PINWATCH_REPO_DIR=<path>` to compare two revisions by hand.
+## Fresh restore
 
-This is the **pull model**: the repo is canonical, the box is the deploy target, and the box deploys _itself_ — the same self-heal shape the box already uses for enrich / observe / the render conductor. It means the maintenance routine never needs SSH, `op`, or box access, so it can run anywhere (Claude Desktop today, the cloud tomorrow).
+Run this from the root of a clean source archive or checkout **after** applying the deployment's exclusions. Use the same preparation on the watcher checkout after each reset. Keep the inputs unchanged during the build.
+
+```bash
+bash docs/agents/hermes/pin-watch/rebuild-hermes.sh --build-restore
+```
+
+The command prints the fingerprint and passes it to Docker as `FLUNCLE_BAKED_FP` for `fluncle-hermes:restore`. It only builds the image. It leaves the watcher checkout, lock, cooldown, container and timers alone. Stop if the build fails. Follow the [launch and verification steps](../../hermes-agent.md#run) and install this same script on the host. A raw Docker build stamps `unknown`, which schedules a rebuild.
+
+On a **disposable restore**, use an isolated host, disposable data and no production credentials. Keep the timer disabled. Set `test_repo` to a test repository with the same revision on `main`. Compare the printed fingerprint to the launched image, then run one normal tick in a new scratch directory.
+
+```bash
+(
+  set -eu
+  docker exec hermes cat /opt/.hermes-baked-fp
+  scratch="$(mktemp -d)"
+  trap 'rm -rf -- "$scratch"' EXIT
+  PINWATCH_REPO_URL="${test_repo:?set the disposable test repository}" PINWATCH_REPO_DIR="$scratch/checkout" \
+    bash docs/agents/hermes/pin-watch/rebuild-hermes.sh --if-stale
+)
+```
+
+Expect matching versions and hashes, `pins + baked content current`, zero quiesce duration and no image swap. A mismatch warrants checking the revision and deployment exclusions before enabling the timer. Keep the normal drift checks and restore verification in place. Both `--force` and `--dry-run` deliberately build and stop sweep timers.
 
 ## Why it runs on the host, outside the container
 
-A container can't cleanly rebuild and replace _itself_. The rebuild has to run on the **host** (which owns the Docker daemon) — the same pattern as the rave-01 [`fluncle-rave-watchdog`](../../../../apps/ssh/watchdog). The sweeps (enrich/observe/render) `docker exec` into the container to do _app_ work; this does _infra_ work on the container itself.
+The host owns the Docker daemon. Its timer pulls the public repository and replaces the container when the prepared inputs change. Sweeps such as enrich and observe run inside the container.
 
 ## Serializing the rebuild against the sweeps
 
@@ -78,11 +90,11 @@ The one credential the box does NOT hold is the op service-account token, on pur
 
 ## What a run does (`rebuild-hermes.sh`)
 
-Default `--if-stale` (the timer); `--force` runs immediately regardless of drift or the two-hour window; `PINWATCH_FORCE_IMMEDIATE=1` is the equivalent environment override; `--dry-run` builds + pre-smokes without swapping; `--fingerprint` prints the watched paths + the current hash and exits before any of this. Every actual build attempt, including a failed build or dry run, records its start time in `/opt/fluncle-pin-watch/last-build-at` before Docker builds. A normal tick with drift within 7,200 seconds of that time reports `queue_depth: 1`, leaves the fleet running, and defers the build. The next eligible hourly tick fetches `main` again and builds its latest image. The state file survives service runs; `PINWATCH_LAST_BUILD_FILE` changes its path for tests. A malformed state file fails closed and requires operator attention.
+The timer uses `--if-stale`. The operator can force a rebuild with `--force` or `PINWATCH_FORCE_IMMEDIATE=1`. A `--dry-run` builds and pre-smokes without swapping. The standalone `--fingerprint` and `--build-restore` modes exit before this sequence.
 
-1. **Single-flight** (flock) — never two rebuilds at once.
-2. **Sync** the public repo into `/opt/fluncle-build` (clone or fetch + hard-reset to `origin/main`).
-3. **Compare pins AND baked content:** the `fluncle` binary release-URL version + the `@anthropic-ai/claude-code@` pin in `docs/agents/hermes/Dockerfile` vs the running container's `fluncle version` / `claude --version`, AND the baked-content fingerprint on `main` (`git ls-tree -r HEAD` over the paths derived from the Dockerfile's `COPY` set) vs the running image's stamp at `/opt/.hermes-baked-fp`. Both current → **no-op**; either drifted (or an empty stamp) → rebuild when the two-hour window is open, otherwise defer with the drift queued. The `Dockerfile` is part of the fingerprint, so a merged `FROM` change (a bun base bump, tag + digest) or a node/uv/gh pin edit rebuilds the same way; pin-watch never queries a registry itself — upstream drift is [`hermes-pin-drift`](../../../../.github/scripts/hermes-pin-drift.sh)'s job, except Claude Code: the operator's agent layer opens a sync PR that sets the Claude Code pin and the managed settings in [`claude-managed-settings.d`](../claude-managed-settings.d/), and pin-watch deploys that merge like any other.
+1. **Take the lock** with `flock` to serialize watcher runs.
+2. **Sync** the public repo into `/opt/fluncle-build` by cloning or fetching and resetting to `origin/main`.
+3. **Compare pins and prepared inputs.** Matching pins and fingerprint end a normal run here. On drift the watcher checks the time in `/opt/fluncle-pin-watch/last-build-at` (override with `PINWATCH_LAST_BUILD_FILE` for tests). Each watcher build attempt, including a failure or dry run, records its start before Docker builds. During the next 7,200 seconds a normal tick with drift reports `queue_depth: 1` and leaves sweeps running. The next eligible tick fetches the latest `main`. A malformed timestamp requires operator attention. [hermes-pin-drift](../../../../.github/scripts/hermes-pin-drift.sh) checks upstream releases. The operator's agent layer maintains the Claude Code pin and [managed settings](../claude-managed-settings.d/).
 4. **Capture** the running container's runtime env into a `0600` tmpfs file (the rollback-reversibility step) + record the current image as the rollback target.
 5. **Quiesce the sweep timers** (only once a rebuild is committed to — see [§ Serializing the rebuild against the sweeps](#serializing-the-rebuild-against-the-sweeps)): stop the active `fluncle-*.timer` sweeps, drain any sweep already mid-run, and arm an EXIT trap that **guarantees** they are restarted on every exit path.
 6. **Build** the new image (`fluncle-hermes:v<date>-<sha>`), repo-root context, `-f docs/agents/hermes/Dockerfile`.
@@ -96,7 +108,7 @@ Discord alerts (deploy / rollback / failure) use the `DISCORD_ALERT_WEBHOOK` alr
 
 Bearer headers and secret webhook/beacon URLs reach curl through escaped config on stdin (`--config -`), never argv.
 
-Every run also reports a **`self-deploy` health check** to the public [`/status`](https://www.fluncle.com/status) board (POST `/api/v1/admin/health`, agent tier) so the self-maintenance loop is visible alongside the other services: `ok` when current or freshly deployed, `degraded` when a bump failed to build / pre-smoke or was rolled back (box healthy on the prior tools, a human should look), `down` if a rollback itself failed. It reuses the **agent token already in the container's env** (the same one the pre-smoke role-boundary probe uses) — no token on disk, none from `op` — and the message is public-safe and deliberately vague (no host, no tool VERSIONS — those are internal — and no raw error; the version detail rides only the operator-only Discord alerts). If the timer ever stops, the row simply goes stale on `/status`, which is itself the signal that the box may be silently drifting.
+Each watcher run also reports a **`self-deploy` health check** to the public [`/status`](https://www.fluncle.com/status) board (POST `/api/v1/admin/health`, agent tier) so the self-maintenance loop is visible alongside the other services: `ok` when current or freshly deployed, `degraded` when a bump failed to build / pre-smoke or was rolled back (box healthy on the prior tools, a human should look), `down` if a rollback itself failed. It reuses the **agent token already in the container's env** (the same one the pre-smoke role-boundary probe uses) — no token on disk, none from `op` — and the message is public-safe and deliberately vague (no host, no tool VERSIONS — those are internal — and no raw error; the version detail rides only the operator-only Discord alerts). If the timer ever stops, the row simply goes stale on `/status`, which is itself the signal that the box may be silently drifting.
 
 Every attempt past the single-flight lock also appends **one run-ledger row** (`fluncle-pin-watch`, the same emitter every sweep carries), because the two signals above are moments and the ledger is the durable record. The line states facts and no verdict — `checked` is 1 once the tick has actually compared the box's versions against main's, `produced` is 1 when a swap landed, `errors` is 1 on any FATAL path, and `queue_depth` is 1 while drift is known and undeployed, including the deferred window. A failed build remains queued and its non-zero exit makes the derived verdict `ok: false`; its next attempt waits for the window unless the operator forces it. `quiesce_started_at`, `quiesce_ended_at`, and `quiesce_duration_seconds` report the actual timer-stop interval through the staggered or immediate restore, with null timestamps and zero duration on ticks that never quiesce. Read the rows with `fluncle admin telemetry read --unit fluncle-pin-watch`; a tick that only loses the lock reports nothing, because the run holding the lock is the attempt.
 
@@ -109,18 +121,15 @@ The host unit executes the self-deploy directly rather than entering primary-dat
 sudo install -D -m 0755 docs/agents/hermes/pin-watch/rebuild-hermes.sh \
   /opt/fluncle-pin-watch/rebuild-hermes.sh
 
-# 2. Clear any accumulated debt + validate the recipe end to end (the pilot).
-sudo /opt/fluncle-pin-watch/rebuild-hermes.sh --force
-
-# 3. Install the timer.
+# 2. Install the units.
 sudo install -m 0644 docs/agents/hermes/pin-watch/pin-watch.service /etc/systemd/system/
 sudo install -m 0644 docs/agents/hermes/pin-watch/pin-watch.timer   /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now pin-watch.timer
 
-# Verify.
-sudo systemctl start pin-watch.service     # one --if-stale run now
+# 3. Check one normal tick before enabling the timer.
+sudo systemctl start pin-watch.service
 journalctl -u pin-watch.service -n 40 --no-pager
+sudo systemctl enable --now pin-watch.timer
 systemctl list-timers pin-watch.timer
 ```
 

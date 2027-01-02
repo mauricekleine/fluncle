@@ -491,7 +491,6 @@ const SERVICE_PROBE_MARKER = /service `([a-z0-9-]+)`/i;
 const registryServiceLabels: Record<string, string> = (() => {
   const labels: Record<string, string> = {
     hermes: "the on-box prober (rave-02 healthcheck)",
-    "render-box": "the scale-to-zero render box's reachability",
   };
 
   for (const surface of liveSurfaces()) {

@@ -37,7 +37,6 @@ import {
 } from "@fluncle/ui/components/dropdown-menu";
 import { Empty } from "@fluncle/ui/components/empty";
 import { isAdminRequest } from "@/lib/server/admin-auth";
-import { type ServiceHealthStatus, getServiceStatuses } from "@/lib/server/status";
 import { useAutoNotice } from "@/lib/use-auto-notice";
 import {
   type BoardTrackListItem,
@@ -54,16 +53,7 @@ const RENDERS_STALE_MS = 20_000;
 
 const NAV_COUNTS_KEY = ["admin", "nav", "counts"] as const;
 
-type BoxService = {
-  checkedAt: string;
-  message: string | null;
-  since: string;
-  status: ServiceHealthStatus;
-} | null;
-
 type RendersData = {
-  box: { conductor: BoxService; renderBox: BoxService };
-
   now: string;
   queue: BoardTrackListItem[];
 
@@ -76,7 +66,7 @@ const fetchRenders = createServerFn({ method: "GET" }).handler(async (): Promise
     throw redirect({ to: "/admin/login" });
   }
 
-  const [queuePage, shipped, services] = await Promise.all([
+  const [queuePage, shipped] = await Promise.all([
     listTracks({
       board: true,
       countTotal: false,
@@ -86,19 +76,9 @@ const fetchRenders = createServerFn({ method: "GET" }).handler(async (): Promise
       order: "asc",
     }),
     listRecentlyRenderedFindings(SHIPPED_LIMIT),
-    getServiceStatuses(),
   ]);
 
-  const pick = (service: string): BoxService => {
-    const row = services.find((entry) => entry.service === service);
-
-    return row?.checked_at && row.since
-      ? { checkedAt: row.checked_at, message: row.message, since: row.since, status: row.status }
-      : null;
-  };
-
   return {
-    box: { conductor: pick("cron.render"), renderBox: pick("render-box") },
     now: new Date().toISOString(),
     queue: queuePage.tracks,
     queueMore: Boolean(queuePage.nextCursor),
@@ -177,8 +157,6 @@ function RendersPage() {
   return (
     <AdminShell subtitle={subtitle} title="Renders">
       <div className="space-y-8 p-4 sm:p-5">
-        <BoxState box={data.box} now={data.now} />
-
         {error ? (
           <p className="text-sm text-destructive" role="alert">
             {error}
@@ -229,103 +207,6 @@ function RendersPage() {
   );
 }
 
-function BoxState({ box, now }: { box: RendersData["box"]; now: string }) {
-  return (
-    <section aria-label="Render machine">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <BoxCell
-          hint="the conductor's last run"
-          now={now}
-          service={box.conductor}
-          title="Render cron"
-        />
-        <BoxCell
-          hint="the scale-to-zero box's reachability"
-          now={now}
-          service={box.renderBox}
-          title="Render box"
-        />
-      </div>
-    </section>
-  );
-}
-
-function BoxCell({
-  hint,
-  now,
-  service,
-  title,
-}: {
-  hint: string;
-  now: string;
-  service: BoxService;
-  title: string;
-}) {
-  return (
-    <div className="flex items-start justify-between gap-3 rounded-lg border border-border bg-card/60 p-3">
-      <div className="min-w-0">
-        <p className="text-sm font-medium">{title}</p>
-        <p className="truncate text-xs text-muted-foreground">
-          {service?.message?.trim() ? service.message : hint}
-        </p>
-        {service ? (
-          <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-            reported {elapsedShort(service.checkedAt, now)} ago
-          </p>
-        ) : (
-          <p className="mt-1 text-xs text-muted-foreground">no report yet</p>
-        )}
-      </div>
-      <StatusIndicator status={service?.status ?? null} />
-    </div>
-  );
-}
-
-const STATUS_LABEL: Record<ServiceHealthStatus, string> = {
-  degraded: "Degraded",
-  down: "Down",
-  ok: "Operational",
-};
-
-function StatusIndicator({ status }: { status: ServiceHealthStatus | null }) {
-  if (status === null) {
-    return (
-      <Badge className="shrink-0" variant="outline">
-        No report
-      </Badge>
-    );
-  }
-
-  if (status === "down") {
-    return (
-      <Badge className="shrink-0" variant="destructive">
-        {STATUS_LABEL.down}
-      </Badge>
-    );
-  }
-
-  if (status === "degraded") {
-    return (
-      <Badge className="shrink-0 border-transparent bg-[var(--eclipse-glow)]/15 text-[var(--eclipse-glow)]">
-        {STATUS_LABEL.degraded}
-      </Badge>
-    );
-  }
-
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
-      <span className="relative flex size-1.5">
-        <span
-          aria-hidden
-          className="absolute inline-flex size-full rounded-full bg-primary opacity-60 motion-safe:animate-ping"
-        />
-        <span aria-hidden className="relative inline-flex size-1.5 rounded-full bg-primary" />
-      </span>
-      {STATUS_LABEL.ok}
-    </span>
-  );
-}
-
 function QueueSection({
   more,
   now,
@@ -339,7 +220,7 @@ function QueueSection({
     <section aria-label="Render queue">
       <SectionHeading count={queue.length} label="Awaiting a video" more={more} />
       {queue.length === 0 ? (
-        <EmptyRow>Queue’s clear. Nothing’s waiting on the box.</EmptyRow>
+        <EmptyRow>Queue’s clear.</EmptyRow>
       ) : (
         <ObjectList>
           {queue.map((track, index) => (
@@ -510,7 +391,7 @@ const CONFIRM_COPY = {
     action: "Requeue video",
     consequences: [
       "Clears the video and takes it off radio.",
-      "Re-renders on the box’s next tick.",
+      "The video stays queued until you render it manually.",
     ],
     pendingLabel: "Requeuing",
     title: "Requeue this video?",
