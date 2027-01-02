@@ -2877,3 +2877,7 @@ export const hubPageAnchorValidity = sqliteTable(
     ),
   ],
 );
+
+export const catalogueRankQualifiedArtists = sqliteTable("catalogue_rank_qualified_artists", {
+  artistId: text("artist_id").primaryKey(),
+});

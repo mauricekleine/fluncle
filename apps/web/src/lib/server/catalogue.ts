@@ -13,6 +13,7 @@ import {
   parseCatalogueRankState,
   QUALIFIED_ARTISTS_SQL,
   refreshCatalogueRankState,
+  seedQualifiedArtistsIfUnseeded,
 } from "./catalogue-rank-state";
 import { getDb, typedRow, typedRows } from "./db";
 import {
@@ -877,6 +878,8 @@ async function rankCatalogueBatch(
     });
   }
 
+  await seedQualifiedArtistsIfUnseeded(db, qualifiedArtistIds);
+
   const { unvectored, vectored } = splitCandidateVectors(candidates);
   const now = new Date().toISOString();
   const writes: InStatement[] = [];
@@ -929,7 +932,7 @@ async function rankCatalogueBatch(
             winner.fid,
             DUPLICATE_CAPTURE_TIER,
             winner.fid,
-            corpus,
+            catalogueRankCorpusForTrack(corpus, true),
             now,
             candidate.track_id,
           ],
@@ -1025,7 +1028,7 @@ async function rankCatalogueBatch(
           winner?.fid ?? null,
           DUPLICATE_CAPTURE_TIER,
           findingDuplicate,
-          corpus,
+          catalogueRankCorpusForTrack(corpus, true),
           now,
           candidate.track_id,
         ],
@@ -1061,7 +1064,7 @@ async function rankCatalogueBatch(
           winner?.fid ?? null,
           DUPLICATE_CAPTURE_TIER,
           canonical,
-          corpus,
+          catalogueRankCorpusForTrack(corpus, true),
           now,
           candidate.track_id,
         ],
@@ -1091,7 +1094,7 @@ async function rankCatalogueBatch(
       args: [
         score,
         winner?.fid ?? null,
-        corpus,
+        catalogueRankCorpusForTrack(corpus, true),
         now,
 
         candidate.track_id,

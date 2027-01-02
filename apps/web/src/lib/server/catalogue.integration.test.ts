@@ -11,7 +11,6 @@ import {
 import { DUE_WORK_BACKFILLS } from "./due-work-registry";
 import { fanOutDueWorkSourceRepairs } from "./due-work-source-repair";
 import { markSeedWork } from "./integration-db";
-import { qualifiedArtistsDigest } from "./catalogue-rank-state";
 import { LONG_FORM_MS } from "../catalogue-eligibility";
 import {
   createIntegrationDb,
@@ -23,8 +22,6 @@ import {
   updateTrackDuplicateIsrcStatement,
   upsertTrackDuplicateKeyStatement,
 } from "./track-duplicate-keys";
-
-const EMPTY_DIGEST = qualifiedArtistsDigest([]);
 
 let db: Client;
 let fixtureDirectory: string | undefined;
@@ -311,7 +308,7 @@ describe("the sweep — batching, staleness, and self-healing", () => {
 
     const first = await rankCatalogue();
     expect(first.scored).toBe(1);
-    expect(first.corpus).toMatch(new RegExp(`^v6:1:1:0:${EMPTY_DIGEST}:[0-9a-f]{16}$`));
+    expect(first.corpus).toMatch(/^v6:1:1:[0-9a-f]{16}$/);
     expect((await rankingOf("cat-a")).nearest_finding_track_id).toBe("finding-a");
 
     const second = await rankCatalogue();
@@ -323,7 +320,7 @@ describe("the sweep — batching, staleness, and self-healing", () => {
     await markRankingCorpus();
 
     const third = await rankCatalogue();
-    expect(third.corpus).toMatch(new RegExp(`^v6:2:2:0:${EMPTY_DIGEST}:[0-9a-f]{16}$`));
+    expect(third.corpus).toMatch(/^v6:2:2:[0-9a-f]{16}$/);
     expect(third.scored).toBe(1);
     expect(third.quarantined).toBe(0);
     expect((await rankingOf("cat-a")).nearest_finding_track_id).toBe("finding-b");
@@ -2485,11 +2482,13 @@ describe("the staleness fingerprint — v5 targeted re-staling", () => {
     expect((await rankingOf("cat-z1")).capture_priority).toBe(-1);
   });
 
-  it("a qualification CROSSING re-ranks the artist's OTHER-label rows the tipping edge never touched", async () => {
+  it("a qualification CROSSING re-ranks only that artist's unembedded tracks and leaves bystanders untouched", async () => {
     const { rankCatalogue } = await import("./catalogue");
 
+    await seedFinding("find-ref", { vector: axis(0) });
     await ruleLabel("lbl-enabled", "Enabled Imprint", "enabled-imprint", "enabled");
     await seedArtistRow("art-rise", "On The Rise", "on-the-rise");
+    await seedArtistRow("art-other", "Other Artist", "other-artist");
 
     for (const index of [0, 1]) {
       await seedCatalogue(`rise-${index}`, { artists: ["On The Rise"], label: "Enabled Imprint" });
@@ -2500,20 +2499,107 @@ describe("the staleness fingerprint — v5 targeted re-staling", () => {
     await seedCatalogue("cat-major", { artists: ["On The Rise"], label: "Major Label" });
     await edge("cat-major", "art-rise");
 
+    await seedCatalogue("cat-bystander-unembedded", {
+      artists: ["Other Artist"],
+      label: "Other Label",
+    });
+    await edge("cat-bystander-unembedded", "art-other");
+
+    await seedCatalogue("cat-bystander-embedded", {
+      artists: ["Other Artist"],
+      label: "Other Label",
+      vector: blend(axis(0), axis(1), 0.2),
+    });
+    await edge("cat-bystander-embedded", "art-other");
+
     await rankCatalogue();
 
     expect((await rankingOf("cat-major")).capture_priority).toBe(-3);
-    const majorCorpusBefore = (await rankingOf("cat-major")).catalogue_rank_corpus;
+    const bystanderUnembeddedBefore = (await rankingOf("cat-bystander-unembedded"))
+      .catalogue_ranked_at;
+    const bystanderEmbeddedBefore = (await rankingOf("cat-bystander-embedded")).catalogue_ranked_at;
 
     await seedCatalogue("rise-2", { artists: ["On The Rise"], label: "Enabled Imprint" });
     await linkLabel("rise-2", "lbl-enabled");
     await edge("rise-2", "art-rise");
     await markRankingCorpus();
 
-    await rankCatalogue();
+    const summary = await rankCatalogue();
+    expect(summary.scored).toBe(0);
+    expect(summary.prioritized).toBe(4);
     expect((await rankingOf("cat-major")).capture_priority).toBe(3);
+    expect((await rankingOf("cat-bystander-unembedded")).catalogue_ranked_at).toBe(
+      bystanderUnembeddedBefore,
+    );
+    expect((await rankingOf("cat-bystander-embedded")).catalogue_ranked_at).toBe(
+      bystanderEmbeddedBefore,
+    );
+  });
 
-    expect((await rankingOf("cat-major")).catalogue_rank_corpus).not.toBe(majorCorpusBefore);
+  it("a disqualification CROSSING revokes the artist's other-label rows back to unauthorized without touching bystanders", async () => {
+    const { rankCatalogue } = await import("./catalogue");
+    const { updateLabelSeedState } = await import("./labels");
+
+    await ruleLabel("lbl-drop", "Drop Imprint", "drop-imprint", "enabled");
+    await seedArtistRow("art-drop", "Dropping Artist", "dropping-artist");
+    await seedArtistRow("art-keep", "Steady Artist", "steady-artist");
+
+    for (const index of [0, 1, 2]) {
+      await seedCatalogue(`drop-${index}`, { artists: ["Dropping Artist"], label: "Drop Imprint" });
+      await linkLabel(`drop-${index}`, "lbl-drop");
+      await edge(`drop-${index}`, "art-drop");
+    }
+
+    await seedCatalogue("cat-drop-other", { artists: ["Dropping Artist"], label: "Other Label" });
+    await edge("cat-drop-other", "art-drop");
+
+    await seedCatalogue("cat-steady-other", { artists: ["Steady Artist"], label: "Other Label" });
+    await edge("cat-steady-other", "art-keep");
+
+    await rankCatalogue();
+    expect((await rankingOf("cat-drop-other")).capture_priority).toBe(3);
+    const steadyBefore = (await rankingOf("cat-steady-other")).catalogue_ranked_at;
+
+    await updateLabelSeedState("lbl-drop", "undecided");
+
+    await rankCatalogue();
+    expect((await rankingOf("cat-drop-other")).capture_priority).toBe(-3);
+    expect((await rankingOf("cat-steady-other")).catalogue_ranked_at).toBe(steadyBefore);
+  });
+
+  it("a same-size qualified-artist membership swap restales both the entering and leaving artists", async () => {
+    const { rankCatalogue } = await import("./catalogue");
+    const { updateLabelSeedState } = await import("./labels");
+
+    await ruleLabel("lbl-a", "Label A", "label-a", "enabled");
+    await ruleLabel("lbl-b", "Label B", "label-b", "undecided");
+    await seedArtistRow("art-a", "Artist A", "artist-a");
+    await seedArtistRow("art-b", "Artist B", "artist-b");
+
+    for (const index of [0, 1, 2]) {
+      await seedCatalogue(`a-${index}`, { artists: ["Artist A"], label: "Label A" });
+      await linkLabel(`a-${index}`, "lbl-a");
+      await edge(`a-${index}`, "art-a");
+      await seedCatalogue(`b-${index}`, { artists: ["Artist B"], label: "Label B" });
+      await linkLabel(`b-${index}`, "lbl-b");
+      await edge(`b-${index}`, "art-b");
+    }
+
+    await seedCatalogue("cat-a-other", { artists: ["Artist A"], label: "Major Label" });
+    await edge("cat-a-other", "art-a");
+    await seedCatalogue("cat-b-other", { artists: ["Artist B"], label: "Major Label" });
+    await edge("cat-b-other", "art-b");
+
+    await rankCatalogue();
+    expect((await rankingOf("cat-a-other")).capture_priority).toBe(3);
+    expect((await rankingOf("cat-b-other")).capture_priority).toBe(-3);
+
+    await updateLabelSeedState("lbl-a", "undecided");
+    await updateLabelSeedState("lbl-b", "enabled");
+
+    await rankCatalogue();
+    expect((await rankingOf("cat-a-other")).capture_priority).toBe(-3);
+    expect((await rankingOf("cat-b-other")).capture_priority).toBe(3);
   });
 });
 

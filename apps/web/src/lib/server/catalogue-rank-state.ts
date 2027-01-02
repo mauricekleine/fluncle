@@ -9,24 +9,40 @@ const RANK_LOGIC_VERSION = "v6";
 
 export const CATALOGUE_RANK_MATERIAL_REVISION_KEY = "catalogue_rank_material_revision";
 const CATALOGUE_RANK_MATERIAL_REVISION_INITIAL = "initial";
+export const CATALOGUE_RANK_QUALIFIED_SEEDED_KEY = "catalogue_rank_qualified_seeded_v1";
+const INLINE_QUALIFIED_SEED_LIMIT = 500;
 
 export function rankCorpus(
   findings: number,
   embeddedFindings: number,
-  qualifiedArtists: number,
-  qualifiedDigest: string,
   materialRevision: string,
 ): string {
   const materialDigest = createHash("sha256").update(materialRevision).digest("hex").slice(0, 16);
-  return `${RANK_LOGIC_VERSION}:${findings}:${embeddedFindings}:${qualifiedArtists}:${qualifiedDigest}:${materialDigest}`;
+  return `${RANK_LOGIC_VERSION}:${findings}:${embeddedFindings}:${materialDigest}`;
 }
 
 export function catalogueRankCorpusForTrack(corpus: string, hasEmbedding: boolean): string {
-  if (hasEmbedding || !corpus.startsWith(`${RANK_LOGIC_VERSION}:`)) {
+  if (!corpus.startsWith(`${RANK_LOGIC_VERSION}:`)) {
     return corpus;
   }
-  const separator = corpus.lastIndexOf(":");
-  return separator < 0 ? corpus : `${corpus.slice(0, separator + 1)}unembedded`;
+  const parts = corpus.split(":");
+  let findings: string;
+  let embeddedFindings: string;
+  let materialDigest: string;
+  if (parts.length === 4) {
+    findings = parts[1] ?? "";
+    embeddedFindings = parts[2] ?? "";
+    materialDigest = parts[3] ?? "";
+  } else if (parts.length === 6) {
+    findings = parts[1] ?? "";
+    embeddedFindings = parts[2] ?? "";
+    materialDigest = parts[5] ?? "";
+  } else {
+    return corpus;
+  }
+  return hasEmbedding
+    ? `${RANK_LOGIC_VERSION}:${findings}:${embeddedFindings}:${materialDigest}`
+    : `${RANK_LOGIC_VERSION}:${findings}:${embeddedFindings}:unembedded`;
 }
 
 export function catalogueRankMaterialRevisionForFindingStatement(
@@ -115,17 +131,41 @@ async function readLiveCatalogueRankState(db: RankStateClient): Promise<LiveCata
   const materialRevision = counts?.material_revision ?? CATALOGUE_RANK_MATERIAL_REVISION_INITIAL;
 
   return {
-    corpus: rankCorpus(
-      findings,
-      embeddedFindings,
-      qualifiedArtistIds.length,
-      qualifiedArtistsDigest(qualifiedArtistIds),
-      materialRevision,
-    ),
+    corpus: rankCorpus(findings, embeddedFindings, materialRevision),
     embeddedFindings,
     findings,
     qualifiedArtistIds,
   };
+}
+
+export async function seedQualifiedArtistsIfUnseeded(
+  client: RankStateClient,
+  qualifiedArtistIds: readonly string[] | undefined,
+): Promise<void> {
+  if (qualifiedArtistIds === undefined || qualifiedArtistIds.length > INLINE_QUALIFIED_SEED_LIMIT) {
+    return;
+  }
+  const seeded = await client.execute({
+    args: [CATALOGUE_RANK_QUALIFIED_SEEDED_KEY],
+    sql: `select value from settings where key = ? limit 1`,
+  });
+  if (seeded.rows[0]?.value === "1") {
+    return;
+  }
+  if (qualifiedArtistIds.length > 0) {
+    const placeholders = qualifiedArtistIds.map(() => "(?)").join(", ");
+    await client.execute({
+      args: [...qualifiedArtistIds],
+      sql: `insert into catalogue_rank_qualified_artists (artist_id)
+        values ${placeholders}
+        on conflict(artist_id) do nothing`,
+    });
+  }
+  await client.execute({
+    args: [CATALOGUE_RANK_QUALIFIED_SEEDED_KEY, "1"],
+    sql: `insert into settings (key, value) values (?, ?)
+      on conflict(key) do update set value = excluded.value`,
+  });
 }
 
 export async function refreshCatalogueRankState(

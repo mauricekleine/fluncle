@@ -6,6 +6,7 @@ import {
   DueWorkMaintenancePendingError,
   DUE_WORK_SOURCE_REPAIR_KIND,
   listDueWorkSourceRepairs,
+  markDueWorkSourceMaintenanceStatements,
   MAX_DUE_WORK_CHUNK_SIZE,
   readDueWorkRebuild,
   repairDueWorkChunk,
@@ -18,9 +19,11 @@ import {
   type DueWorkStatement,
   type DueWorkSubjectType,
 } from "./due-work";
+import { restaleCatalogueRankStatements } from "./catalogue-rank-restale";
 import {
   CATALOGUE_RANK_MATERIAL_REVISION_KEY,
-  refreshCatalogueRankCorpus,
+  CATALOGUE_RANK_QUALIFIED_SEEDED_KEY,
+  refreshCatalogueRankState,
 } from "./catalogue-rank-state";
 import { getRequestScopedValue } from "./database-request-scope";
 import {
@@ -295,12 +298,138 @@ async function convergeEvaluatedSourceMarkers(
   return results[writes.length - 2]?.rows.length ?? 0;
 }
 
+const QUALIFIED_ARTIST_SEED_CHUNK = 500;
+const QUALIFIED_ARTIST_DIFF_LIMIT = 50;
+
+async function readAffectedUnembeddedTrackIds(
+  client: DueWorkClient,
+  artistIds: readonly string[],
+): Promise<string[]> {
+  if (artistIds.length === 0) {
+    return [];
+  }
+  const placeholders = artistIds.map(() => "?").join(", ");
+  const result = await client.execute({
+    args: [...artistIds],
+    sql: `select distinct ta.track_id
+      from track_artists ta
+      join tracks t on t.track_id = ta.track_id
+      where ta.artist_id in (${placeholders})
+        and t.has_embedding = 0
+        and t.is_catalogue = 1
+        and t.dismissed_at is null`,
+  });
+  return result.rows.flatMap((row) => (typeof row.track_id === "string" ? [row.track_id] : []));
+}
+
+async function reconcileCatalogueRankQualifiedArtists(
+  client: DueWorkClient,
+  liveQualifiedArtistIds: readonly string[],
+  marker: DueWorkRow<typeof DUE_WORK_SOURCE_REPAIR_KIND>,
+): Promise<{ complete: boolean; processed: number; restaledTracks: number }> {
+  const snapshot = await client.execute({
+    args: [CATALOGUE_RANK_QUALIFIED_SEEDED_KEY],
+    sql: `select null as artist_id, (select value from settings where key = ? limit 1) as seeded
+      union all
+      select artist_id, null as seeded from catalogue_rank_qualified_artists`,
+  });
+  let seeded = false;
+  const storedIds: string[] = [];
+  for (const row of snapshot.rows) {
+    if (row.artist_id === null) {
+      seeded = row.seeded === "1";
+    } else if (typeof row.artist_id === "string") {
+      storedIds.push(row.artist_id);
+    }
+  }
+  const storedSet = new Set(storedIds);
+
+  if (!seeded) {
+    const missing = liveQualifiedArtistIds.filter((id) => !storedSet.has(id));
+    const batch = missing.slice(0, QUALIFIED_ARTIST_SEED_CHUNK);
+    const finishesSeed = missing.length <= QUALIFIED_ARTIST_SEED_CHUNK;
+    const writes: DueWorkStatement[] = [];
+    if (batch.length > 0) {
+      const placeholders = batch.map(() => "(?)").join(", ");
+      writes.push({
+        args: batch,
+        sql: `insert into catalogue_rank_qualified_artists (artist_id)
+          values ${placeholders}
+          on conflict(artist_id) do nothing`,
+      });
+    }
+    if (finishesSeed) {
+      writes.push({
+        args: [CATALOGUE_RANK_QUALIFIED_SEEDED_KEY, "1"],
+        sql: `insert into settings (key, value) values (?, ?)
+          on conflict(key) do update set value = excluded.value`,
+      });
+    }
+    if (writes.length > 0) {
+      await client.batch(writes, "write");
+    }
+    return { complete: finishesSeed, processed: batch.length, restaledTracks: 0 };
+  }
+
+  const liveSet = new Set(liveQualifiedArtistIds);
+  const added = liveQualifiedArtistIds.filter((id) => !storedSet.has(id));
+  const removed = storedIds.filter((id) => !liveSet.has(id));
+  if (added.length === 0 && removed.length === 0) {
+    return { complete: true, processed: 0, restaledTracks: 0 };
+  }
+
+  const addedBatch = added.slice(0, QUALIFIED_ARTIST_DIFF_LIMIT);
+  const remainingBudget = QUALIFIED_ARTIST_DIFF_LIMIT - addedBatch.length;
+  const removedBatch = removed.slice(0, remainingBudget);
+  const changedBatch = [...addedBatch, ...removedBatch];
+  const affectedTrackIds = await readAffectedUnembeddedTrackIds(client, changedBatch);
+
+  const writes: DueWorkStatement[] = [];
+  if (addedBatch.length > 0) {
+    const placeholders = addedBatch.map(() => "(?)").join(", ");
+    writes.push({
+      args: addedBatch,
+      sql: `insert into catalogue_rank_qualified_artists (artist_id)
+        values ${placeholders}
+        on conflict(artist_id) do nothing`,
+    });
+  }
+  if (removedBatch.length > 0) {
+    const placeholders = removedBatch.map(() => "?").join(", ");
+    writes.push({
+      args: removedBatch,
+      sql: `delete from catalogue_rank_qualified_artists where artist_id in (${placeholders})`,
+    });
+  }
+  writes.push(...restaleCatalogueRankStatements(affectedTrackIds));
+  for (let offset = 0; offset < affectedTrackIds.length; offset += MAX_DUE_WORK_CHUNK_SIZE) {
+    const chunk = affectedTrackIds.slice(offset, offset + MAX_DUE_WORK_CHUNK_SIZE);
+    writes.push(
+      ...markDueWorkSourceMaintenanceStatements(
+        chunk.map((trackId) => ({ subjectId: trackId, subjectType: "track" as const })),
+        {
+          markerVersion: `${marker.sourceVersion}:qualified:${offset}`,
+          producer: "catalogue-rank-qualified-artists",
+        },
+      ),
+    );
+  }
+  await client.batch(writes, "write");
+
+  const complete = added.length + removed.length <= changedBatch.length;
+  return {
+    complete,
+    processed: changedBatch.length,
+    restaledTracks: affectedTrackIds.length,
+  };
+}
+
 async function advanceCatalogueRankRebuild(
   client: DueWorkClient,
   marker: DueWorkRow<typeof DUE_WORK_SOURCE_REPAIR_KIND>,
   corpusCheck: CatalogueRankCorpusCheck | undefined,
   limit: number,
-): Promise<{ complete: boolean; scanned: number }> {
+): Promise<{ complete: boolean; restaledTracks: number; scanned: number }> {
   const definition = DUE_WORK_BACKFILLS.find(
     (candidate) => candidate.workKind === "catalogue-rank",
   );
@@ -333,7 +462,19 @@ async function advanceCatalogueRankRebuild(
         on conflict(key) do update set value = excluded.value`,
     });
   }
-  const liveCorpus = markerChecked ? undefined : await refreshCatalogueRankCorpus(client);
+  const rankState = markerChecked ? undefined : await refreshCatalogueRankState(client);
+  const qualified =
+    rankState === undefined
+      ? { complete: true, processed: 0, restaledTracks: 0 }
+      : await reconcileCatalogueRankQualifiedArtists(client, rankState.qualifiedArtistIds, marker);
+  if (!qualified.complete) {
+    return {
+      complete: false,
+      restaledTracks: qualified.restaledTracks,
+      scanned: qualified.processed,
+    };
+  }
+  const liveCorpus = rankState?.corpus;
   const newGeneration = liveCorpus !== undefined && checkpoint?.generation !== liveCorpus;
   const generation = newGeneration ? liveCorpus : checkpoint?.generation;
   if (generation === undefined) {
@@ -371,7 +512,11 @@ async function advanceCatalogueRankRebuild(
         on conflict(key) do update set value = excluded.value`,
     });
   }
-  return { complete: result.complete && markerCleared, scanned: result.scanned };
+  return {
+    complete: result.complete && markerCleared,
+    restaledTracks: qualified.restaledTracks,
+    scanned: result.scanned,
+  };
 }
 
 async function readCatalogueRankMarker(client: DueWorkClient): Promise<
@@ -428,7 +573,12 @@ async function advanceCatalogueRankSourceMarker(
   client: DueWorkClient,
   limit: number,
 ): Promise<
-  | { complete: boolean; marker: DueWorkRow<typeof DUE_WORK_SOURCE_REPAIR_KIND>; scanned: number }
+  | {
+      complete: boolean;
+      marker: DueWorkRow<typeof DUE_WORK_SOURCE_REPAIR_KIND>;
+      restaledTracks: number;
+      scanned: number;
+    }
   | undefined
 > {
   const rank = await readCatalogueRankMarker(client);
@@ -482,7 +632,7 @@ export async function fanOutDueWorkSourceRepairs(
     cursor: page.items.at(-1)?.subjectId ?? rankMarker?.subjectId ?? null,
     deferred,
     expanded,
-    hasMore: page.hasMore || deferred > 0,
+    hasMore: page.hasMore || deferred > 0 || (rankResult?.restaledTracks ?? 0) > 0,
     rankRebuildScanned: rankResult?.scanned ?? 0,
     repaired: expanded,
     scanned: page.items.length + (rankMarker === undefined ? 0 : 1),
@@ -615,6 +765,12 @@ export async function drainDueWorkBeforeRead(
     workKind === "catalogue-rank"
       ? await timed(() => advanceCatalogueRankSourceMarker(client, RANK_REBUILD_LIMIT))
       : undefined;
+  if (rank !== undefined && rank.restaledTracks > 0) {
+    source = await drainSourcePage();
+    while (!repairConverged(source) && mayStart(drain.sourcePages, budget.sourcePages)) {
+      source = await drainSourcePage();
+    }
+  }
   const sourceConverged = repairConverged(source) && (rank === undefined || rank.complete);
 
   let physical = await drainPhysicalChunk();

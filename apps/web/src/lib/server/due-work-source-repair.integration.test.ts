@@ -876,7 +876,7 @@ describe("transactionally coupled due-work source repair", () => {
       ).rows[0],
     ).toMatchObject({ scanned_count: 500 });
 
-    expect(batchCalls + executeCalls).toBe(29);
+    expect(batchCalls + executeCalls).toBe(31);
 
     const projectedRowsPerMarker = 16;
     expect({
@@ -886,8 +886,8 @@ describe("transactionally coupled due-work source repair", () => {
       maximumReadRows,
       maximumStatementArgs,
     }).toEqual({
-      batchCalls: 4,
-      executeCalls: 25,
+      batchCalls: 5,
+      executeCalls: 26,
       maximumBatchStatements: 501,
       maximumReadRows: 500,
       maximumStatementArgs: SOURCE_REPAIR_LIMIT * projectedRowsPerMarker * 12,
@@ -1928,5 +1928,120 @@ describe("transactionally coupled due-work source repair", () => {
     });
     expect(second).toMatchObject({ complete: true, processed: 1, status: undefined });
     expect((await listReadyDueWork(db, "artist-edges")).items).toHaveLength(1);
+  });
+
+  it("reconciles qualified-artist crossings by diffing without triggering a full catalogue-rank rebuild", async () => {
+    await db.execute({
+      args: ["lbl-en", "Enabled", "enabled", "enabled"],
+      sql: `insert into labels (id, name, slug, seed_state, created_at, updated_at)
+        values (?, ?, ?, ?, '2026-08-26T00:00:00.000Z', '2026-08-26T00:00:00.000Z')`,
+    });
+    await db.execute({
+      args: ["art-q", "Artist Q", "artist-q"],
+      sql: `insert into artists (id, name, slug, created_at, updated_at)
+        values (?, ?, ?, '2026-08-26T00:00:00.000Z', '2026-08-26T00:00:00.000Z')`,
+    });
+
+    for (const trackId of [
+      "q-en-0",
+      "q-en-1",
+      "q-other-unembedded",
+      "q-other-embedded",
+      "q-bystander",
+    ]) {
+      await seedCatalogueTrack(db, { trackId });
+    }
+    await db.batch(
+      [
+        {
+          args: ["lbl-en", "q-en-0", "q-en-1"],
+          sql: `update tracks set label_id = ? where track_id in (?, ?)`,
+        },
+        {
+          args: ["q-other-embedded"],
+          sql: `update tracks set has_embedding = 1 where track_id = ?`,
+        },
+        {
+          args: [
+            "q-en-0",
+            "art-q",
+            "q-en-1",
+            "art-q",
+            "q-other-unembedded",
+            "art-q",
+            "q-other-embedded",
+            "art-q",
+          ],
+          sql: `insert into track_artists (track_id, artist_id, position)
+            values (?, ?, 0), (?, ?, 0), (?, ?, 0), (?, ?, 0)`,
+        },
+      ],
+      "write",
+    );
+
+    await db.execute(
+      markDueWorkSourceRepairsStatement(
+        [{ subjectId: DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID, subjectType: "track" }],
+        { markerVersion: "initial-rank-corpus", producer: "publish-track" },
+      ),
+    );
+    await fanOutDueWorkSourceRepairs(db, { limit: 100 });
+    await fanOutDueWorkSourceRepairs(db, { limit: 100 });
+
+    const corpusRow = await db.execute({
+      args: [CATALOGUE_RANK_STATE_KEY],
+      sql: `select value from settings where key = ? limit 1`,
+    });
+    const rawCorpusState = corpusRow.rows[0]?.value;
+    if (typeof rawCorpusState !== "string") {
+      throw new Error("catalogue_rank_state_cache was not populated");
+    }
+    const corpus = (JSON.parse(rawCorpusState) as { corpus: string }).corpus;
+    await db.batch(
+      [
+        {
+          args: [catalogueRankCorpusForTrack(corpus, false)],
+          sql: `update tracks set catalogue_rank_corpus = ? where has_embedding = 0`,
+        },
+        {
+          args: [catalogueRankCorpusForTrack(corpus, true)],
+          sql: `update tracks set catalogue_rank_corpus = ? where has_embedding = 1`,
+        },
+        {
+          args: ["catalogue-rank"],
+          sql: `delete from due_work where work_kind = ?`,
+        },
+      ],
+      "write",
+    );
+
+    await seedCatalogueTrack(db, { trackId: "q-en-2" });
+    await db.batch(
+      [
+        { args: ["lbl-en", "q-en-2"], sql: `update tracks set label_id = ? where track_id = ?` },
+        {
+          args: ["q-en-2", "art-q"],
+          sql: `insert into track_artists (track_id, artist_id, position) values (?, ?, 0)`,
+        },
+        markDueWorkSourceRepairsStatement(
+          [{ subjectId: DUE_WORK_CATALOGUE_RANK_REPAIR_SUBJECT_ID, subjectType: "track" }],
+          { markerVersion: "qualified-crossing-v1", producer: "artist-credit-edges" },
+        ),
+      ],
+      "write",
+    );
+
+    const first = await fanOutDueWorkSourceRepairs(db, { limit: 100 });
+    expect(first.rankRebuildScanned).toBe(0);
+    expect(first.hasMore).toBe(true);
+
+    const second = await fanOutDueWorkSourceRepairs(db, { limit: 100 });
+    expect(second.rankRebuildScanned).toBe(0);
+    expect(second.hasMore).toBe(false);
+
+    const ready = (await listReadyDueWork(db, "catalogue-rank")).items
+      .map((row) => row.subjectId)
+      .sort();
+    expect(ready).toEqual(["q-en-0", "q-en-1", "q-en-2", "q-other-unembedded"]);
   });
 });

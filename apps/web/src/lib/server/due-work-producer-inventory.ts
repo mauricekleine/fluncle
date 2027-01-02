@@ -190,6 +190,11 @@ export const DUE_WORK_PRODUCER_INVENTORY = [
   { file: "crawl.ts", producers: ["crawl-track-mint"], subjects: ["track"] },
   { file: "demand.ts", producers: ["demand-score-rewrite"], subjects: ["track"] },
   {
+    file: "due-work-source-repair.ts",
+    producers: ["catalogue-rank-qualified-artists"],
+    subjects: ["track"],
+  },
+  {
     file: "hub-counts.ts",
     producers: ["hub-entity-relink"],
     subjects: ["album", "label", "track"],
