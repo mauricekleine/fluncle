@@ -1,13 +1,25 @@
 ---
 title: The rave terminal
-description: The archive over SSH. No install, no account, just a resolver and a terminal.
+description: Browse Fluncle's archive over SSH with a recent SSH client. No account needed.
 ---
 
-The rave terminal is the archive over SSH. No install, no account, no client to download. If you have `ssh`, you're already holding everything you need.
+The rave terminal is the archive over SSH. No account, no Fluncle client to download.
 
 ```bash
 ssh rave.fluncle.com
 ```
+
+## Which SSH client to use
+
+Bring OpenSSH 9.9 or newer with `mlkem768x25519-sha256` enabled. Another SSH client is fine too, as long as it offers the same key exchange. Don't count on `sntrup761` or classical key exchange alone to get you in.
+
+Check your OpenSSH first.
+
+```bash
+ssh -G rave.fluncle.com | grep '^kexalgorithms .*mlkem768x25519-sha256'
+```
+
+If a line comes back, you're set. If nothing does, update OpenSSH or check `KexAlgorithms` in your SSH config.
 
 ## What's in there
 
