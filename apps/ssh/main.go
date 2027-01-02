@@ -32,6 +32,7 @@ import (
 	"charm.land/wish/v2/logging"
 	"github.com/mdp/qrterminal/v3"
 	"github.com/oschwald/maxminddb-golang/v2"
+	gossh "golang.org/x/crypto/ssh"
 	"rsc.io/qr"
 )
 
@@ -71,12 +72,13 @@ type config struct {
 }
 
 type app struct {
-	cfg        config
-	nextID     atomic.Int64
-	client     *http.Client
-	geoIP      *maxminddb.Reader
-	raversMu   sync.RWMutex
-	raverCodes map[int64]string
+	cfg         config
+	nextID      atomic.Int64
+	kexRefusals atomic.Uint64
+	client      *http.Client
+	geoIP       *maxminddb.Reader
+	raversMu    sync.RWMutex
+	raverCodes  map[int64]string
 }
 
 func main() {
@@ -101,19 +103,7 @@ func main() {
 		raverCodes: make(map[int64]string),
 	}
 
-	server, err := wish.NewServer(
-		wish.WithAddress(net.JoinHostPort(cfg.host, cfg.port)),
-		wish.WithHostKeyPath(hostKeyPath(cfg.dataDir)),
-		wish.WithIdleTimeout(sessionIdleTimeout),
-		wish.WithMaxTimeout(sessionMaxTimeout),
-		wish.WithMiddleware(
-			logging.Middleware(),
-			activeterm.Middleware(),
-			bubbletea.Middleware(app.teaHandler),
-			app.sessionCountMiddleware,
-			app.routeCommandMiddleware,
-		),
-	)
+	server, err := app.newSSHServer()
 	if err != nil {
 		fatal("could not create SSH server", err)
 	}
@@ -129,10 +119,58 @@ func main() {
 		}
 	}()
 
-	<-done
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = server.Shutdown(ctx)
+	reports := time.NewTicker(time.Minute)
+	defer reports.Stop()
+	for {
+		select {
+		case <-reports.C:
+			app.reportKEXRefusals(os.Stderr)
+		case <-done:
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = server.Shutdown(ctx)
+			app.reportKEXRefusals(os.Stderr)
+			return
+		}
+	}
+}
+
+func (a *app) reportKEXRefusals(out io.Writer) {
+	if count := a.kexRefusals.Swap(0); count > 0 {
+		fmt.Fprintf(out, "fluncle-ssh kex_mismatches=%d\n", count)
+	}
+}
+
+func (a *app) newSSHServer() (*ssh.Server, error) {
+	cfg := a.cfg
+	server, err := wish.NewServer(
+		wish.WithAddress(net.JoinHostPort(cfg.host, cfg.port)),
+		wish.WithHostKeyPath(hostKeyPath(cfg.dataDir)),
+		wish.WithIdleTimeout(sessionIdleTimeout),
+		wish.WithMaxTimeout(sessionMaxTimeout),
+		wish.WithMiddleware(
+			logging.Middleware(),
+			activeterm.Middleware(),
+			bubbletea.Middleware(a.teaHandler),
+			a.sessionCountMiddleware,
+			a.routeCommandMiddleware,
+		),
+	)
+	if err != nil {
+		return nil, err
+	}
+	server.ConnectionFailedCallback = func(_ net.Conn, err error) {
+		var mismatch *gossh.AlgorithmNegotiationError
+		if errors.As(err, &mismatch) && mismatch.What == "key exchange" {
+			a.kexRefusals.Add(1)
+		}
+	}
+	server.ServerConfigCallback = func(ssh.Context) *gossh.ServerConfig {
+		return &gossh.ServerConfig{
+			Config: gossh.Config{KeyExchanges: []string{gossh.KeyExchangeMLKEM768X25519}},
+		}
+	}
+	return server, nil
 }
 
 func loadConfig() config {
