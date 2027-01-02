@@ -434,6 +434,20 @@ describe("a child sitemap", () => {
     expect(xml).not.toContain("<video:video>");
   });
 
+  it("links track images to the versioned master without sending crawlers through the thumbnail Worker", () => {
+    const imageLoc = "https://www.fluncle.com/artwork/640/albums/wormhole.jpg?v=1782950400000";
+    const xml = buildSitemapShardXml(
+      "tracks",
+      1,
+      bags({ tracks: [{ imageLoc, trackId: "track-1" }] }),
+    );
+
+    expect(xml).toContain(
+      "<image:loc>https://found.fluncle.com/albums/wormhole.jpg?v=1782950400000</image:loc>",
+    );
+    expect(xml).not.toContain("/artwork/");
+  });
+
   it("lists every track shard and answers an empty one with an empty urlset", () => {
     expect(indexXml(EMPTY_SITEMAP_BAGS).match(/\/sitemap\/tracks-\d+\.xml/g)).toEqual(
       Array.from({ length: SITEMAP_TRACK_SHARDS }, (_unused, index) =>

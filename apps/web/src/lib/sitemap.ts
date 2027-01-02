@@ -1,4 +1,5 @@
 import { siteUrl } from "./fluncle-links";
+import { imageTransformSource } from "./image-transform-fallback";
 
 export const SITEMAP_MAX_URLS = 45_000;
 
@@ -166,7 +167,8 @@ function videoTag(video: SitemapVideo): string {
 }
 
 function imageTag(imageLoc: string): string {
-  return `\n    <image:image>\n      <image:loc>${xmlEscape(imageLoc)}</image:loc>\n    </image:image>`;
+  const source = imageTransformSource(imageLoc) ?? imageLoc;
+  return `\n    <image:image>\n      <image:loc>${xmlEscape(source)}</image:loc>\n    </image:image>`;
 }
 
 function findingEntry(page: SitemapLogPage): string {
