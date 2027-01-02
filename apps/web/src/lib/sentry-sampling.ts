@@ -1,8 +1,8 @@
 export const TRACE_RATE_NONE = 0;
 export const TRACE_RATE_ALWAYS = 1;
-export const TRACE_RATE_BASELINE = 0.2;
+export const TRACE_RATE_BASELINE = 0.05;
 export const ADMIN_TRACE_RATE = 0.01;
-export const BROWSER_TRACE_RATE = 0.5;
+export const BROWSER_TRACE_RATE = 0.1;
 
 export function sentryEnvironmentForHost(hostname: string): "production" | "local" | "preview" {
   let host = hostname.trim().toLowerCase();

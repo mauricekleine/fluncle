@@ -19,8 +19,8 @@ describe("browser tracing", () => {
     );
   });
   it.each([
-    ["www.fluncle.com", HUMAN_UA, 0.5],
-    ["mirror.onion", HUMAN_UA, 0.5],
+    ["www.fluncle.com", HUMAN_UA, 0.1],
+    ["mirror.onion", HUMAN_UA, 0.1],
     ["127.0.0.1", HUMAN_UA, 0],
     ["app.workers.dev", HUMAN_UA, 0],
     ["www.fluncle.com", "HeadlessChrome/130", 0],
