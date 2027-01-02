@@ -165,6 +165,66 @@ describe("validateBoxStateManifest", () => {
 });
 
 describe("scanSecretTemplate", () => {
+  const sweep = "fluncle-secrets.env.tpl";
+  const collector = [100, 64, 0, 1].join(".");
+  const telemetry = [
+    "CLAUDE_CODE_ENABLE_TELEMETRY=1",
+    "OTEL_METRICS_EXPORTER=otlp",
+    "OTEL_LOGS_EXPORTER=otlp",
+    "OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf",
+    `OTEL_EXPORTER_OTLP_ENDPOINT=http://${collector}:4318`,
+    "OTEL_RESOURCE_ATTRIBUTES=host.name=example,agent.profile=sample",
+    "OTEL_METRIC_EXPORT_INTERVAL=10000",
+  ];
+
+  test("accepts typed sweep telemetry without counting it as vault references", () => {
+    const text = [...telemetry, "API_KEY=op://<vault>/<item>/credential"].join("\n");
+    const scan = scanSecretTemplate(text, sweep);
+    expect(scan.literalKeys).toEqual([]);
+    expect(scan.refKeys).toEqual(["API_KEY"]);
+    expect(scanSecretTemplate(text, "hermes.env.tpl").literalKeys).toHaveLength(7);
+    expect(scanSecretTemplate(text).literalKeys).toHaveLength(7);
+  });
+
+  test("limits collector origins to RFC 6598 and valid ports", () => {
+    for (const [second, accepted] of [
+      [63, false],
+      [64, true],
+      [127, true],
+      [128, false],
+    ] as const) {
+      const host = [100, second, 0, 1].join(".");
+      const text = `export OTEL_EXPORTER_OTLP_ENDPOINT="http://${host}:65535"`;
+      expect(scanSecretTemplate(text, sweep).literalKeys).toHaveLength(accepted ? 0 : 1);
+    }
+  });
+
+  test("rejects unexpected settings, credentials and malformed telemetry without printing values", () => {
+    for (const assignment of [
+      "OTEL_EXPORTER_OTLP_HEADERS=token",
+      "OTEL_LOGS_EXPORTER=untrusted",
+      'OTEL_METRICS_EXPORTER="otlp',
+      "OTEL_EXPORTER_OTLP_PROTOCOL=grpc",
+      "OTEL_METRIC_EXPORT_INTERVAL=-1",
+      "CLAUDE_CODE_ENABLE_TELEMETRY=token",
+      "OTEL_RESOURCE_ATTRIBUTES=host.name=example,agent.profile=sample,token=secret",
+      "OTEL_EXPORTER_OTLP_ENDPOINT=http://example.invalid:4318",
+      ...[
+        `user@${collector}:4318`,
+        `${collector}:0`,
+        `${collector}:65536`,
+        `${collector}:4318?token=secret`,
+        `${collector}:4318/path`,
+        `${collector}:4318#secret`,
+        `${collector}:4318;echo secret`,
+      ].map((host) => `OTEL_EXPORTER_OTLP_ENDPOINT=http://${host}`),
+    ]) {
+      const scan = scanSecretTemplate(assignment, sweep);
+      expect(scan.literalKeys).toEqual([assignment.slice(0, assignment.indexOf("="))]);
+      expect(JSON.stringify(scan)).not.toContain("secret");
+    }
+  });
+
   test("separates op:// references from literals and never returns a literal value", () => {
     const scan = scanSecretTemplate(
       [
