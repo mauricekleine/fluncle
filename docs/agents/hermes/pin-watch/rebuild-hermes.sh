@@ -47,9 +47,17 @@ CONTAINER_SECURITY_ARGS=(
 
 MODE="--if-stale"
 case "${1:-}" in
+'' | --if-stale) ;;
 --force) MODE="--force" ;;
 --dry-run) MODE="--dry-run" ;;
 --fingerprint) MODE="--fingerprint" ;;
+--build-restore)
+	MODE="--build-restore"
+	REPO_DIR="$PWD"
+	;;
+*)
+	printf '[pin-watch] FATAL: unknown mode %s\n' "$1" >&2; exit 1
+	;;
 esac
 case "${PINWATCH_FORCE_IMMEDIATE:-0}" in
 0) ;;
@@ -294,42 +302,65 @@ derive_baked_paths() {
 }
 
 validate_baked_paths() {
-	local p matched
-	[ "${#BAKED_PATHS[@]}" -gt 0 ] || return 1
+	local p
+	[ "${#BAKED_PATHS[@]}" -gt 1 ] || return 1
 	for p in "${BAKED_PATHS[@]}"; do
-		case "$p" in '' | -* | /* | *'$'* | *'"'* | *"'"* | *'['*) return 1 ;; esac
-		matched="$(git -C "$REPO_DIR" ls-tree -r HEAD -- "$p")"
-		[ -n "$matched" ] || return 1
+		case "$p" in '' | -* | /* | ../* | */../* | */.. | .. | *'$'* | *'"'* | *"'"* | *'['*) return 1 ;; esac
+		[ -e "$REPO_DIR/$p" ] || return 1
 	done
 }
 
 resolve_baked_paths() {
-
-	local line
+	local line sources
+	[ -f "$REPO_DIR/$DOCKERFILE" ] || die "missing $DOCKERFILE in the build context"
+	sources="$(derive_baked_paths)"
 	BAKED_PATHS=()
 	while IFS= read -r line; do
 		[ -n "$line" ] && BAKED_PATHS+=("$line")
-	done < <(derive_baked_paths)
+	done <<<"$sources"
 	BAKED_PATHS+=("$DOCKERFILE")
 	if validate_baked_paths; then
 		log "baked paths (derived from the $DOCKERFILE COPY set): ${BAKED_PATHS[*]}"
-		return 0
+	else
+		BAKED_PATHS=()
+		for line in "${BAKED_PATHS_FALLBACK[@]}"; do
+			if [ -e "$REPO_DIR/$line" ]; then BAKED_PATHS+=("$line"); fi
+		done
+		log "WARNING: could not derive the baked paths from $DOCKERFILE — using the coarse fallback: ${BAKED_PATHS[*]}"
+		if [ "$MODE" != "--fingerprint" ] && [ "$MODE" != "--build-restore" ]; then
+			alert "⚠️ pin-watch: could not parse the COPY set in $DOCKERFILE — fingerprinting the coarse fallback paths instead. The box still rebuilds (it over-triggers), but the parser needs a look."
+		fi
 	fi
-	BAKED_PATHS=("${BAKED_PATHS_FALLBACK[@]}")
-	log "WARNING: could not derive the baked paths from $DOCKERFILE — using the coarse fallback: ${BAKED_PATHS[*]}"
-	alert "⚠️ pin-watch: could not parse the COPY set in $DOCKERFILE — fingerprinting the coarse fallback paths instead. The box still rebuilds (it over-triggers), but the parser needs a look."
+	for line in .dockerignore "$DOCKERFILE.dockerignore"; do
+		if [ -f "$REPO_DIR/$line" ]; then BAKED_PATHS+=("$line"); fi
+	done
 }
 
-baked_fingerprint() {
-	git -C "$REPO_DIR" ls-tree -r HEAD -- "${BAKED_PATHS[@]}" | LC_ALL=C sort | sha256sum | cut -d' ' -f1
-}
+baked_fingerprint() (
+	set -e
+	local scratch tree
+	scratch="$(mktemp -d)"
+	trap 'rm -rf -- "$scratch"' EXIT
+	local -a snapshot=(env -i PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 git -C "$REPO_DIR" --git-dir="$scratch" --work-tree=. --literal-pathspecs)
+	"${snapshot[@]}" init -q --template=
+	"${snapshot[@]}" add -f -- "${BAKED_PATHS[@]}"
+	tree="$("${snapshot[@]}" write-tree)"
+	"${snapshot[@]}" ls-tree -r "$tree" | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+)
 
-if [ "$MODE" = "--fingerprint" ]; then
-	command -v git >/dev/null || die "git not found"
-	[ -d "$REPO_DIR/.git" ] || die "no git checkout at $REPO_DIR (set PINWATCH_REPO_DIR)"
+prepare_fingerprint() {
 	resolve_baked_paths
+	WANT_FP="$(baked_fingerprint)"
+	[[ "$WANT_FP" =~ ^[0-9a-f]{64}$ ]] || die "invalid baked fingerprint"
+}
+
+if [ "$MODE" = "--fingerprint" ] || [ "$MODE" = "--build-restore" ]; then
+	prepare_fingerprint
 	printf 'paths: %s\n' "${BAKED_PATHS[*]}"
-	printf 'fingerprint: %s\n' "$(baked_fingerprint)"
+	printf 'fingerprint: %s\n' "$WANT_FP"
+	if [ "$MODE" = "--build-restore" ]; then
+		docker build --build-arg FLUNCLE_BAKED_FP="$WANT_FP" -f "$REPO_DIR/$DOCKERFILE" -t "$IMAGE_REPO:restore" "$REPO_DIR"
+	fi
 	exit 0
 fi
 
@@ -610,8 +641,7 @@ HAVE_FLUNCLE="$(docker exec "$CONTAINER" fluncle version 2>/dev/null | grep -oE 
 HAVE_CLAUDE="$(docker exec "$CONTAINER" claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
 log "fluncle: have=$HAVE_FLUNCLE want=$WANT_FLUNCLE | claude-code: have=$HAVE_CLAUDE want=$WANT_CLAUDE"
 
-resolve_baked_paths
-WANT_FP="$(baked_fingerprint)"
+prepare_fingerprint
 HAVE_FP="$(docker exec "$CONTAINER" cat /opt/.hermes-baked-fp 2>/dev/null | tr -d '[:space:]' || true)"
 log "baked-fp: have=${HAVE_FP:-<none>} want=$WANT_FP"
 

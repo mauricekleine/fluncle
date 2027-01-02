@@ -57,7 +57,7 @@ Do not rebuild a box that is merely unreachable — a re-provision throws away a
 
 **6. Install the host units and render current secrets.** From a Fluncle checkout on the guest, run `sudo bash docs/agents/hermes/install-host-timers.sh`. The [installer](../../../docs/agents/hermes/install-host-timers.sh) runs secrets sync first and enables the timers. The [sync](../../../docs/agents/hermes/secrets/fluncle-secrets-sync.sh) writes both env files on the host without a running container, replacing any archived sweep credentials with current values. Check the first sync's journal and confirm both rendered env files exist with mode `0600`. If Search Console is configured, also confirm the sync produced `.fluncle-gsc.json`.
 
-**7. Build and launch Hermes.** Use `docs/ops-runbook.md` → **Fresh Hermes container** in the companion for the copyable build and launch from the Fluncle repo root. The host mount must be owned by uid/gid 10000. [Pin-watch](../../../docs/agents/hermes/pin-watch/README.md) resumes self-deploy after the first launch, when it can read the running container's configuration.
+**7. Build and launch Hermes.** From the prepared Fluncle repo root, run `bash docs/agents/hermes/pin-watch/rebuild-hermes.sh --build-restore` to build `fluncle-hermes:restore` with its input fingerprint. Follow **Fresh Hermes container** in the companion’s `docs/ops-runbook.md` to launch that image. The host mount must be owned by uid/gid 10000. [Pin-watch](../../../docs/agents/hermes/pin-watch/README.md) resumes self-deploy after the first launch, when it can read the running container's configuration.
 
 **8. Verify the rebuild.** Run the checks below.
 

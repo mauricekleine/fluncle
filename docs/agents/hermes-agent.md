@@ -64,9 +64,10 @@ Keep the heavy MuQ and yt-dlp layers ahead of frequently updated CLI pins so a p
 
 Before upgrading an older installation, stop and disable the retired `fluncle-render.timer` and confirm its service is idle. Preserve existing masks through upgrades and rollback. Installing the current timers leaves legacy unit files in place. Pin-watch leaves that timer stopped after a rebuild. Manual rendering remains available.
 
+For a fresh launch, run the [pin-watch restore build](./hermes/pin-watch/README.md#fresh-restore) from the prepared repository root. It stamps the same inputs that the timer checks.
+
 ```bash
-# on the devbox, from the REPO ROOT (the skill COPY needs .agents/skills/ in context)
-docker build -f docs/agents/hermes/Dockerfile -t fluncle-hermes:v2026.7.7.2 .
+bash docs/agents/hermes/pin-watch/rebuild-hermes.sh --build-restore
 ```
 
 ## Changing what the agent may do
@@ -95,7 +96,7 @@ docker run -d --name hermes --restart unless-stopped \
   --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 \
   -v ~/.hermes:/opt/data \
   --env-file <secret-env-file> \
-  fluncle-hermes:v2026.7.7.2
+  fluncle-hermes:restore
 ```
 
 - **The resource ceiling is `--cpus=3 --memory=6g`, and `--memory-swap` always equals `--memory`** (the host has no swap, so they must match or the cgroup gets unbounded swap it cannot use). A tighter cap throttles CPU periods and OOM-kills sweeps while the host sits idle. The same ceiling is the default in [`pin-watch/rebuild-hermes.sh`](./hermes/pin-watch/rebuild-hermes.sh) (`PINWATCH_CPUS` / `PINWATCH_MEMORY_GIB`), which is the only other place a live container is created (its run line also passes `gateway run`, which the current image ignores and an older rollback image needs) — and a rebake keeps a HIGHER live ceiling if the operator raised one by hand with `docker update`, so a manual raise is never undone. Change both together.
