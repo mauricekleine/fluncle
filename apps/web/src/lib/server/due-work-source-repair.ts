@@ -316,8 +316,7 @@ async function readAffectedUnembeddedTrackIds(
       join tracks t on t.track_id = ta.track_id
       where ta.artist_id in (${placeholders})
         and t.has_embedding = 0
-        and t.is_catalogue = 1
-        and t.dismissed_at is null`,
+        and t.is_catalogue = 1`,
   });
   return result.rows.flatMap((row) => (typeof row.track_id === "string" ? [row.track_id] : []));
 }

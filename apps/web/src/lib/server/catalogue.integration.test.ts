@@ -2601,6 +2601,102 @@ describe("the staleness fingerprint — v5 targeted re-staling", () => {
     expect((await rankingOf("cat-a-other")).capture_priority).toBe(-3);
     expect((await rankingOf("cat-b-other")).capture_priority).toBe(3);
   });
+
+  it("reconciles legacy 6-part pre-audio tracks when an artist loses qualification before the first snapshot seed", async () => {
+    const { rankCatalogue } = await import("./catalogue");
+    const { setCatalogueCapturePaused } = await import("./capture-budget");
+    const { updateLabelSeedState } = await import("./labels");
+    const { listTrackWork } = await import("./track-work");
+    const { qualifiedArtistsDigest } = await import("./catalogue-rank-state");
+
+    await setCatalogueCapturePaused(false);
+    await ruleLabel("lbl-legacy", "Legacy Imprint", "legacy-imprint", "enabled");
+    await seedArtistRow("art-legacy", "Legacy Artist", "legacy-artist");
+
+    for (const index of [0, 1, 2]) {
+      await seedCatalogue(`legacy-${index}`, {
+        artists: ["Legacy Artist"],
+        label: "Legacy Imprint",
+      });
+      await linkLabel(`legacy-${index}`, "lbl-legacy");
+      await edge(`legacy-${index}`, "art-legacy");
+    }
+
+    await seedCatalogue("cat-legacy-other", {
+      artists: ["Legacy Artist"],
+      label: "Major Label",
+    });
+    await edge("cat-legacy-other", "art-legacy");
+
+    const legacyCorpus = `v6:0:0:1:${qualifiedArtistsDigest(["art-legacy"])}:unembedded`;
+    await db.batch(
+      [
+        {
+          args: [legacyCorpus],
+          sql: `update tracks set capture_priority = 3, catalogue_rank_corpus = ?`,
+        },
+        { args: [], sql: `delete from catalogue_rank_qualified_artists` },
+        {
+          args: ["catalogue_rank_qualified_seeded_v1"],
+          sql: `delete from settings where key = ?`,
+        },
+      ],
+      "write",
+    );
+
+    await updateLabelSeedState("lbl-legacy", "undecided");
+
+    const summary = await rankCatalogue();
+    expect(summary.remaining).toBe(0);
+    expect((await rankingOf("cat-legacy-other")).capture_priority).toBe(-3);
+
+    const work = await listTrackWork({ kind: "capture", scope: "catalogue" });
+    expect(work.map((row) => row.trackId)).not.toContain("cat-legacy-other");
+  });
+
+  it("revokes capture authorization on a dismissed track whose artist lost qualification before restoration", async () => {
+    const { rankCatalogue, setTrackDismissed } = await import("./catalogue");
+    const { setCatalogueCapturePaused } = await import("./capture-budget");
+    const { updateLabelSeedState } = await import("./labels");
+    const { listTrackWork } = await import("./track-work");
+
+    await setCatalogueCapturePaused(false);
+    await ruleLabel("lbl-dism", "Dismiss Imprint", "dismiss-imprint", "enabled");
+    await seedArtistRow("art-dism", "Dismiss Artist", "dismiss-artist");
+
+    for (const index of [0, 1, 2]) {
+      await seedCatalogue(`dism-${index}`, {
+        artists: ["Dismiss Artist"],
+        label: "Dismiss Imprint",
+      });
+      await linkLabel(`dism-${index}`, "lbl-dism");
+      await edge(`dism-${index}`, "art-dism");
+    }
+
+    await seedCatalogue("cat-dism-other", {
+      artists: ["Dismiss Artist"],
+      label: "Major Label",
+    });
+    await edge("cat-dism-other", "art-dism");
+
+    await rankCatalogue();
+    expect((await rankingOf("cat-dism-other")).capture_priority).toBe(3);
+
+    await setTrackDismissed("cat-dism-other", true);
+    await updateLabelSeedState("lbl-dism", "undecided");
+    await rankCatalogue();
+
+    await setTrackDismissed("cat-dism-other", false);
+    const workBeforeRerank = await listTrackWork({ kind: "capture", scope: "catalogue" });
+    expect(workBeforeRerank.map((row) => row.trackId)).not.toContain("cat-dism-other");
+
+    const afterRestore = await rankCatalogue();
+    expect(afterRestore.prioritized).toBe(1);
+    expect((await rankingOf("cat-dism-other")).capture_priority).toBe(-3);
+
+    const workAfterRerank = await listTrackWork({ kind: "capture", scope: "catalogue" });
+    expect(workAfterRerank.map((row) => row.trackId)).not.toContain("cat-dism-other");
+  });
 });
 
 describe("the rank tick's repair markers — minted by real change", () => {

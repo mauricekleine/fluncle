@@ -2153,7 +2153,11 @@ export async function setTrackDismissed(trackId: string, dismissed: boolean): Pr
           : {
               args: [trackId],
               sql: `update tracks
-              set dismissed_at = null
+              set dismissed_at = null,
+                  capture_priority = case
+                    when catalogue_rank_corpus is null then null
+                    else capture_priority
+                  end
               where track_id = ?
                 and dismissed_at is not null
                 and not exists (select 1 from findings where findings.track_id = tracks.track_id)`,

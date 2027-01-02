@@ -205,7 +205,7 @@ describe("rankCorpus — the staleness fingerprint", () => {
     );
   });
 
-  it("normalizes legacy 6-part v6 rows to match 4-part v6 rows without deploy churn", () => {
+  it("normalizes legacy 6-part v6 embedded rows without churn while forcing legacy pre-audio rows to reconcile", () => {
     const current = rankCorpus(60, 60, "initial");
     const materialDigest = current.split(":")[3];
     const legacyEmbedded = `v6:60:60:42:${digest}:${materialDigest}`;
@@ -214,7 +214,7 @@ describe("rankCorpus — the staleness fingerprint", () => {
     expect(catalogueRankCorpusForTrack(legacyEmbedded, true)).toBe(
       catalogueRankCorpusForTrack(current, true),
     );
-    expect(catalogueRankCorpusForTrack(legacyUnembedded, false)).toBe(
+    expect(catalogueRankCorpusForTrack(legacyUnembedded, false)).not.toBe(
       catalogueRankCorpusForTrack(current, false),
     );
   });

@@ -26,23 +26,15 @@ export function catalogueRankCorpusForTrack(corpus: string, hasEmbedding: boolea
     return corpus;
   }
   const parts = corpus.split(":");
-  let findings: string;
-  let embeddedFindings: string;
-  let materialDigest: string;
   if (parts.length === 4) {
-    findings = parts[1] ?? "";
-    embeddedFindings = parts[2] ?? "";
-    materialDigest = parts[3] ?? "";
-  } else if (parts.length === 6) {
-    findings = parts[1] ?? "";
-    embeddedFindings = parts[2] ?? "";
-    materialDigest = parts[5] ?? "";
-  } else {
-    return corpus;
+    return hasEmbedding
+      ? corpus
+      : `${RANK_LOGIC_VERSION}:${parts[1] ?? ""}:${parts[2] ?? ""}:unembedded`;
   }
-  return hasEmbedding
-    ? `${RANK_LOGIC_VERSION}:${findings}:${embeddedFindings}:${materialDigest}`
-    : `${RANK_LOGIC_VERSION}:${findings}:${embeddedFindings}:unembedded`;
+  if (parts.length === 6 && hasEmbedding) {
+    return `${RANK_LOGIC_VERSION}:${parts[1] ?? ""}:${parts[2] ?? ""}:${parts[5] ?? ""}`;
+  }
+  return corpus;
 }
 
 export function catalogueRankMaterialRevisionForFindingStatement(
