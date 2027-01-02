@@ -320,7 +320,7 @@ ${tracks.join("\n")}
 - [Archive search API](${siteUrl}/api/v1/search/archive): search the archive by coordinate, artist, label, album, a bare word, or a plain-language question, as JSON. This searches the archive itself; the track search under Submit is a different endpoint
 - [Reach](${siteUrl}/reach): how far the findings have carried, platform by platform, and the crew aboard over time. The same numbers as JSON at ${siteUrl}/api/v1/reach/stats
 - [System status](${siteUrl}/status): the live health of Fluncle's services (web, database, storage, and the rest) and their recent events. Also at https://status.fluncle.com, and as JSON at ${siteUrl}/api/v1/status
-- [Identity](${siteUrl}/identity): look a recording up by ISRC, MusicBrainz recording id, or Log ID and get its identifiers and platform links, one page each at ${siteUrl}/identity/{key}. Every link says how Fluncle came to trust it and when he last checked, and every gap is named: he looked and found nothing, he will not look, or he hands out no such link. Same answer as JSON at ${siteUrl}/api/v1/tracks/-?isrc={isrc} or ?mbid={mbid}. Metered at 30 requests a minute and 1,000 a day per caller; free, no key
+- [Identity](${siteUrl}/identity): look a recording up by a Spotify or Deezer track link, an ISRC, a MusicBrainz recording id, or a Log ID and get its identifiers and platform links, one page each at ${siteUrl}/identity/{key}. Every link says how Fluncle came to trust it and when he last checked, and every gap is named: he looked and found nothing, he will not look, or he hands out no such link. Same answer as JSON at ${siteUrl}/api/v1/tracks/-?isrc={isrc}, ?mbid={mbid}, ?spotify={link}, or ?deezer={link} (URL-encode the link). Metered at 30 requests a minute and 1,000 a day per caller; free, no key
 - [Artists API](${siteUrl}/api/v1/artists): every artist Fluncle holds, A to Z, paginated, as JSON; /api/v1/artists/{slug} for one artist. Each resolves to a page at ${siteUrl}/artist/{slug}: that artist's findings plus their verified identity links (MusicGroup + sameAs)
 - [Labels API](${siteUrl}/api/v1/labels): every label Fluncle holds, A to Z, paginated, as JSON; /api/v1/labels/{slug} for one label's identity, imprint lineage, and counts. Each resolves to a page at ${siteUrl}/label/{slug}
 - [Albums API](${siteUrl}/api/v1/albums): every record Fluncle holds, A to Z, paginated, as JSON; /api/v1/albums/{slug} for one record's identity, cover, and counts. Each resolves to a page at ${siteUrl}/album/{slug}
@@ -403,6 +403,7 @@ ${omitted > 0 ? `\n_${omitted} older findings omitted here; page the rest at ${s
 - The artists: ${siteUrl}/artists
 - The labels: ${siteUrl}/labels
 - The albums: ${siteUrl}/albums
+- The tracks: ${siteUrl}/tracks
 - What just came out: ${siteUrl}/fresh
 - The mixtapes: ${siteUrl}/api/v1/mixtapes${galaxiesLive ? `\n- The sonic galaxies: ${siteUrl}/api/v1/galaxies` : ""}
 - The MCP server: ${siteUrl}/mcp

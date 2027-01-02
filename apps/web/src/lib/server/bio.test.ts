@@ -116,6 +116,53 @@ describe("gateBioText", () => {
   });
 });
 
+describe("gateBioText refuses a bio that reports its own gaps", () => {
+  const refused = [
+    "20 Below Zero EP is a drum & bass EP release. No confirmed artist, label, or release year attaches to it in the available record.",
+    "Blue EP turns up in listener rundowns of the genre, though its artist, label, and release year aren't confirmed here.",
+    "The gathered facts don't support a bio for this album. Writing anything beyond the title would require inventing facts.",
+    "Fix is a drum and bass record label. No further details are on record.",
+    "The Chrome EP is a drum & bass release. Beyond the title and genre, specific credits for this EP are not established.",
+    "Dark Industry is a drum and bass label. Little else about its founding, roster or base is publicly documented.",
+    "The Dark Defender is an album for which verified artist, label, and release details are not on record.",
+    "Relentless is a drum & bass album. Details beyond genre and name are thin.",
+  ];
+
+  it.each(refused)("refuses: %s", (bio) => {
+    expect(codeOf(() => gateBioText(bio, CALIBRE))).toBe("voice_gate");
+  });
+
+  const accepted = [
+    "Soulvent Records is an independent drum and bass label based in East London, established in 2013.",
+    "Flexout 2024 places established label residents Teej and Amoss alongside newer artists Samath and Vektah.",
+    "Kniteforce Again puts out limited 12-inch black vinyl. Its stated aim is to bring back the spirit of the rave era.",
+    "From the Vaults collects material the band had on hand but had not issued before.",
+    "Charge Recordings is a drum and bass label. The catalogue is available exclusively on Beatport.",
+    "One Nation Records gives its artists a platform rather than chasing an established roster.",
+  ];
+
+  it.each(accepted)("keeps: %s", (bio) => {
+    expect(gateBioText(bio, CALIBRE)).toBe(bio);
+  });
+
+  it("names the phrase without breaking the reason the sweep feeds back", () => {
+    const { violations } = acceptFinalDraftBio(
+      'Fate is an album. No release called "Fate", on any label, is confirmed.',
+      CALIBRE,
+    );
+
+    expect(violations).toHaveLength(1);
+    expect(violations[0]?.word).toBe("No release called Fate , on any label, is confirmed");
+  });
+
+  it("does not judge the entity's own name", () => {
+    const bio =
+      "Unconfirmed is a drum and bass producer from Bristol with a run of 12-inch releases.";
+
+    expect(gateBioText(bio, "Unconfirmed")).toBe(bio);
+  });
+});
+
 describe("maskEntityName (what the scanner is allowed to see)", () => {
   it("masks every case-insensitive occurrence of the full name", () => {
     expect(maskEntityName("Future Signal is future signal.", "Future Signal")).toBe("  is  .");
