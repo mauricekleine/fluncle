@@ -1,8 +1,8 @@
 import { r2PublicUrl } from "@fluncle/contracts/util";
-import { siteUrl } from "./fluncle-links";
 import { imageTransformSource } from "./image-transform-fallback";
 
 export const FOUND_BASE = "https://found.fluncle.com";
+const ARTWORK_BASE = "https://www.fluncle.com/artwork";
 
 export function mixtapeAudioUrl(logId: string): string {
   return `${FOUND_BASE}/${encodeURIComponent(logId)}/mixtape.m4a`;
@@ -158,7 +158,7 @@ export function albumCoverAtSize(url: string | undefined, size: CoverSize): stri
   if (path) {
     return size === "xl"
       ? `${FOUND_BASE}/${path}`
-      : `${siteUrl}/artwork/${OWNED_COVER_WIDTH[size]}/${path}`;
+      : `${ARTWORK_BASE}/${OWNED_COVER_WIDTH[size]}/${path}`;
   }
 
   const album = SPOTIFY_ALBUM_IMAGE_RE.exec(url);
