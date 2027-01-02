@@ -171,47 +171,51 @@ describe("rankCorpus — the staleness fingerprint", () => {
   const digest = qualifiedArtistsDigest(["a", "b"]);
 
   it("moves when a finding is logged, and when one is embedded", () => {
-    expect(rankCorpus(60, 60, 0, "d", "initial")).toMatch(/^v6:60:60:0:d:[0-9a-f]{16}$/);
+    expect(rankCorpus(60, 60, "initial")).toMatch(/^v6:60:60:[0-9a-f]{16}$/);
 
-    expect(rankCorpus(61, 60, 0, "d", "initial")).not.toBe(rankCorpus(60, 60, 0, "d", "initial"));
+    expect(rankCorpus(61, 60, "initial")).not.toBe(rankCorpus(60, 60, "initial"));
 
-    expect(rankCorpus(61, 61, 0, "d", "initial")).not.toBe(rankCorpus(61, 60, 0, "d", "initial"));
+    expect(rankCorpus(61, 61, "initial")).not.toBe(rankCorpus(61, 60, "initial"));
   });
 
-  it("moves when the QUALIFIED-ARTIST SET changes — the second-order authorization signal (v5)", () => {
-    expect(rankCorpus(60, 60, 42, "d", "initial")).not.toBe(rankCorpus(60, 60, 41, "d", "initial"));
-  });
-
-  it("moves on a same-size MEMBERSHIP SWAP — the batch-ruling money-bug hole the size alone left open", () => {
+  it("digests qualified artist membership order-stably and catches same-size swaps", () => {
     const swapped = qualifiedArtistsDigest(["a", "c"]);
     expect(swapped).not.toBe(digest);
-    expect(rankCorpus(60, 60, 2, swapped, "initial")).not.toBe(
-      rankCorpus(60, 60, 2, digest, "initial"),
-    );
+    expect(qualifiedArtistsDigest(["a", "b"])).toBe(digest);
   });
 
   it("catches a DELETED finding, because it is compared for INEQUALITY and not order", () => {
-    expect(rankCorpus(59, 59, 0, "d", "initial")).not.toBe(rankCorpus(60, 60, 0, "d", "initial"));
+    expect(rankCorpus(59, 59, "initial")).not.toBe(rankCorpus(60, 60, "initial"));
   });
 
   it("is a no-op fingerprint on an unchanged archive", () => {
-    expect(rankCorpus(60, 60, 42, digest, "initial")).toBe(
-      rankCorpus(60, 60, 42, digest, "initial"),
-    );
+    expect(rankCorpus(60, 60, "initial")).toBe(rankCorpus(60, 60, "initial"));
   });
 
   it("moves when finding vector content is replaced without changing corpus counts", () => {
-    expect(rankCorpus(60, 60, 42, digest, "track-update:a")).not.toBe(
-      rankCorpus(60, 60, 42, digest, "track-update:b"),
-    );
+    expect(rankCorpus(60, 60, "track-update:a")).not.toBe(rankCorpus(60, 60, "track-update:b"));
   });
 
   it("keeps pre-audio rows stable across finding-vector-only revisions", () => {
-    expect(catalogueRankCorpusForTrack(rankCorpus(60, 60, 42, digest, "a"), false)).toBe(
-      catalogueRankCorpusForTrack(rankCorpus(60, 60, 42, digest, "b"), false),
+    expect(catalogueRankCorpusForTrack(rankCorpus(60, 60, "a"), false)).toBe(
+      catalogueRankCorpusForTrack(rankCorpus(60, 60, "b"), false),
     );
-    expect(catalogueRankCorpusForTrack(rankCorpus(60, 60, 42, digest, "a"), true)).not.toBe(
-      catalogueRankCorpusForTrack(rankCorpus(60, 60, 42, digest, "b"), true),
+    expect(catalogueRankCorpusForTrack(rankCorpus(60, 60, "a"), true)).not.toBe(
+      catalogueRankCorpusForTrack(rankCorpus(60, 60, "b"), true),
+    );
+  });
+
+  it("normalizes legacy 6-part v6 embedded rows without churn while forcing legacy pre-audio rows to reconcile", () => {
+    const current = rankCorpus(60, 60, "initial");
+    const materialDigest = current.split(":")[3];
+    const legacyEmbedded = `v6:60:60:42:${digest}:${materialDigest}`;
+    const legacyUnembedded = `v6:60:60:42:${digest}:unembedded`;
+
+    expect(catalogueRankCorpusForTrack(legacyEmbedded, true)).toBe(
+      catalogueRankCorpusForTrack(current, true),
+    );
+    expect(catalogueRankCorpusForTrack(legacyUnembedded, false)).not.toBe(
+      catalogueRankCorpusForTrack(current, false),
     );
   });
 });

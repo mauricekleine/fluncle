@@ -99,6 +99,7 @@ export const PUBLIC_PROJECTION_PRODUCER_POLICIES = [
     "catalogue-flag-wrong-audio",
     "catalogue-force-capture",
     "catalogue-rank",
+    "catalogue-rank-qualified-artists",
     "catalogue-requeue-unmatched",
     "certify-spotify-error",
     "certify-spotify-missing",
