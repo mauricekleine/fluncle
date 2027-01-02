@@ -6,6 +6,6 @@ export const DOCS_PAGES: readonly { lastmod: string; path: string }[] = [
   { lastmod: "2026-08-02T05:55:13+02:00", path: "/docs/identity" },
   { lastmod: "2026-12-22T01:05:35+01:00", path: "/docs/log-id" },
   { lastmod: "2026-10-02T01:20:31+02:00", path: "/docs/mcp" },
-  { lastmod: "2026-12-22T01:05:35+01:00", path: "/docs/ssh" },
+  { lastmod: "2027-01-02T13:41:48+01:00", path: "/docs/ssh" },
   { lastmod: "2026-12-22T01:05:35+01:00", path: "/docs/tor" },
 ];
