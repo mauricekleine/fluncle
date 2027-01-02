@@ -20,8 +20,41 @@ export function gateBioText(text: unknown, entityName: string): string {
   return trimmed;
 }
 
+const BIO_GAP_PATTERNS: readonly RegExp[] = [
+  /\bgrounding rail\b|\bthe gathered (?:facts?|records?|materials?|sources?|snippets?)\b|\b(?:facts?|sources?|snippets?) gathered\b|\bweb snippets\b|\bthe (?:remaining )?snippets\b|\binvent(?:ing)? facts\b|\bwriting a bio\b|\ba bio for this\b|\bplaceholder\b/i,
+  /(?:\b(?:no|none|nothing|not|cannot|nor)\b|n['’]t\b)[^.!?]*\b(?:confirm(?:ed|s)?|verif(?:y|ied|iable))\b/i,
+  /\bno (?:further|additional|other|single|founding|founders?|artist|label|catalogue|tracklist|tracks?|release|roster)\b[^.!?]*\b(?:available|on record|on file|documented|logged|stated|established|accompan(?:y|ies))\b/i,
+  /\b(?:is|are|was|were) not (?:yet |currently |reliably )?(?:established|documented|stated|specified|on record|on file)\b(?! (?:artists?|acts?|names?)\b)/i,
+  /\b(?:confirmed|verified) (?:details?|facts?|information)\b/i,
+  /\bunconfirmed\b|\bremains? (?:undocumented|unverified|unknown)\b|\bnone (?:is|are) (?:stated|claimed|given|listed)\b|\bdetails pending\b/i,
+  /\blittle (?:else|more) (?:about|on)\b[^.!?]*\b(?:confirmed|documented|known)\b/i,
+  /\b(?:in|from|the) (?:the )?available (?:records?|documentation|sources?|material|facts)\b/i,
+  /\b(?:details?|information|facts?)\b[^.!?]*\b(?:is|are|remains?) (?:limited|scarce|sparse|thin)\b/i,
+];
+
+function scanBioGaps(bio: string): VoiceGateViolation[] {
+  for (const pattern of BIO_GAP_PATTERNS) {
+    const match = pattern.exec(bio)?.[0];
+
+    if (match) {
+      const phrase = match.replace(/["\s]+/g, " ").trim();
+
+      return [
+        {
+          reason: `reports a gap in the record ("${phrase}") where a bio states only known facts; leave the gap out`,
+          word: phrase,
+        },
+      ];
+    }
+  }
+
+  return [];
+}
+
 function scanBioProse(bio: string, entityName: string): VoiceGateViolation[] {
-  return scanObservationScript(maskEntityName(bio, entityName), { allowGeography: true });
+  const prose = maskEntityName(bio, entityName);
+
+  return [...scanObservationScript(prose, { allowGeography: true }), ...scanBioGaps(prose)];
 }
 
 export function acceptFinalDraftBio(

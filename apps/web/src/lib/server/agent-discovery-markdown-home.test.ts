@@ -44,4 +44,16 @@ describe("the markdown home — Accept: text/markdown on /", () => {
     expect(llmsTxt).toContain(trackById);
     expect(body).toContain(`[Track by id]${trackById}`);
   });
+
+  it("names every key the identity lookup accepts, in both discovery maps", async () => {
+    const res = await handleAgentDiscovery(
+      new Request("https://www.fluncle.com/", { headers: { accept: "text/markdown" } }),
+    );
+    const body = (await res?.text()) ?? "";
+
+    for (const key of ["isrc", "mbid", "spotify", "deezer"]) {
+      expect(llmsTxt, `llms.txt is missing ?${key}=`).toContain(`?${key}={`);
+      expect(body, `markdown home is missing ?${key}=`).toContain(`?${key}={`);
+    }
+  });
 });

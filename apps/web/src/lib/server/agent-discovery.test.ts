@@ -42,6 +42,7 @@ describe("renderLlmsFull", () => {
     expect(doc).toContain("The artists: https://www.fluncle.com/artists");
     expect(doc).toContain("The labels: https://www.fluncle.com/labels");
     expect(doc).toContain("The albums: https://www.fluncle.com/albums");
+    expect(doc).toContain("The tracks: https://www.fluncle.com/tracks");
     expect(doc).toContain("/api/v1/mixtapes");
   });
 
