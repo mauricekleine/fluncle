@@ -2,6 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { isIPv4 } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -155,7 +156,35 @@ export type TemplateScan = {
 
 const OP_REFERENCE = /^(?:\{\{\s*op:\/\/[^{}]+\}\}|op:\/\/.+)$/;
 
-export function scanSecretTemplate(text: string): TemplateScan {
+function isSweepTelemetry(key: string, value: string): boolean {
+  switch (key) {
+    case "CLAUDE_CODE_ENABLE_TELEMETRY":
+      return value === "1";
+    case "OTEL_METRICS_EXPORTER":
+    case "OTEL_LOGS_EXPORTER":
+      return value === "otlp";
+    case "OTEL_EXPORTER_OTLP_PROTOCOL":
+      return value === "http/protobuf";
+    case "OTEL_METRIC_EXPORT_INTERVAL":
+      return /^[1-9]\d{0,5}$/.test(value);
+    case "OTEL_RESOURCE_ATTRIBUTES":
+      return /^host\.name=[a-z0-9][a-z0-9.-]{0,62},agent\.profile=[a-z0-9][a-z0-9_-]{0,62}$/.test(
+        value,
+      );
+    case "OTEL_EXPORTER_OTLP_ENDPOINT": {
+      const match = /^http:\/\/(100\.(\d{2,3})\.\d{1,3}\.\d{1,3}):([1-9]\d{0,4})$/.exec(value);
+      if (!match?.[1] || !isIPv4(match[1])) {
+        return false;
+      }
+      const second = Number(match[2]);
+      return second >= 64 && second <= 127 && Number(match[3]) <= 65535;
+    }
+    default:
+      return false;
+  }
+}
+
+export function scanSecretTemplate(text: string, templateName?: string): TemplateScan {
   const literalKeys: string[] = [];
   const refKeys: string[] = [];
   for (const rawLine of text.split("\n")) {
@@ -168,13 +197,13 @@ export function scanSecretTemplate(text: string): TemplateScan {
       continue;
     }
     const key = match[1];
-    const value = (match[2] ?? "").trim().replace(/^["']|["']$/g, "");
+    const value = (match[2] ?? "").trim().replace(/^(["'])(.*)\1$/, "$2");
     if (value === "") {
       continue;
     }
     if (OP_REFERENCE.test(value)) {
       refKeys.push(key);
-    } else {
+    } else if (templateName !== "fluncle-secrets.env.tpl" || !isSweepTelemetry(key, value)) {
       literalKeys.push(key);
     }
   }
@@ -544,7 +573,7 @@ export function resolveLabsDir(
 
 function checkSecretTemplates(labsDir: string | undefined): CheckResult[] {
   const id = "secret-templates";
-  const title = "The box's secret templates are present and hold only references";
+  const title = "The box's templates use vault references and validated sweep telemetry";
   if (!labsDir) {
     return [
       {
@@ -574,7 +603,7 @@ function checkSecretTemplates(labsDir: string | undefined): CheckResult[] {
       missing.push(name);
       continue;
     }
-    found.push({ path, scan: scanSecretTemplate(readFileSync(path, "utf8")) });
+    found.push({ path, scan: scanSecretTemplate(readFileSync(path, "utf8"), name) });
   }
 
   if (missing.length > 0) {
@@ -594,15 +623,15 @@ function checkSecretTemplates(labsDir: string | undefined): CheckResult[] {
     results.push(
       literals.length > 0
         ? {
-            detail: `these variables hold a literal value rather than an op:// reference: ${literals.join(", ")}`,
+            detail: `unexpected literal values in these variables: ${literals.join(", ")}`,
             id,
             remedy:
-              "A template is safe to version-control only because every value is a pointer. Move the value into the vault and replace it with its `op://` reference.",
+              "Use an op:// reference for each secret. Check the names and formats of sweep telemetry settings.",
             status: "fail",
             title,
           }
         : {
-            detail: `both templates present, every value an op:// reference (${refCounts})`,
+            detail: `both templates passed, vault reference counts (${refCounts})`,
             id,
             status: "pass",
             title,

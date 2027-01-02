@@ -26,7 +26,7 @@ bun packages/skills/fluncle-box-restore/scripts/preflight.ts --json          # m
 bun packages/skills/fluncle-box-restore/scripts/preflight.ts --drill         # + the full restore drill
 ```
 
-It answers seven questions: are the runbook's assets still in the repo; does the schedule still lay down (including the secrets timer); is the box-state encryption key present and 32 bytes; is there a recent box-state artifact whose manifest parses and whose sealed object matches the recorded size; is there a recent database dump; are both secret templates present holding only `op://` pointers; and does every one of those references still resolve.
+The preflight checks the rebuild assets, timer plan, encryption key, recent box-state manifest and object size, recent database dump, both secret templates and every vault reference. Secrets require `op://` references. Only the sweep template accepts literal telemetry configuration. It validates the enable flag, exporters, protocol, interval, host and profile attributes, and a bare HTTP collector origin on shared IPv4 address space. Keep the actual values in the private companion.
 
 **Its `unknown` is not a pass.** A check it cannot run — no bucket credentials, no `op`, no labs checkout — reports "could not verify" and the run exits **2**, distinct from a clean **0** and a failing **1**. Each non-passing check prints what to do about it. Env it reads (never prints): `FLUNCLE_BOXSTATE_KEY`, `R2_ACCOUNT_ID`, `FLUNCLE_BACKUP_R2_ACCESS_KEY_ID`, `FLUNCLE_BACKUP_R2_SECRET_ACCESS_KEY`, plus `FLUNCLE_LABS_DIR` or `--labs <dir>` for the companion checkout.
 
