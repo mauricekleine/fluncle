@@ -110,8 +110,12 @@ describe("Worker trace sampling priority", () => {
     ["recommendations have full sampling", { attributes: human, name: "GET /recommendations" }, 1],
     ["search has full sampling", { attributes: human, name: "GET /search" }, 1],
     ["frontier has full sampling", { attributes: human, name: "GET /frontier" }, 1],
-    ["human public pages have baseline sampling", { attributes: human, name: "GET /track/x" }, 0.2],
-    ["operator HTML has baseline sampling", { attributes: human, name: "GET /admin" }, 0.2],
+    [
+      "human public pages have baseline sampling",
+      { attributes: human, name: "GET /track/x" },
+      0.05,
+    ],
+    ["operator HTML has baseline sampling", { attributes: human, name: "GET /admin" }, 0.05],
     ["unknown hosts are excluded", { attributes: {}, name: "GET /track/x" }, 0],
     [
       "full URL can supply the host",
@@ -119,7 +123,7 @@ describe("Worker trace sampling priority", () => {
         attributes: { "url.full": "https://fluncle.com/track/x", "user_agent.original": HUMAN_UA },
         name: "GET /track/x",
       },
-      0.2,
+      0.05,
     ],
     [
       "normalized request can supply the host",
@@ -128,7 +132,7 @@ describe("Worker trace sampling priority", () => {
         name: "GET /track/x",
         normalizedRequest: { url: "https://mirror.onion/track/x" },
       },
-      0.2,
+      0.05,
     ],
     [
       "normalized local requests are excluded",
