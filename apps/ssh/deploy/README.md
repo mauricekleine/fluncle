@@ -6,7 +6,17 @@ The `fluncle-ssh-freshen.timer` systemd timer starts [the updater](fluncle-ssh-f
 
 The checker connects to loopback with an eight-second deadline, offers only `mlkem768x25519-sha256`, verifies a pinned host public key and completes guest authentication without opening a session. This works independently of the installed OpenSSH tools. It does not exercise the menu or the public API.
 
-The checker leaves the server's key exchange policy unchanged. Both a server that accepts other algorithms and one that requires this hybrid algorithm can pass. Before restricting the server, publish the client requirements in the [terminal guide](../../web/content/docs/ssh.mdx), verify supported clients and arrange monitoring for refused connections. After the policy change, also confirm that a classical-only client fails at key exchange and that a supported client can open the menu and run `latest` with the original host identity.
+The terminal requires `mlkem768x25519-sha256` for every SSH connection. The Ed25519 host key still authenticates the server. A successful checker run proves that the server supports the required exchange. Proving enforcement requires a separate rejection test.
+
+## Verify the policy
+
+Check every public route, including the SSH onion if deployed. Use the same independently verified host key as before the update. Never learn a replacement key from the endpoint under test.
+
+- With a supported client, verify the default handshake negotiates `mlkem768x25519-sha256`, open the menu and quit with `q`. Repeat with that exchange explicitly selected.
+- Force `curve25519-sha256` alone, then a supported SNTRUP-only option such as `sntrup761x25519-sha512`. Both attempts must fail at key exchange. A missing client algorithm, timeout or host key error supplies no rejection evidence. Use `ssh -Q kex` to check the client first.
+- Check command output independently. If a command such as `latest` returns no finding, compare with the previous build using the same API fixture before attributing the result to key exchange.
+
+The terminal writes `fluncle-ssh kex_mismatches=N` to the service journal once per minute when the count is nonzero and flushes any remainder on graceful shutdown. This aggregate counts initial handshake failures with no common key exchange, including the rejection tests above. It excludes simple port checks and host key mismatches. It contains no client details. Retries and automated probes can contribute multiple attempts, so the count cannot tell you how many people were affected.
 
 ## What a run does
 
@@ -26,11 +36,11 @@ Install a Go toolchain suitable for [the module](../go.mod) on the unit's `PATH`
 
 For an existing installation, roll out the checker and any server policy change separately.
 
-1. Before merging the checker, stop the timer and wait for an active run to finish. The installed script treats new Go files as a reason to restart. Verify independent console access, compare the host public key with a trusted record and save the current binary separately. A successful swap removes `.prev`.
-2. Merge only the checker and install the matching script manually. The timer never updates its own script. With the original server policy still on `main`, run the attended pilot below. If the running server cannot complete a pinned hybrid handshake, stop for attended recovery.
-3. Confirm the expected deployed SHA, host identity and an interactive login before resuming the timer. Hold the timer again before a separate policy release and repeat the attended checks.
+1. Before merging a policy change, publish the client requirements in the [terminal guide](../../web/content/docs/ssh.mdx) and verify supported clients. Confirm the installed updater performs pinned hybrid handshakes. The timer never updates its own script.
+2. Before merging a change to the checker or server, stop the timer and wait for an active run to finish. New Go files can trigger a restart. Verify an independent admin console can recover the service, compare the host public key with a trusted record and save the working binary, updater, public key and deployment records separately. A successful swap removes `.prev`.
+3. Verify the merged sources match the reviewed release. Confirm the current service passes the pinned hybrid check and no active sessions would be interrupted. Run the attended pilot below. Confirm the deployed SHA, host identity and an interactive login, then verify the expected policy before resuming the timer.
 
-Install the updater and run the pilot from the repository root. Check the log for a successful post-swap handshake at the intended commit.
+Install the updater from the repository root only if the script changes. Run the pilot with `--force` and check for a successful post-swap handshake at the intended commit.
 
 ```bash
 sudo install -D -m 0755 apps/ssh/deploy/fluncle-ssh-freshen.sh \
@@ -54,7 +64,7 @@ systemctl list-timers fluncle-ssh-freshen.timer
 
 If rollback fails or a run ends abruptly, stop the timer. Inspect the running binary, on-disk executable, `.prev`, deployment records and host identity. Recover with the separately saved binary if necessary. Preserve the existing keys. If only the public key file is missing, restore the verified public key before retrying. Never accept a replacement key to make a check pass. Resolve any leftover `.prev` before restarting the timer. The updater refuses to overwrite it.
 
-For a planned rollback after a policy change, stop the timer and revert the server policy first. Keep the helper source available while the new script is installed. Verify that the previous server accepts the original client's handshake before restoring the old script. Only then can you remove the helper source.
+For a policy rollback, stop the timer and restore the saved working binary and its matching deployment records. Restart the service, recheck the same host key and confirm both the pinned hybrid check and a previously supported client work again. Keep the compatible checker installed. Revert the policy change on `main` before resuming the timer so the next update cannot reapply it.
 
 ## Service settings and reporting
 
