@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  readdirSync,
+  statSync,
+  utimesSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,6 +25,7 @@ import {
 
 import {
   checkRestoredTree,
+  keepRestoredTree,
   latestArtifactKey,
   manifestKeyFor,
   proveTamperDetection,
@@ -22,6 +33,8 @@ import {
   unpackArchive,
   verifySealedArtifact,
 } from "./box-state-restore-drill";
+
+import { judgeCron } from "./fluncle-healthcheck";
 
 const KEY = new Uint8Array(32).fill(9);
 const temporaryDirectories: string[] = [];
@@ -44,7 +57,10 @@ async function rejectionMessage(promise: Promise<unknown>): Promise<string> {
 
 type Produced = { cipher: Uint8Array; manifest: BoxStateManifest; root: string };
 
-async function produce(omit: readonly string[] = []): Promise<Produced> {
+async function produce(
+  omit: readonly string[] = [],
+  seed?: (root: string) => void,
+): Promise<Produced> {
   const root = mkdtempSync(join(tmpdir(), "fluncle-drill-src-"));
   temporaryDirectories.push(root);
   const home = join(root, "home");
@@ -60,6 +76,7 @@ async function produce(omit: readonly string[] = []): Promise<Produced> {
   writeFileSync(join(home, ".render-conductor", "poison"), "");
   writeFileSync(join(home, ".fluncle-secrets.env"), "TOKEN=redacted\n", { mode: 0o600 });
 
+  seed?.(root);
   const candidates = [
     join(root, "state.db"),
     join(root, "memories"),
@@ -105,6 +122,53 @@ async function drill(
 
   return { problems: restored.problems, scratch };
 }
+
+test("--keep preserves cron history through the first rotation", async () => {
+  const relative = join("cron", "output", "fluncle-example");
+  const latest = Math.floor(Date.now() / 1000) - 60;
+  const produced = await produce([], (root) => {
+    mkdirSync(join(root, relative));
+    for (let age = 0; age < 42; age++) {
+      const file = join(root, relative, `run-${41 - age}.md`);
+      writeFileSync(file, JSON.stringify({ ok: age !== 0 }));
+      utimesSync(file, latest - age, latest - age);
+    }
+  });
+  const { problems, scratch } = await drill(produced);
+  expect(problems).toEqual([]);
+  const kept = join(scratch, "kept");
+  const restored = join(scratch, "restored");
+  keepRestoredTree(restored, kept);
+  expect(() => keepRestoredTree(restored, kept)).toThrow("not empty");
+  expect(statSync(kept).mode & 0o777).toBe(0o700);
+  const dir = join(kept, relative);
+  const cron = { cadenceMs: 3600000, match: "example", service: "cron.example" } as const;
+  expect(statSync(join(dir, "run-41.md")).mtimeMs).toBe(latest * 1000);
+  expect(judgeCron(cron, dir)).toBe("failed-once");
+
+  execFileSync(
+    "bash",
+    [
+      "-ec",
+      `
+    source "$1"
+    record_run_event() { return 0; }
+    emit_cron_output example -- echo '{"ok":true}'
+  `,
+      "rotate",
+      join(import.meta.dir, "cron-output.sh"),
+    ],
+    {
+      env: { HOME: join(kept, "home"), PATH: process.env.PATH },
+    },
+  );
+  const remaining = readdirSync(dir);
+  expect(remaining).toHaveLength(20);
+  expect(remaining.filter((name) => name.startsWith("run-")).sort()).toEqual(
+    Array.from({ length: 19 }, (_, i) => `run-${i + 23}.md`),
+  );
+  expect(judgeCron(cron, dir)).toBe("fresh-ok");
+});
 
 describe("the happy path — a produced artifact restores and verifies", () => {
   test("verify → decrypt → unpack → the load-bearing set is all there", async () => {

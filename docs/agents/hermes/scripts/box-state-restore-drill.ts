@@ -201,6 +201,15 @@ export function unpackArchive(plaintext: Uint8Array, dir: string, tarBin = "tar"
   }
 }
 
+export function keepRestoredTree(restored: string, keepDir: string): void {
+  if (existsSync(keepDir) && readdirSync(keepDir).length > 0) {
+    throw new Error(`--keep ${keepDir} is not empty. Choose a fresh directory.`);
+  }
+
+  mkdirSync(keepDir, { mode: 0o700, recursive: true });
+  cpSync(restored, keepDir, { preserveTimestamps: true, recursive: true });
+}
+
 export type RestoreCheck = { checks: string[]; problems: string[]; restoredBytes: number };
 
 export function checkRestoredTree(options: {
@@ -380,12 +389,7 @@ async function main(): Promise<void> {
     }
 
     if (keepDir !== undefined) {
-      if (existsSync(keepDir) && readdirSync(keepDir).length > 0) {
-        fail(`--keep ${keepDir} is not empty — point it at a fresh directory`);
-      }
-
-      mkdirSync(keepDir, { mode: 0o700, recursive: true });
-      cpSync(join(scratch, "restored"), keepDir, { recursive: true });
+      keepRestoredTree(join(scratch, "restored"), keepDir);
     }
 
     const ok = problems.length === 0;
