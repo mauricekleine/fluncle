@@ -2079,17 +2079,14 @@ describe("the scoped label re-arm — a widened ruling replays refused releases"
       state: "done",
     });
 
-    for (const item of releases) {
-      await seedFrontierNode({
-        createdAt: BEFORE_SCOPE,
-        externalId: item.id,
-        hop: 2,
-        id: `musicbrainz:release:${item.id}`,
-        kind: "release",
-        labelSlug: "old-disabled-provenance",
-        state: "done",
-      });
-    }
+    await writeCrawlFixture(db, {
+      args: [BEFORE_SCOPE, BEFORE_SCOPE, JSON.stringify(releases.map((item) => item.id))],
+      sql: `insert into crawl_frontier
+              (id, kind, source, external_id, hop, parent_id, label_slug, state, created_at, updated_at)
+            select 'musicbrainz:release:' || value, 'release', 'musicbrainz', value, 2, null,
+                   'old-disabled-provenance', 'done', ?, ?
+            from json_each(?)`,
+    });
     await writeCrawlFixture(db, {
       args: [BEFORE_SCOPE],
       sql: "update crawl_frontier set done_at = ? where state = 'done'",

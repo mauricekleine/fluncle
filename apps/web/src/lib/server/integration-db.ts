@@ -61,11 +61,14 @@ async function writeFixture(client: Client, statement: InStatement, idColumn: "i
 
 export async function writeCrawlFixture(client: Client, statement: InStatement) {
   const result = await writeFixture(client, statement, "id");
-  for (const row of result.rows) {
+  const repairs = result.rows.map((row) => {
     if (typeof row.fixture_id !== "string") {
       throw new Error("Crawl fixture returned an invalid node ID");
     }
-    await client.execute(markCrawlNodeRepairStatement(row.fixture_id, "fixture"));
+    return markCrawlNodeRepairStatement(row.fixture_id, "fixture");
+  });
+  if (repairs.length > 0) {
+    await client.batch(repairs, "write");
   }
   return result;
 }
