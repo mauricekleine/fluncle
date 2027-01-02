@@ -44,12 +44,13 @@ A real restore is the drill with `--keep`: the kept file is a complete SQLite da
 
 ## Leg 2 — the box-state snapshot
 
-**Why it exists.** Leg 1 dumps the production database and never reads the box's data dir. The server has no attached volumes (state sits on the root disk) and no provider-level snapshots, so without leg 2 a disk loss permanently destroys everything the box has accumulated — including the render conductor's `box-id`, whose loss **orphans a paid provisioned render box** nobody can then find or delete.
+**Why it exists.** The database dump excludes the cron markers, sweep budgets and local settings that the encrypted box-state archive preserves.
 
 **What it takes** (small, unrecoverable, load-bearing):
 
 - `cron/output/` — the run markers `/status` judges every cron by
-- the cron user's `.render-conductor/` (`box-id` + the poison ledger), `.healthcheck/` (the transition memory, so a restore doesn't re-baseline every service), and `.entity-bio-sweep/` (the per-entity authoring budgets)
+- the cron user's `.healthcheck/` (the transition memory, so a restore doesn't re-baseline every service), and `.entity-bio-sweep/` (the per-entity authoring budgets)
+- legacy `.render-conductor/` history if present. Restores work without it.
 - `*.env` files at the data root and directly in the cron user's home, including dotfiles such as `.healthcheck.env` and `.fluncle-secrets.env` when present
 
 **What it deliberately leaves** — this is the difference between a few-MB nightly and a 5 GB one:
@@ -130,7 +131,7 @@ What it proves, in order, exiting non-zero (loudly) on any of them:
 2. the artifact opens with the key, and the decrypted archive's size + SHA-256 match what the producer recorded;
 3. **tamper-detection is real** — a byte is flipped in a COPY of the ciphertext and the open MUST fail. GCM's whole job here is that a corrupted artifact refuses to open instead of unpacking garbage over live state, so a decrypt that succeeded anyway is a drill failure;
 4. every manifest entry is present after unpacking, at its recorded size, in the recorded count;
-5. the LOAD-BEARING set is there — every `required` entry (the cron markers, the render conductor's directory **including its `box-id`**) and at least one `0600` env file. That expectation is read from `BOX_STATE_INCLUDES` in [`../scripts/box-state-snapshot.ts`](../scripts/box-state-snapshot.ts), the same declaration the sweep archives from, so the drill cannot drift from the producer.
+5. the LOAD-BEARING set is there — every `required` entry (the cron markers) and at least one `0600` env file. That expectation is read from `BOX_STATE_INCLUDES` in [`../scripts/box-state-snapshot.ts`](../scripts/box-state-snapshot.ts), the same declaration the sweep archives from, so the drill cannot drift from the producer.
 
 The drill is **read-only against storage**: LIST and GET only, no PUT and no DELETE anywhere in the file, so it can never overwrite or prune a backup object. It never restores over the live data dir either — it unpacks only into a temp dir it creates and removes. Its output is paths, sizes and counts; never a key, never a decrypted byte. The one exception is the one you ask for: `--keep <dir>` copies the unpacked tree out for inspection, **credentials included**, into a fresh `0700` directory (it refuses a non-empty target) — delete it when you are done.
 

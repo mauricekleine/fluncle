@@ -2575,36 +2575,30 @@ var statusServiceOrder = []string{
 	"ssh",
 	"onion",
 	"hermes",
-	"render-box",
 }
 
 // statusServiceLabels carries the voice label per known service id (mirrors the
 // web dashboard's SERVICE_LABELS), falling back to the raw id for an unknown one.
-// `render-box` (the scale-to-zero box's reachability) reads distinctly from the
-// `cron.render` row (the render cron's last-run freshness), so the two never read as
-// the video-render agent listed twice.
 var statusServiceLabels = map[string]string{
-	"db":         "Database",
-	"dns":        "DNS",
-	"hermes":     "Hermes agent",
-	"onion":      "Tor onion",
-	"r2":         "Media storage",
-	"render-box": "Render box",
-	"ssh":        "SSH terminal",
-	"web":        "Web",
+	"db":     "Database",
+	"dns":    "DNS",
+	"hermes": "Hermes agent",
+	"onion":  "Tor onion",
+	"r2":     "Media storage",
+	"ssh":    "SSH terminal",
+	"web":    "Web",
 }
 
 // statusServiceSubtitles is the quiet one-line description per service — the
 // public domain it lives at, or what it does (mirrors the web dashboard's
 // SERVICE_SUBTITLES). Public-safe: every domain here is already public.
 var statusServiceSubtitles = map[string]string{
-	"dns":        "dig.fluncle.com",
-	"hermes":     "the agent box that runs the automation",
-	"onion":      "the archive over Tor",
-	"r2":         "found.fluncle.com",
-	"render-box": "the scale-to-zero box's reachability",
-	"ssh":        "rave.fluncle.com",
-	"web":        "www.fluncle.com",
+	"dns":    "dig.fluncle.com",
+	"hermes": "the agent box that runs the automation",
+	"onion":  "the archive over Tor",
+	"r2":     "found.fluncle.com",
+	"ssh":    "rave.fluncle.com",
+	"web":    "www.fluncle.com",
 }
 
 func serviceStatusLabel(service string) string {

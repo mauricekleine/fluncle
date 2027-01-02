@@ -2082,7 +2082,17 @@ async function runPinWatch(
 
   writeStub(bin, "flock", "exit 0");
 
-  writeStub(bin, "mktemp", 'printf "%s\\n" "$PW_ENVTMP"\n: >"$PW_ENVTMP"');
+  writeStub(
+    bin,
+    "mktemp",
+    [
+      'if [ "$1" = "-d" ]; then',
+      '  mkdir "$PW_ENVTMP.dir" && echo "$PW_ENVTMP.dir"',
+      "else",
+      '  : >"$PW_ENVTMP" && echo "$PW_ENVTMP"',
+      "fi",
+    ].join("\n"),
+  );
 
   writeStub(bin, "sha256sum", 'exec shasum -a 256 "$@"');
 
@@ -2095,13 +2105,14 @@ async function runPinWatch(
       "exit 0",
     ].join("\n"),
   );
+  writeFileSync(join(bin, "tree-listing"), PIN_WATCH_LS_TREE + "\n");
   writeStub(
     bin,
     "git",
     [
       'for arg in "$@"; do',
       '  case "$arg" in',
-      '    ls-tree) printf "%s\\n" "$PW_LS_TREE"; exit 0 ;;',
+      '    ls-tree) cat "${0%/*}/tree-listing"; exit $? ;;',
       '    rev-parse) printf "abc1234\\n"; exit 0 ;;',
       "  esac",
       "done",

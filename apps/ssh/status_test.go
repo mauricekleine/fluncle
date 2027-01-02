@@ -114,11 +114,11 @@ func TestRenderStatusNeverReported(t *testing.T) {
 	}
 }
 
-// Services sort by the fixed order (web leads, render-box trails); an unknown
+// Services sort by the fixed order (web leads, hermes trails); an unknown
 // service falls in after the ranked ones.
 func TestSortServiceStatuses(t *testing.T) {
 	ordered := sortServiceStatuses([]serviceStatus{
-		{Service: "render-box"},
+		{Service: "hermes"},
 		{Service: "mystery"},
 		{Service: "web"},
 		{Service: "ssh"},
@@ -127,7 +127,7 @@ func TestSortServiceStatuses(t *testing.T) {
 	for _, service := range ordered {
 		got = append(got, service.Service)
 	}
-	want := []string{"web", "ssh", "render-box", "mystery"}
+	want := []string{"web", "ssh", "hermes", "mystery"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("sort order = %v, want %v", got, want)
 	}

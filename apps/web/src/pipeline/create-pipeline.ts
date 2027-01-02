@@ -1,6 +1,6 @@
 import { LOGOS } from "./logos";
 
-type MachKey = "worker" | "rave02" | "rave03" | "vps01" | "m5" | "m2" | "browser";
+type MachKey = "worker" | "rave02" | "vps01" | "m5" | "m2" | "browser";
 type Kind = "human";
 type Station = {
   id: string;
@@ -27,15 +27,13 @@ const MACH: Record<MachKey, { c: string; label: string }> = {
   m2: { c: "--m-m2", label: "M2 Pro (mixing)" },
   m5: { c: "--m-m5", label: "M5 Pro (shipping)" },
   rave02: { c: "--m-rave02", label: "vps-02" },
-  rave03: { c: "--m-rave03", label: "Box" },
   vps01: { c: "--m-vps01", label: "vps-01" },
   worker: { c: "--m-worker", label: "Workers" },
 };
 
-const LEGEND: MachKey[] = ["browser", "m2", "m5", "vps01", "rave02", "rave03", "worker"];
+const LEGEND: MachKey[] = ["browser", "m2", "m5", "vps01", "rave02", "worker"];
 
 const SLUG: Record<string, string> = {
-  Box: "box",
   Cartesia: "cartesia",
   Claude: "claude",
   Cloudflare: "cloudflare",
@@ -244,16 +242,15 @@ const S: Station[] = [
     wh: "authored → rendered",
   },
   {
-    cad: "60m",
     col: 8.3,
-    cron: "render",
     id: "rend",
     img: "renderbox",
+    kind: "human",
     label: "Video render",
     lane: 2.2,
-    m: "rave03",
-    svc: ["Box", "Gemini", "Remotion"],
-    wh: "wakes the render box",
+    m: "m5",
+    svc: ["Gemini", "Remotion"],
+    wh: "authored → rendered",
   },
 
   {
@@ -401,7 +398,7 @@ const SVGNS = "http://www.w3.org/2000/svg";
 
 export const STYLES = `
 .fpl{--bg:#090a0b;--panel:#10100d;--line:#241f18;--cream:#f4ead7;--cream-dim:#b7ab95;--faint:#6e6657;
-  --gold:#ffd057;--gold-2:#b88a00;--red:#ff6b57;--m-worker:#e8833a;--m-rave02:#6f9bd6;--m-rave03:#e070c8;
+  --gold:#ffd057;--gold-2:#b88a00;--red:#ff6b57;--m-worker:#e8833a;--m-rave02:#6f9bd6;
   --m-vps01:#63d69a;--m-m5:#4fb39a;--m-m2:#e0897d;--m-browser:#a8a08f;
   position:absolute;inset:0;color:var(--cream);
   font:13px/1.4 ui-sans-serif,-apple-system,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}

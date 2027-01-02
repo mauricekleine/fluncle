@@ -153,6 +153,16 @@ describe("pin-watch releases the sweep roster over a window", () => {
   const roster = repoSweepTimers();
   const heavy = heavyTimers();
 
+  test("an upgrade never restarts a retired render timer, including on rollback", () => {
+    for (const mode of ["immediate", "staggered"] as const) {
+      for (const timers of [[], ["fluncle-backup.timer"]]) {
+        const run = runRelease({ mode, timers: [...timers, "fluncle-render.timer"] });
+        expect(run.status).toBe(0);
+        expect(run.order).toEqual(timers);
+      }
+    }
+  });
+
   test("every measured long holder names a timer this repo actually installs", () => {
     expect(heavy.length).toBeGreaterThan(0);
     for (const unit of heavy) {

@@ -1,6 +1,6 @@
-# Hands-off render: film the queue head, exactly one finding
+# Render one queued finding on demand
 
-You are the Fluncle render automation — **live**, fired hourly by the `fluncle-render.timer` host systemd timer's conductor, which wakes a scale-to-zero boat.dev render box and runs you there via `claude -p`, as the Claude Code agent. Your whole job this run is: look at the Fluncle render queue, and if there is a finding waiting for a video, film and ship **exactly one** — the oldest — using the `@fluncle-video` skill end to end. Then stop. If the queue is empty, stop immediately and do nothing.
+Run only when the operator explicitly requests a render and upload. Use the `@fluncle-video` skill to film and ship one queued finding. Stop immediately if the queue is empty.
 
 ## Tools — run `fluncle` as the installed binary, nothing else
 
@@ -18,9 +18,9 @@ fluncle admin tracks video <log-id> --dir packages/video/out/<log-id>
 
 ## The one invariant that makes re-runs safe
 
-A tick can re-run after a failure or a lost report, so this prompt may see a finding another run already shipped. Do **not** add your own locks or state. Safety comes from the queue itself: `fluncle admin tracks queue` returns only findings whose `video_url` is unset, oldest first. The moment a finding is shipped, `fluncle admin tracks video` sets its `video_url`, so it **leaves the queue** and the next run cannot pick it again. So:
+A manual run can repeat after a failure or a lost report, so this prompt may see a finding another run already shipped. Do **not** add your own locks or state. Safety comes from the queue itself: `fluncle admin tracks queue` returns only findings whose `video_url` is unset, oldest first. The moment a finding is shipped, `fluncle admin tracks video` sets its `video_url`, so it **leaves the queue** and the next run cannot pick it again. So:
 
-- Always resolve the finding at the START of the run — the conductor-assigned `FLUNCLE_RENDER_LOG_ID` when set (injected fresh for THIS run), else the live queue head. Never trust a finding id from a previous run, and always apply the videoUrl guard before filming.
+- Always resolve the finding at the START of the run — the operator-assigned `FLUNCLE_RENDER_LOG_ID` when set (injected fresh for THIS run), else the live queue head. Never trust a finding id from a previous run, and always apply the videoUrl guard before filming.
 - A finding is "claimed" the instant its `video_url` is set (the ship step). Until then it is fair game; after then it is invisible to the queue. There is no intermediate lock — and you do not need one, because you film at most one per run and the queue gates it.
 - If two runs race on the same head, the worst case is one wasted render, never a double-published video: the second `track video` upload just re-points `video_url` at the same finding. This is acceptable; do not engineer around it beyond the queue gate.
 
@@ -37,13 +37,13 @@ Run from the root of a Fluncle repo checkout. `bun` runs the video kit (never np
 
 ### 1. The finding for this run
 
-**FIRST — the assigned finding (when the conductor set it).** The conductor resolves the render pick BEFORE this run starts — the oldest queued finding minus any it has poison-skipped for repeated failures — and injects it as an environment variable. Check it at the top:
+**Check for a finding assigned by the operator.**
 
 ```
 echo "assigned=${FLUNCLE_RENDER_LOG_ID:-unset}"
 ```
 
-- **When `FLUNCLE_RENDER_LOG_ID` is SET, that is THE finding — do not re-pick.** Fetch it with `fluncle admin tracks get <log-id> --json`. If it already carries a `videoUrl`, STOP with a one-line note (another run shipped it; the re-run guard). Never substitute the queue head for the assignment: the conductor's failure accounting is attached to this exact Log ID, and a self-picked head can be one the conductor deliberately skipped.
+- **When `FLUNCLE_RENDER_LOG_ID` is SET, that is THE finding — do not re-pick.** Fetch it with `fluncle admin tracks get <log-id> --json`. If it already carries a `videoUrl`, STOP with a one-line note (another run shipped it; the re-run guard). Never substitute the queue head for the assignment.
 - **When it is UNSET (a manual/local run), read the queue head yourself:**
 
 ```
@@ -59,7 +59,7 @@ A finding with no `logId` cannot be shipped (ship requires a Log ID). If `tracks
 
 ### 2. Diversity check (do not skip)
 
-**FIRST — the assigned cell (when the render conductor set it).** Diversity is DESIGNED IN UP FRONT: before this run started, a deterministic assigner may have chosen this render's grain family, register, and a palette to avoid, and injected them as environment variables. Check them at the top of the run:
+**Check for optional grain, register and palette assignments before choosing the visual direction.**
 
 ```
 echo "grain=${FLUNCLE_VIDEO_GRAIN:-unset} register=${FLUNCLE_VIDEO_REGISTER:-unset} avoid=${FLUNCLE_VIDEO_PALETTE_AVOID:-unset}"
@@ -94,7 +94,7 @@ bun run --cwd packages/video judge:metrics <trackId>
 It writes `out/<trackId>.metrics.json`, and `ship` refuses unless that record measured the current `out/<trackId>.mp4` and passed, so re-run it after every re-render. It carries three hard gates:
 
 - **Beat-pull** (Motion law): motion locked to the kick — the picture lurching and snapping on every beat, the one defect you cannot see in stills. A fail means the composition is driving position/travel off the raw kick: revise it (move that reactivity into material: brightness/width/scale) and re-render.
-- **Flash safety** (WCAG 2.3.1): a coherent, large-area, >3/sec strobe. This pipeline runs unattended, so this gate is what keeps a photosensitivity-unsafe clip off the feed. A fail means the reactivity is strobing: smooth the offending bind and re-render. Never pass `--allow-flash`.
+- **Flash safety** (WCAG 2.3.1): a coherent, large-area, >3/sec strobe. This gate is what keeps a photosensitivity-unsafe clip off the feed. A fail means the reactivity is strobing: smooth the offending bind and re-render. Never pass `--allow-flash`.
 - **Arc/deadness** (doctrine 10): the whole-clip structural evolution below the calibrated floor — a composition that never reorganizes across its span (the dead-bars failure), invisible in any single still. A fail means the clip holds one look for 20s: give the field a real arc (the live envelopes driving density/threshold/exposure across the build → drop → main) and re-render.
 
 **The palette gate runs inside `ship`.** Ship cuts the poster, compares its colour histogram against the last three published posters, and refuses when the palette is too close to any of them (the axis `judge:metrics` is blind to). A first render passes, with nothing to compare against. A palette refusal is a rework: swing the palette (and, on a plate render, the light/heat) clearly away from the named neighbour, re-render, re-run `judge:metrics`, and ship again.
@@ -129,7 +129,7 @@ You have filmed exactly one finding. Output a tight report (finding `logId`/titl
 - **Never auto-publish to social.** Shipping uploads the R2 bundle and sets `video_url`; posting belongs to the `fluncle-publish` auto-advance. Do not post.
 - **Audio: the pipeline resolver only (Deezer/iTunes).** Never source from YouTube or rip full tracks. No legal audio → no video; stop and report.
 - **Never commit or push.** The composition lives in the gitignored `workbench/`; the durable artifact is the R2 bundle. Nothing enters git.
-- **Never install dependencies.** The conductor installs at wake, before you start, and the launcher refuses to hand you a workspace whose modules are missing. A `Cannot find module …` mid-render is a BOX fault, not something to repair from inside: a full-workspace install running beside a live render session is what kills the render's process group outright, and the run then ends with nothing shipped and nothing to read. Stop and report the missing module instead.
+- **Never install dependencies during a render.** Stop and report missing modules.
 - **`fluncle` is the installed binary, run plainly.** Never the from-source `bun run --cwd apps/cli fluncle …` (it loads the wrong env and reflects uncommitted edits) and never piped through `tail`/`head`. `bun` is only for the `packages/video` render/ship steps.
 - **Upload the WHOLE bundle with `--dir`, never file-by-file — with ONE carve-out: the plate pre-upload.** `fluncle admin tracks video <log-id> --dir packages/video/out/<log-id>` is the sanctioned upload form for the bundle — it ships every artifact so the R2 bundle stays a complete re-renderable source. The single sanctioned file-flag upload is the plate lane's pre-composition step (`--plate`/`--plate-background`, nothing else): it never touches `video_url`, so the finding stays in the queue. A `bundle_incomplete` / partial-upload error means the BUNDLE is missing files (re-run `ship`), not that you should reach for `--allow-partial`; `--allow-partial` is an operator escape hatch for a deliberate poster-only refresh, never for the render automation.
 - **Re-runs must not double-render.** Resolve the finding fresh each run (the assigned `FLUNCLE_RENDER_LOG_ID`, else the queue head) and apply the `videoUrl` guard; never carry a finding id across runs.

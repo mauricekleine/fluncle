@@ -1,8 +1,5 @@
 import { describe, expect, test, spyOn } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
-  DUE_WORK_MAINTENANCE_PENDING_CODE,
   DUE_WORK_REPAIR_PENDING_REASON,
   DueWorkRepairPendingError,
   dueWorkRepairPendingGate,
@@ -213,14 +210,5 @@ describe("a withheld page inside an OK response", () => {
     for (const payload of [undefined, null, "not-json", 7, []]) {
       expect(() => throwIfPageRepairPending("embed queue read", payload)).not.toThrow();
     }
-  });
-});
-
-describe("the shell mirror", () => {
-  test("render-conductor.sh carries the same code and reason literals", () => {
-    const conductor = readFileSync(join(import.meta.dir, "render-conductor.sh"), "utf8");
-
-    expect(conductor).toContain(DUE_WORK_MAINTENANCE_PENDING_CODE);
-    expect(conductor).toContain(DUE_WORK_REPAIR_PENDING_REASON);
   });
 });

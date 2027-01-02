@@ -1,6 +1,6 @@
 import { SURFACES } from "@fluncle/registry";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -45,6 +45,14 @@ describe("the derivation itself", () => {
   test("reads every committed timer — nothing is left uninterpreted", () => {
     expect(ROSTER.unreadable).toEqual([]);
     expect(ROSTER.crons.length).toBeGreaterThan(0);
+  });
+
+  test("the image and scheduler have no render provider dependency", () => {
+    const dockerfile = readFileSync(join(HERMES_DIR, "Dockerfile"), "utf8");
+    expect(dockerfile).not.toMatch(/boat|ariana-dot-dev|BOX_API_KEY/i);
+    const units = [...ROSTER.crons.map((cron) => cron.unit), ...ROSTER.nonWriters];
+    expect(units).not.toContain("fluncle-render.timer");
+    expect(registryCrons().has("cron.render")).toBe(false);
   });
 
   test("every timer is either an expected writer or a declared non-writer", () => {
@@ -400,17 +408,17 @@ describe("the guard fires — a synthetic drift", () => {
   test("an inline emit_cron_output in the unit wins over the scripts it names", () => {
     const root = mkdtempSync(join(tmpdir(), "fluncle-roster-"));
     temporaryDirectories.push(root);
-    const unitDir = join(root, "render-timer");
+    const unitDir = join(root, "sample-timer");
 
     mkdirSync(unitDir, { recursive: true });
     mkdirSync(join(root, "scripts"), { recursive: true });
-    writeFileSync(join(unitDir, "fluncle-render.timer"), "[Timer]\nOnUnitActiveSec=60min\n");
+    writeFileSync(join(unitDir, "fluncle-sample.timer"), "[Timer]\nOnUnitActiveSec=60min\n");
     writeFileSync(
-      join(unitDir, "fluncle-render.service"),
-      "[Service]\nExecStart=/usr/bin/docker exec hermes bash -c '. /opt/hermes-scripts/cron-output.sh && emit_cron_output render -- bash /opt/hermes-scripts/render-conductor.sh'\n",
+      join(unitDir, "fluncle-sample.service"),
+      "[Service]\nExecStart=/usr/bin/docker exec hermes bash -c '. /opt/hermes-scripts/cron-output.sh && emit_cron_output sample -- bash /opt/hermes-scripts/sample-sweep.sh'\n",
     );
 
-    expect(deriveTimerRoster(root).crons[0]?.match).toBe("render");
+    expect(deriveTimerRoster(root).crons[0]?.match).toBe("sample");
   });
 
   test("a template unit is skipped, exactly as the installer skips it", () => {
@@ -429,20 +437,6 @@ describe("the guard fires — a synthetic drift", () => {
 });
 
 describe("readTimer on the real units", () => {
-  test("the render conductor resolves through its inline wrapper", () => {
-    const reading = readTimer(
-      join(HERMES_DIR, "render-timer", "fluncle-render.timer"),
-      join(HERMES_DIR, "scripts"),
-    );
-
-    expect(reading).toEqual({
-      cadenceMs: 60 * 60_000,
-      kind: "writer",
-      match: "render",
-      unit: "fluncle-render.timer",
-    });
-  });
-
   test("a sweep whose token differs from its script name still resolves", () => {
     const reading = readTimer(
       join(HERMES_DIR, "studio-clip-timer", "fluncle-studio-clip.timer"),

@@ -57,19 +57,6 @@ RUN "${MUQ_VENV}/bin/pip" install --no-cache-dir \
   && "${MUQ_VENV}/bin/python" -c "import sklearn, scipy; print(sklearn.__version__, scipy.__version__)" \
   && chmod -R a+rX "${MUQ_VENV}"
 
-RUN ver="1.0.36" \
-  && arch="$(uname -m)" \
-  && case "$arch" in \
-       aarch64|arm64) cpu="arm64"; sha="b71b8d383b6b34a34463f9b319c6744f7daf032f462299dd77398b5bd281c8d5" ;; \
-       x86_64|amd64)  cpu="x64";   sha="47cb2be42442ba25d5c1cf586d97dc329a477b79574a7127f2d6b4d229f080bc" ;; \
-       *) echo "unsupported arch for the boat.dev CLI: $arch" >&2; exit 1 ;; \
-     esac \
-  && curl -fsSL "https://github.com/ariana-dot-dev/agent-server/releases/download/boat-cli-v${ver}/boat-linux-${cpu}" \
-       -o /usr/local/bin/boat \
-  && printf '%s  %s\n' "$sha" /usr/local/bin/boat | sha256sum -c - \
-  && chmod 755 /usr/local/bin/boat \
-  && /usr/local/bin/boat --no-update --version | grep -qF "$ver"
-
 RUN arch="$(uname -m)" \
   && case "$arch" in \
        aarch64|arm64) cpu="arm64" ;; \

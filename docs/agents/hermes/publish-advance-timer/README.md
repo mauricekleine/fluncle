@@ -1,6 +1,6 @@
 # fluncle-publish-advance-timer — the render → publish auto-advance on a host timer
 
-The rave-02 host trigger for the `--no-agent` **render → publish auto-advance** sweep — the last autonomy gap in the finding pipeline. The render conductor finishes a finding's video; this closes the chain to publish with no operator beat between the two: a freshly-rendered, READY finding goes out as a hands-off PUBLIC YouTube Short and a TikTok inbox draft. (TikTok still needs the operator to finish it in-app — the licensed sound attaches only there. That is a platform limit, not ours, and it stays.)
+The host timer checks for completed videos. When automatic publishing is enabled, an eligible video can become a public YouTube Short and a TikTok inbox draft. The operator adds licensed sound and finishes the TikTok post in the app. Video rendering itself stays manual.
 
 The box holds no Postiz key, so it just TRIGGERS — one `curl` POST to the admin-tier `/api/v1/admin/social/publish/advance` per tick, and the Worker does the work behind every safety gate. Zero LLM tokens. A host systemd timer `docker exec`s the baked sweep inside the `hermes` container every 30m.
 
