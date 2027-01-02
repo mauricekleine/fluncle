@@ -51,7 +51,6 @@ export const SERVICE_ORDER = [
   "ssh",
   "onion",
   "hermes",
-  "render-box",
   "disk",
 
   "sweep-errors",
@@ -64,7 +63,6 @@ export const INFRA_SERVICE_LABELS: Record<string, string> = {
   hermes: "Hermes agent",
   onion: "Tor onion",
   r2: "Media storage",
-  "render-box": "Render box",
   "self-deploy": "Self-deploy",
   "self-deploy-sonar": "Self-deploy (sonar)",
   "self-deploy-ssh": "Self-deploy (SSH)",
@@ -81,7 +79,6 @@ export const INFRA_SERVICE_SUBTITLES: Record<string, string> = {
   hermes: "the agent box that runs the automation",
   onion: "the archive over Tor",
   r2: "found.fluncle.com",
-  "render-box": "the scale-to-zero box's reachability",
   "self-deploy": "the agent box rebuilds itself when its tools update",
   "self-deploy-sonar": "the engine pulls a new build when apps/sonar changes",
   "self-deploy-ssh": "the rave terminal rebuilds itself when apps/ssh changes",

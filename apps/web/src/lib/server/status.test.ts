@@ -32,9 +32,14 @@ describe("getServiceStatuses retired-row filter", () => {
     execute.mockReset();
   });
 
-  it("drops the orphaned `automation` aggregate row", async () => {
+  it("drops retired rows even when they still report failures", async () => {
     execute.mockResolvedValue({
-      rows: [row("web"), row("automation"), row("cron.render"), row("render-box")],
+      rows: [
+        row("web"),
+        row("automation"),
+        row("cron.render", { status: "down" }),
+        row("render-box", { status: "degraded" }),
+      ],
     });
 
     const services = await getServiceStatuses(NOW);
@@ -42,11 +47,7 @@ describe("getServiceStatuses retired-row filter", () => {
 
     expect(ids).not.toContain("automation");
 
-    expect(ids.filter((id) => ["web", "cron.render", "render-box"].includes(id))).toEqual([
-      "web",
-      "cron.render",
-      "render-box",
-    ]);
+    expect(ids.filter((id) => ["web", "cron.render", "render-box"].includes(id))).toEqual(["web"]);
   });
 
   it("drops the retired `cron.artist-follow` row", async () => {
@@ -234,7 +235,7 @@ describe("getServiceStatuses — a cron stuck on 'no runs yet' stops being green
   });
 });
 
-describe("operator-only crons on the public status board", () => {
+describe("operator-only and retired services on the public status board", () => {
   beforeEach(() => {
     execute.mockReset();
   });
@@ -242,6 +243,8 @@ describe("operator-only crons on the public status board", () => {
   it("render no row, schedule, or copy on /status", () => {
     const config = getStatusCronConfig();
 
+    expect(config.order).not.toContain("cron.render");
+    expect(config.rows["cron.render"]).toBeUndefined();
     expect(config.order).not.toContain("cron.turso-usage");
     expect(config.rows["cron.turso-usage"]).toBeUndefined();
     expect(config.order).toContain("cron.enrich");
@@ -254,10 +257,18 @@ describe("operator-only crons on the public status board", () => {
 
     const query = execute.mock.calls[0]?.[0] as { args: unknown[]; sql: string };
 
-    const hidden = operatorOnlySurfaces().map((surface) => surface.name);
+    const hidden = query.args.slice(0, -1);
+
+    expect(hidden).toEqual(
+      expect.arrayContaining([
+        ...operatorOnlySurfaces().map((surface) => surface.name),
+        "cron.render",
+        "render-box",
+      ]),
+    );
 
     expect(query.sql).toContain(`where service not in (${hidden.map(() => "?").join(", ")})`);
-    expect(query.args).toEqual([...hidden, 15]);
+    expect(query.args.at(-1)).toBe(15);
   });
 
   it("never surface in the public uptime samples", async () => {
@@ -269,6 +280,13 @@ describe("operator-only crons on the public status board", () => {
           service: "cron.turso-usage",
           status: "ok",
         },
+        {
+          at: "2026-06-25T00:00:00.000Z",
+          latency_ms: null,
+          service: "cron.render",
+          status: "down",
+        },
+        { at: "2026-06-25T00:00:00.000Z", latency_ms: null, service: "render-box", status: "down" },
         { at: "2026-06-25T00:00:00.000Z", latency_ms: 1, service: "cron.enrich", status: "ok" },
       ],
     });

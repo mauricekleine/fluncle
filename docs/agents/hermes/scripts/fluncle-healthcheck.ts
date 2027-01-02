@@ -60,10 +60,6 @@ const STATE_FILE = join(STATE_DIR, "state.json");
 const CRON_OUTPUT_DIR =
   process.env.HEALTHCHECK_CRON_OUTPUT_DIR ?? join(dirname(HOME), "cron", "output");
 
-const RENDER_STATE_FILE = join(HOME, ".render-conductor", "state");
-
-const BOAT_BIN = process.env.BOAT_BIN ?? process.env.BOX_BIN ?? "boat";
-
 const log = (message: string) => console.error(`[fluncle-healthcheck] ${message}`);
 
 type Status = "ok" | "degraded" | "down";
@@ -504,7 +500,6 @@ export const AUTOMATION_CRONS: CronDef[] = [
   { cadenceMs: 15 * 60_000, match: "studio-clip", service: "cron.studio-clip" },
 
   { cadenceMs: 60_000, match: "live", service: "cron.live" },
-  { cadenceMs: 60 * 60_000, match: "render", service: "cron.render" },
 
   { cadenceMs: 30 * 60_000, match: "publish-advance", service: "cron.publish-advance" },
 
@@ -1518,53 +1513,6 @@ export function probeSweepStrain(
   };
 }
 
-function probeRenderBox(): Check {
-  const service = "render-box";
-
-  let conductorState = "";
-
-  if (existsSync(RENDER_STATE_FILE)) {
-    try {
-      conductorState = readFileSync(RENDER_STATE_FILE, "utf8").trim();
-    } catch {
-      conductorState = "";
-    }
-  }
-
-  const stateLabel =
-    conductorState === "idle" || conductorState === "rendering"
-      ? conductorState
-      : conductorState
-        ? "unknown state"
-        : "not yet provisioned";
-
-  let usageSuffix = "";
-
-  const limits = runQuiet(BOAT_BIN, ["--no-update", "limits", "--json"], PROBE_TIMEOUT_MS);
-
-  if (limits.code === 0 && limits.stdout.trim()) {
-    try {
-      const parsed = JSON.parse(limits.stdout) as Record<string, unknown>;
-      const used = parsed.used ?? parsed.hoursUsed ?? parsed.usage;
-      const cap = parsed.limit ?? parsed.hours ?? parsed.cap;
-
-      const isPrimitive = (value: unknown): value is number | string =>
-        typeof value === "number" || typeof value === "string";
-
-      if (isPrimitive(used) && isPrimitive(cap)) {
-        usageSuffix = `, plan ${used}/${cap}`;
-      }
-    } catch {}
-  }
-
-  return {
-    latencyMs: null,
-    message: msg(`${stateLabel}${usageSuffix}`),
-    service,
-    status: "ok",
-  };
-}
-
 function probeHermes(): Check {
   return {
     latencyMs: null,
@@ -2251,7 +2199,6 @@ async function main(): Promise<void> {
 
   const claimed = claimCronDirs(AUTOMATION_CRONS);
   const crons = probeCrons(claimed);
-  const renderBox = probeRenderBox();
   const hermes = probeHermes();
 
   const healthcheck = probeHealthcheck();
@@ -2279,7 +2226,6 @@ async function main(): Promise<void> {
     sweepStrain.check,
     ...crons,
     healthcheck,
-    renderBox,
     hermes,
   ];
 

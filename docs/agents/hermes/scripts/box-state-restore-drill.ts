@@ -250,7 +250,6 @@ export function checkRestoredTree(options: {
 
   const shortfalls = checkBoxStateCoverage({
     entries: present,
-    exists: (relativePath) => existsSync(join(options.root, relativePath)),
   });
 
   for (const shortfall of shortfalls) {
@@ -258,9 +257,7 @@ export function checkRestoredTree(options: {
   }
 
   if (shortfalls.length === 0) {
-    checks.push(
-      "the load-bearing set is present (cron markers, the render conductor's box-id, a 0600 env file)",
-    );
+    checks.push("the load-bearing set is present (cron markers and a 0600 env file)");
   }
 
   return { checks, problems, restoredBytes };

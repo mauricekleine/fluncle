@@ -421,12 +421,16 @@ restore_sweep_timers() {
 
 	local t rearmed=0 count started=0 window=0 spacing=0
 	local order=()
-	count="${#STOPPED_TIMERS[@]}"
 	while IFS= read -r t; do
+		if [ "$t" = "fluncle-render.timer" ]; then
+			log "leaving retired $t stopped"
+			continue
+		fi
 		if [ -n "$t" ]; then order+=("$t"); fi
 	done < <(release_order)
+	count="${#order[@]}"
 
-	if [ "$mode" = "staggered" ]; then
+	if [ "$mode" = "staggered" ] && [ "$count" -gt 0 ]; then
 		window="$(resolve_release_window "$count")"
 		if [ "$window" -le 0 ]; then
 			mode="immediate"

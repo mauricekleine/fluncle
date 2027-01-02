@@ -40,11 +40,11 @@ Each clip is a **log entry** recovered from deep space, not a music visualizer o
 10. **The music dictates the shape:** evolve continuously with the track's energy curve and drop (gated by `judge:metrics` arc/deadness).
 11. **Compose to the vehicle's nature:** hold symmetry when symmetric and commit to dead-centre or decisive off-centre mass when focal; exempt continuous translational fields.
 
-## Live reference and automated conductor
+## Live reference and manual assignments
 
-Before choosing a vehicle, read the live diversity ledger (`bun run --cwd apps/cli fluncle admin tracks vehicles --json` on a dev Mac; the installed `fluncle` binary on the render box) and fetch/view the immediate found-date predecessor poster plus the last ~3 (`curl -s "https://found.fluncle.com/<log-id>/poster.jpg" -o /tmp/ref-<log-id>.jpg`). Judge the rendered pixels, not just the vehicle words.
+Before choosing a vehicle, read the live diversity ledger (`bun run --cwd apps/cli fluncle admin tracks vehicles --json` on a dev Mac; the installed `fluncle` binary elsewhere) and fetch/view the immediate found-date predecessor poster plus the last ~3 (`curl -s "https://found.fluncle.com/<log-id>/poster.jpg" -o /tmp/ref-<log-id>.jpg`). Judge the rendered pixels, not just the vehicle words.
 
-When the hourly render conductor fires (`automation/render-queue.prompt.md` is the authoritative automated contract), `docs/agents/hermes/scripts/assign-video-axes.ts` injects binding environment variables:
+For a manual run, [the queue prompt](automation/render-queue.prompt.md) accepts these optional assignments. Use `docs/agents/hermes/scripts/assign-video-axes.ts` to choose visual axes.
 
 - `FLUNCLE_VIDEO_GRAIN`: assigned grain family (`references/cookbook.md` §grain families).
 - `FLUNCLE_VIDEO_REGISTER`: assigned register, always `representational`.

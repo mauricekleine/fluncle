@@ -151,7 +151,7 @@ export const getRandomTrackSpec = defineSpec({
 export const getStatusSpec = defineSpec({
   access: "public",
   description:
-    "Check whether all of Fluncle's systems are operational. Returns an overall ok flag, a one-line headline, and the current status of each service (the website, the API, the media zone, the SSH terminal, the DNS zone, the Tor mirror, the render box, and the on-box prober). Read-only; the same health the public /status page shows.",
+    "Check whether all of Fluncle's systems are operational. Returns an overall ok flag, a one-line headline, and the current status of each service (the website, the API, the media zone, the SSH terminal, the DNS zone, the Tor mirror, and the on-box prober). Read-only; the same health the public /status page shows.",
   effect: "read",
   input: z.object({}),
   name: "get_status",

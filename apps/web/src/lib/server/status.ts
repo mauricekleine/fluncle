@@ -140,10 +140,20 @@ type HealthSnapshotWriteClient = Pick<Client, "execute">;
 
 const CRON_SURFACES = cronSurfaces();
 const PUBLIC_CRON_SURFACES = publicStatusCronSurfaces();
-const OPERATOR_ONLY_SERVICE_IDS = new Set(operatorOnlySurfaces().map((surface) => surface.name));
+const HIDDEN_SERVICE_IDS = new Set([
+  ...operatorOnlySurfaces().map((surface) => surface.name),
+  "automation",
+  "cron.apple-releases",
+  "cron.artist-follow",
+  "cron.clip-drip",
+  "cron.device-mirror",
+  "cron.label-releases",
+  "cron.render",
+  "render-box",
+]);
 
 export function isPublicStatusService(service: string): boolean {
-  return !OPERATOR_ONLY_SERVICE_IDS.has(service);
+  return !HIDDEN_SERVICE_IDS.has(service);
 }
 
 const STATUS_CRON_CONFIG: StatusCronConfig = {
@@ -189,15 +199,6 @@ const STATUS_PROBER_CADENCE_MS = statusProberCadenceMs();
 const EXPECTED_STATUS_WRITER_CADENCE_MS = new Map<string, number>([
   ...CRON_SURFACES.map((surface) => [surface.name, STATUS_PROBER_CADENCE_MS] as const),
   ...SELF_POSTED_AUTOMATION_ORDER.map((service) => [service, SELF_POSTED_CADENCE_MS] as const),
-]);
-
-const RETIRED_SERVICE_IDS = new Set([
-  "automation",
-  "cron.apple-releases",
-  "cron.artist-follow",
-  "cron.clip-drip",
-  "cron.device-mirror",
-  "cron.label-releases",
 ]);
 
 const NO_RUNS_GRACE_MS = 24 * 60 * 60 * 1000;
@@ -274,9 +275,7 @@ export async function getServiceStatuses(now = Date.now()): Promise<ServiceStatu
   );
 
   const storedRows = typedRows<ServiceStatusRow>(result.rows);
-  const rows = storedRows
-    .filter((row) => !RETIRED_SERVICE_IDS.has(row.service))
-    .map((row) => honestFreshness(honestNoRuns(row, now), now));
+  const rows = storedRows.map((row) => honestFreshness(honestNoRuns(row, now), now));
 
   return storedRows.length === 0
     ? []
@@ -285,12 +284,12 @@ export async function getServiceStatuses(now = Date.now()): Promise<ServiceStatu
 
 export async function getRecentStatusEvents(limit = 15): Promise<StatusEventRow[]> {
   const db = await getDb();
-  const hidden = [...OPERATOR_ONLY_SERVICE_IDS];
+  const hidden = [...HIDDEN_SERVICE_IDS];
   const result = await db.execute({
     args: [...hidden, limit],
     sql: `select id, service, status, message, at
             from status_events
-            ${hidden.length === 0 ? "" : `where service not in (${hidden.map(() => "?").join(", ")})`}
+            where service not in (${hidden.map(() => "?").join(", ")})
             order by at desc, id desc
             limit ?`,
   });

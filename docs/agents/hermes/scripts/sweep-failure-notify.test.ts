@@ -69,7 +69,7 @@ test("an exhausted daily retry alert describes an incomplete payload", () => {
 });
 
 test("other sweep failures retain the missing marker alert", () => {
-  const posted = runNotifier("fluncle-render.service", "1");
+  const posted = runNotifier("fluncle-enrich.service", "1");
   expect(posted).toContain("It died before writing its /status marker");
 });
 

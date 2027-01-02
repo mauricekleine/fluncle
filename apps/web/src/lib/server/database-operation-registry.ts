@@ -258,9 +258,6 @@ export const DATABASE_ADMISSION_SHAPES: Readonly<Record<string, DatabaseAdmissio
   "reach.collect": wholeLifetime(
     "Remote metric collection is interleaved with per-surface durable observations.",
   ),
-  "render.conductor": wholeLifetime(
-    "The non-replayable render claim and completion receipts surround the media process.",
-  ),
   "social.capture": wholeLifetime(
     "The non-replayable platform capture and its publication receipt are one state machine.",
   ),
@@ -556,14 +553,6 @@ export const DATABASE_MUTATION_POLICIES = {
     reconciliation:
       "Read that UTC day's platform/metric rows; replay only inserts identities still absent.",
   },
-  "render.conductor": {
-    evidenceSource: "docs/agents/hermes/scripts/render-conductor.sh",
-    kind: "deliberately-non-replayable",
-    rationale:
-      "Render-box provision, trigger, and park effects cannot share the due-work queue maintenance transaction.",
-    reconciliation:
-      "Inspect the bounded queue item and the conductor's single render-box state before replaying the tick.",
-  },
   "social.capture": {
     evidenceSource: "apps/web/src/lib/server/publish-advance.ts",
     kind: "deliberately-non-replayable",
@@ -705,7 +694,6 @@ export const TRIGGER_MUTATION_POLICY_IDS = {
   "newsletter.draft": "newsletter.draft",
   "projections.repair": "projections.repair",
   "reach.collect": "reach.collect",
-  "render.tracks.queue-read": "due-work.queue-maintenance",
   "social.capture": "social.capture",
   "social.metrics": "social.metrics",
   "social.publish-advance": "social.publish-advance",
@@ -2624,45 +2612,6 @@ export const DATABASE_OPERATION_REGISTRY: readonly RecurringDatabaseOperation[] 
       ),
     ],
     wrapperSource: `${SCRIPTS}/recording-mbids-sweep.sh`,
-  }),
-  defineOperation({
-    accessClass: "write",
-    cadence: every("9min", "60min"),
-    compatibility: { accessClass: "read", mutationTarget: null },
-    directory: "render-timer",
-    heavy: false,
-    mutationTarget: "primary",
-    operationId: "render.conductor",
-    service: "fluncle-render.service",
-    telemetryUnit: "render",
-    timer: "fluncle-render.timer",
-    triggers: [
-      cli(
-        "render.track-read",
-        "read",
-        ["admin", "tracks", "get"],
-        "fluncle admin tracks get <id> --json",
-        `${SCRIPTS}/render-conductor.sh`,
-        { mutationTarget: null },
-      ),
-      cli(
-        "render.tracks.queue-read",
-        "write",
-        ["admin", "tracks", "queue"],
-        "fluncle admin tracks queue --limit 25 --json",
-        `${SCRIPTS}/render-conductor.sh`,
-        { compatibility: DUE_WORK_FLAG_OFF_COMPATIBILITY, mutationTarget: "primary" },
-      ),
-      cli(
-        "render.vehicles-read",
-        "read",
-        ["admin", "tracks", "vehicles"],
-        "fluncle admin tracks vehicles --json",
-        `${SCRIPTS}/render-conductor.sh`,
-        { mutationTarget: null },
-      ),
-    ],
-    wrapperSource: `${SCRIPTS}/render-conductor.sh`,
   }),
   defineOperation({
     accessClass: null,

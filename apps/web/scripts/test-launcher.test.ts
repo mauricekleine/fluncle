@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 
-test("the complete fleet suite uses its launcher exit, while missing launchers and filtered runs stay local", () => {
+test("complete and filtered fleet suites stay local even with a legacy launcher installed", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "web-test-launcher-")));
   try {
     const scripts = join(root, "apps/web/scripts");
@@ -44,19 +44,14 @@ test("the complete fleet suite uses its launcher exit, while missing launchers a
         env,
         stdio: "pipe",
       });
-    const remote = run();
-    expect(remote.status).toBe(17);
-    expect(remote.stdout.toString()).toContain(`--repo ${root}/ --coverage true`);
-    expect(remote.stdout.toString()).not.toContain("LOCAL");
     const filtered = run(["src/example.test.ts"]);
     expect(filtered.status).toBe(23);
     expect(filtered.stdout.toString()).toContain(
       "LOCAL run --coverage.enabled=true src/example.test.ts",
     );
-    rmSync(launcher);
-    const fallback = run();
-    expect(fallback.status).toBe(23);
-    expect(fallback.stdout.toString()).toContain("LOCAL run --coverage.enabled=true");
+    const full = run();
+    expect(full.status).toBe(23);
+    expect(full.stdout.toString()).toContain("LOCAL run --coverage.enabled=true");
   } finally {
     rmSync(root, { force: true, recursive: true });
   }

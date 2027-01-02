@@ -4,7 +4,7 @@ Every pinned/baked version in Fluncle's runtime supply chain, with where it live
 
 All commands assume the repo root as the working directory. The "check latest" one-liners are read-only (npm/curl) — safe to run on any tick.
 
-**Automation covers most of this.** `.github/workflows/hermes-pin-drift.yml` (the script `.github/scripts/hermes-pin-drift.sh`) sweeps item **1** (the `oven/bun` base = bun), item **3** (the `fluncle` CLI), and item **7** (yt-dlp) on every `fluncle` release + hourly, and opens a PR for a safe bump (a major is reported); it also watches item **2** (node) for a newer same-major release with a published image and for a rebuilt digest on the pinned tag, and reports both in its operator-decision issue without editing a pin; the nightly `mk-dependency-upgrades` routine owns item **6** (the Actions digests); the operator's agent layer owns item **4** (Claude Code) through a sync PR; items **2**, **5**, **8**, and **9** (node, boat.dev, uv, gh) are pinned but manual-watch. This inventory stays the source of truth the workflow encodes and the operator's runbook for the brakes it reports.
+**Automation covers most of this.** `.github/workflows/hermes-pin-drift.yml` (the script `.github/scripts/hermes-pin-drift.sh`) sweeps item **1** (the `oven/bun` base = bun), item **3** (the `fluncle` CLI), and item **6** (yt-dlp) on every `fluncle` release + hourly, and opens a PR for a safe bump (a major is reported); it also watches item **2** (node) for a newer same-major release with a published image and for a rebuilt digest on the pinned tag, and reports both in its operator-decision issue without editing a pin; the nightly `mk-dependency-upgrades` routine owns item **5** (the Actions digests); the operator's agent layer owns item **4** (Claude Code) through a sync PR; items **2**, **7**, and **8** (node, uv, gh) are pinned but manual-watch. This inventory stays the source of truth the workflow encodes and the operator's runbook for the brakes it reports.
 
 **A pin absent from this inventory is a pin nobody watches.** Every baked binary needs a row here. Item-level failures (e.g. `ytDlpFailures`) do not flip a run's verdict, so an unlisted pin that falls behind fails silently while each tick reports healthy.
 
@@ -94,19 +94,7 @@ The image is built `FROM oven/bun:<ver>-debian@sha256:<digest>` (Debian trixie),
 
 ---
 
-## 5. boat.dev CLI (the render box transport) — PINNED, MANUAL-WATCH TIER
-
-- **File:** `docs/agents/hermes/Dockerfile`, the `boat-cli-v<ver>` install block.
-- **Marker:** `releases/download/boat-cli-v<ver>/boat-linux-` — an arch-aware release binary installed straight to `/usr/local/bin/boat`, checksum-verified against the release's published `SHA256SUMS` and smoked at bake time (`boat --version` must report the pin).
-- **Current pin:** `grep 'boat-cli-v' docs/agents/hermes/Dockerfile`.
-- **Why pinned rather than installed:** the vendor's `boat.dev/install` script tracks whatever it currently ships and ends in an interactive `onboard` no build can answer. A pin also stops a self-updating CLI from changing the conductor's verbs under it — but only together with the global `--no-update` every conductor call passes, because the binary still checks for a newer release on each run.
-- **Check latest:** the vendor's release list (`ariana-dot-dev/agent-server`, tags `boat-cli-v*`). The plain `boat-cli-vX.Y.Z` tags are the prod releases; a suffixed tag (`-staging1`, `-amsterdam1`, …) is a region or staging build and is not the pin. Read it; do not auto-apply.
-- **Action on a sweep:** **never bump automatically** — MANUAL-watch tier like gh, deliberately outside `hermes-pin-drift.sh`. Report drift, and keep the standing note that the conductor is re-verified after a rebuild (`render-conductor.sh --preflight` — it logs in, lists, and prints the pick without touching a box) — operator / `fluncle-healthcheck` work, NOT the pin-watch post-swap smoke (that smoke is only `fluncle version` + container-running).
-- **Safety:** always **brake**. The CLI's verbs and their blocking/non-blocking behaviour are the conductor's contract (`login`/`list`/`new`/`ssh`/`scp`/`resume`/`stop`/`extend`, the restoring retry code, and `resume`'s readiness wait), so a bump can silently re-shape the render path. A bump ships as its own PR with `render-conductor.sh` + `provision-rave-03.sh` + their tests re-read, a `--preflight` run on the box, and one attended render behind it.
-
----
-
-## 6. GitHub Actions pins
+## 5. GitHub Actions pins
 
 Every action stays pinned to an immutable commit. The nightly `mk-dependency-upgrades` routine inventories Actions with taze, applies mature same-major updates, and reports new majors as proposals. `taze.config.ts` holds mutable branch-tip actions for explicit review.
 
@@ -115,7 +103,7 @@ Every action stays pinned to an immutable commit. The nightly `mk-dependency-upg
 
 ---
 
-## 7. yt-dlp (the capture fetcher) — AUTO-BUMPED, CALENDAR-VERSIONED
+## 6. yt-dlp (the capture fetcher) — AUTO-BUMPED, CALENDAR-VERSIONED
 
 - **File:** `docs/agents/hermes/Dockerfile`, the early `yt-dlp` layer.
 - **Marker:** `curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/download/<ver>/yt-dlp_linux`
@@ -138,7 +126,7 @@ Every action stays pinned to an immutable commit. The nightly `mk-dependency-upg
 
 ---
 
-## 8. uv (the MuQ Python installer) — PINNED, MANUAL-WATCH TIER
+## 7. uv (the MuQ Python installer) — PINNED, MANUAL-WATCH TIER
 
 - **File:** `docs/agents/hermes/Dockerfile`, `COPY --from=ghcr.io/astral-sh/uv:<ver>@sha256:… /uv /uvx /usr/local/bin/`.
 - **Why it is there:** it installs the standalone Python the MuQ venv needs (Debian trixie's apt Python is newer than `muq` supports) and builds that venv.
@@ -149,7 +137,7 @@ Every action stays pinned to an immutable commit. The nightly `mk-dependency-upg
 
 ---
 
-## 9. gh (the audit PR driver) — PINNED, MANUAL-WATCH TIER
+## 8. gh (the audit PR driver) — PINNED, MANUAL-WATCH TIER
 
 - **File:** `docs/agents/hermes/Dockerfile`, the `github.com/cli/cli/releases/download/v<ver>/gh_<ver>_linux_` install block.
 - **Current pin:** `grep -o 'cli/cli/releases/download/v[0-9.]*' docs/agents/hermes/Dockerfile`.
@@ -167,8 +155,7 @@ Every action stays pinned to an immutable commit. The nightly `mk-dependency-upg
 | 2   | node + npm          | `Dockerfile` `COPY --from=node:<ver>-trixie-slim@sha256:`                           | `grep 'COPY --from=node:'`     | nodejs.org dist index + Docker Hub tag       | **Never** (workflow reports)    |
 | 3   | `fluncle` CLI       | `Dockerfile` `releases/download/v<ver>/fluncle-linux-` (standalone binary)          | `grep 'download/v.*/fluncle-'` | `npm view fluncle version`                   | patch/minor yes, major brake    |
 | 4   | Claude Code CLI     | `Dockerfile` `@anthropic-ai/claude-code@`                                           | `grep 'claude-code@'`          | `npm view @anthropic-ai/claude-code version` | **Never** (agent-layer sync PR) |
-| 5   | boat.dev CLI        | `Dockerfile` `releases/download/boat-cli-v<ver>/boat-linux-`                        | `grep 'boat-cli-v'`            | vendor release list (`boat-cli-v*` tags)     | **Never** (manual watch)        |
-| 6   | GitHub Actions pins | `.github/workflows/*.yml` `uses: …@<sha> # vN`                                      | `grep 'uses:.*@'`              | Root taze inventory                          | **Nightly dependency routine**  |
-| 7   | yt-dlp              | `Dockerfile` `yt-dlp/releases/download/<ver>/yt-dlp_linux`                          | `grep 'yt-dlp/releases/down'`  | yt-dlp GH `releases/latest`                  | **Always** (staleness = outage) |
-| 8   | uv                  | `Dockerfile` `COPY --from=ghcr.io/astral-sh/uv:<ver>@sha256:`                       | `grep 'astral-sh/uv:'`         | uv GH `releases/latest`                      | **Never** (manual watch)        |
-| 9   | gh                  | `Dockerfile` `cli/cli/releases/download/v<ver>/gh_`                                 | `grep 'cli/cli/releases'`      | gh GH `releases/latest`                      | **Never** (manual watch)        |
+| 5   | GitHub Actions pins | `.github/workflows/*.yml` `uses: …@<sha> # vN`                                      | `grep 'uses:.*@'`              | Root taze inventory                          | **Nightly dependency routine**  |
+| 6   | yt-dlp              | `Dockerfile` `yt-dlp/releases/download/<ver>/yt-dlp_linux`                          | `grep 'yt-dlp/releases/down'`  | yt-dlp GH `releases/latest`                  | **Always** (staleness = outage) |
+| 7   | uv                  | `Dockerfile` `COPY --from=ghcr.io/astral-sh/uv:<ver>@sha256:`                       | `grep 'astral-sh/uv:'`         | uv GH `releases/latest`                      | **Never** (manual watch)        |
+| 8   | gh                  | `Dockerfile` `cli/cli/releases/download/v<ver>/gh_`                                 | `grep 'cli/cli/releases'`      | gh GH `releases/latest`                      | **Never** (manual watch)        |

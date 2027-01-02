@@ -6,7 +6,7 @@ description: >-
 
 # Fluncle surface smoke
 
-Confirm every surface still answers at the right tier after a change. This is route/surface **RESOLUTION** ("does the endpoint exist and answer correctly?") — the complement to `/status` + `fluncle status`, which cover service **HEALTH** (web / r2 / dns / ssh / crons / render-box / hermes up?). This sweep catches deleted or moved routes that return `404` while service-health probes remain green.
+Confirm every surface still answers at the right tier after a change. This is route/surface **RESOLUTION** ("does the endpoint exist and answer correctly?") — the complement to `/status` + `fluncle status`, which cover service **HEALTH** (web / r2 / dns / ssh / crons / hermes up?). This sweep catches deleted or moved routes that return `404` while service-health probes remain green.
 
 It is a skill, not a command, on purpose: surfaces shift, and judging each result (regression vs. POST-only op vs. expected-by-design) needs reasoning a frozen script can't carry. Half the job is interpretation — see **Judgment** below.
 

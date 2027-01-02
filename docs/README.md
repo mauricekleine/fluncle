@@ -42,7 +42,7 @@ Read the entry matching the area you are changing before editing it. [AGENTS.md]
 - [docs/galaxy-sprites.md](../docs/galaxy-sprites.md) - read when making Galaxy sprite or audio assets.
 - [docs/agents/prompt-registry.md](../docs/agents/prompt-registry.md) - read before changing any runtime model prompt; a DB row overrides the baked default.
 - [docs/agents/enrichment-agent.md](../docs/agents/enrichment-agent.md) - bootstrap for the async track agent (enrich → video → publish).
-- [docs/agents/render-conductor.md](../docs/agents/render-conductor.md) - read when changing the per-finding video render pipeline or its conductor.
+- [fluncle-video](../packages/skills/fluncle-video/SKILL.md) - read when changing per-finding video renders.
 - [packages/skills/fluncle-box-restore](../packages/skills/fluncle-box-restore) - read when rebuilding the sweep host or checking restore readiness.
 - [docs/agents/hermes-agent.md](../docs/agents/hermes-agent.md) - read when changing the Hermes sweep box, its agent-token role model, or its secrets.
 - [docs/agents/observation-agent.md](../docs/agents/observation-agent.md) - read when changing the audio observation or its voice gate.

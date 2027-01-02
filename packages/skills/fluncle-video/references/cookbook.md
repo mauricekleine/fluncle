@@ -332,7 +332,7 @@ The low-step idiom that makes 24–40 steps look intentional: (1) **jitter the r
 
 The second route into a presence render: instead of raymarching the subject, the agent AUTHORS a high-craft still — the **plate** — with an image model, uploads it to the finding's own bundle, and the shader treats it as scenery loaded via `ShaderLayer`'s `textures` prop. Why it works is the layer-split law with the subject half already paid for: a plate natively carries all three name-carriers — a real silhouette, real depth cues (one light, occlusion, atmospheric perspective), real luma ordering — at a fidelity no marched SDF reaches, so the shader spends its ENTIRE budget on the surface treatment and the motion. Everything in §presence staging still governs the result (the three-clocks law, the witness split, the arc-vs-flash tension, the presence killers); the plate changes where the subject COMES FROM, never what the music may touch. A plate render is `--register representational` by definition and must still survive the stranger test on the shipped poster.
 
-The lane is GATED ON THE KEY: plate generation needs `GEMINI_API_KEY` in the environment (the concrete source is the operator's Ops Runbook — locally a `~/.fluncle/gemini.env` to source, on the render box the container environment). No key, no plate lane: author a procedural register instead and say so in the run report — never block a render waiting for a credential.
+The lane is GATED ON THE KEY: plate generation needs `GEMINI_API_KEY` in the environment (the concrete source is the operator's Ops Runbook — locally a `~/.fluncle/gemini.env` to source). No key, no plate lane: author a procedural register instead and say so in the run report — never block a render waiting for a credential.
 
 ### (a) plate generation (Gemini)
 
@@ -417,7 +417,7 @@ The moodboard names three ways to HOLD the finding that cut across texture famil
 - **floating plate** — the finding as a discrete object in the void, a thing you could pick up and turn over: a bounded soft-edged panel (an sdf rect) holding the vehicle on near-black, with a faint mirrored falloff below it.
 - **sleeve-as-logbook** — a recovered record sleeve whose print marginalia (side, title, runtime, catalog stamp) survives as archive typography while the image decays. The found object IS the HUD — let `TypePlate`'s telemetry read as the sleeve's own catalog print up a margin.
 
-Most clips need NO device — the field IS the frame, and that's the strongest default. But a portal/plate/sleeve, used sparingly, makes the clip feel like a page from the logbook rather than a loop. On the AUTOMATED feed a framing device is a deliberate MANUAL-render exception — the conductor stages representational every run (the register is a prerequisite, doctrine 3), so reach for a portal/plate/sleeve on a hand-authored render.
+Most clips need NO device — the field IS the frame, and that's the strongest default. But a portal/plate/sleeve, used sparingly, makes the clip feel like a page from the logbook rather than a loop. Use a framing device only for a deliberate manual composition.
 
 ### Density: dots, particles, flocks (the sparse-flock fix)
 

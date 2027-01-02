@@ -54,7 +54,7 @@ cd packages/ui && bunx --bun shadcn@latest add dialog
 - Lint and format: `bun run format` and `bun run lint` use the pinned Bun release's `bun fmt` and `bun lint`. Run `bun run check` from the repo root for broad validation.
 - Web changes: `bun run --cwd apps/web typecheck`, `bun run --cwd apps/web build`, and `bun run --cwd apps/web lint` when relevant.
 - Comments: run `bun test scripts/non-js-comments.test.ts` to check tracked shell, YAML, Python, and Dockerfiles. Python docstrings are also errors. See [static policy](./quality-system.md#static-policy) for the syntax allowances.
-- Complete web tests in fleet runs (`FLEET_CPU_CAP=1`) use `hyperspeed-boat-check` when installed. The launcher runs public committed source in an isolated sandbox with coverage and returns the suite's exact result; unavailable infrastructure or uncommitted source falls back locally. Interactive and filtered tests run locally. Set `FLEET_BOAT_CHECK=0` to keep a fleet check local.
+- All web tests run locally in the checkout, including complete fleet suites.
 - CLI changes: `bun run --cwd apps/cli typecheck` and focused CLI commands such as `bun run --cwd apps/cli fluncle recent --limit 1 --json` when behavior changes.
 - Raycast changes: use the root `verify` command for focused lint, typechecks and tests; `bun run --cwd apps/raycast build` remains the package build check. The standalone `bun run --cwd apps/raycast lint` is incompatible with the pinned TypeScript 7 API and stays outside verify.
 - Go app changes (`apps/ssh` the rave terminal, `apps/dns` the DNS server): `go build -C apps/<app> ./...`, `gofmt -l apps/<app>` (must list nothing), and `go vet -C apps/<app> ./...`.

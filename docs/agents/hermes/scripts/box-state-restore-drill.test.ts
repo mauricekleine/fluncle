@@ -402,32 +402,14 @@ describe("everything a restore must refuse", () => {
 });
 
 describe("the load-bearing set — derived from the producer's include list", () => {
-  test("an archive without the render conductor fails the drill", async () => {
-    const produced = await produce([".render-conductor"]);
-    const { problems, scratch } = await drill(produced);
-
-    try {
-      expect(problems.join(" | ")).toContain("the render conductor's box-id");
-    } finally {
-      rmSync(scratch, { force: true, recursive: true });
-    }
-  });
-
-  test("a .render-conductor archived WITHOUT its box-id fails too", () => {
-    const shortfalls = checkBoxStateCoverage({
-      entries: ["state.db", "memories", "cron/output", "home/.render-conductor", "home/x.env"],
-      exists: (path) => path !== "home/.render-conductor/box-id",
-    });
-
-    expect(shortfalls.map((shortfall) => shortfall.detail)).toEqual([
-      "home/.render-conductor is missing box-id",
-    ]);
+  test("a fresh archive needs no legacy render state", async () => {
+    const { problems } = await drill(await produce([".render-conductor"]));
+    expect(problems).toEqual([]);
   });
 
   test("no env file at all ⇒ the credential-bearing half went missing", () => {
     const shortfalls = checkBoxStateCoverage({
       entries: ["state.db", "memories", "cron/output", "home/.render-conductor"],
-      exists: () => true,
     });
 
     expect(shortfalls.map((shortfall) => shortfall.what)).toEqual([
@@ -439,14 +421,12 @@ describe("the load-bearing set — derived from the producer's include list", ()
     expect(
       checkBoxStateCoverage({
         entries: ["home/.render-conductor", "home/x.env"],
-        exists: () => true,
       }).map((shortfall) => shortfall.what),
     ).toEqual(["the cron run markers"]);
 
     expect(
       checkBoxStateCoverage({
         entries: ["cron/output", "home/.render-conductor", "home/x.env"],
-        exists: () => true,
       }),
     ).toEqual([]);
   });
@@ -462,7 +442,6 @@ describe("the load-bearing set — derived from the producer's include list", ()
             `${home}/.render-conductor`,
             `${home}/.fluncle-secrets.env`,
           ],
-          exists: () => true,
         }),
       ).toEqual([]);
     }

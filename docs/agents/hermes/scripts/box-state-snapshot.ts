@@ -33,8 +33,6 @@ export type BoxStateEntry = { bytes: number; path: string };
 export type BoxStateInclude = {
   base: "dataRoot" | "home";
 
-  contains?: readonly string[];
-
   path: string;
 
   required: boolean;
@@ -47,10 +45,9 @@ export const BOX_STATE_INCLUDES: readonly BoxStateInclude[] = [
   { base: "dataRoot", path: join("cron", "output"), required: true, what: "the cron run markers" },
   {
     base: "home",
-    contains: ["box-id"],
     path: ".render-conductor",
-    required: true,
-    what: "the render conductor's box-id + poison ledger",
+    required: false,
+    what: "legacy render history",
   },
   {
     base: "home",
@@ -111,7 +108,6 @@ export type BoxStateShortfall = { detail: string; what: string };
 
 export function checkBoxStateCoverage(options: {
   entries: readonly string[];
-  exists: (relativePath: string) => boolean;
 }): BoxStateShortfall[] {
   const normalise = (path: string) => path.split(sep).join("/").replace(/^\.\//, "");
   const entries = options.entries.map(normalise);
@@ -123,17 +119,8 @@ export function checkBoxStateCoverage(options: {
     }
 
     const wanted = normalise(include.path);
-    const matched = entries.find((entry) => entry === wanted || entry.endsWith(`/${wanted}`));
-
-    if (matched === undefined) {
+    if (!entries.some((entry) => entry === wanted || entry.endsWith(`/${wanted}`))) {
       shortfalls.push({ detail: `no archived entry for ${wanted}`, what: include.what });
-      continue;
-    }
-
-    for (const nested of include.contains ?? []) {
-      if (!options.exists(`${matched}/${nested}`)) {
-        shortfalls.push({ detail: `${matched} is missing ${nested}`, what: include.what });
-      }
     }
   }
 
