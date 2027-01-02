@@ -13,6 +13,7 @@ let directory: string;
 
 const lookupSpotifyIdsByMbid = vi.fn();
 const fetchTrackMetadata = vi.fn();
+const fetchSpotifyEmbedTrackMetadata = vi.fn();
 const findSpotifyTrackByIsrc = vi.fn();
 const searchTrackCandidates = vi.fn();
 
@@ -51,6 +52,10 @@ vi.mock("./spotify", async (importOriginal) => {
 });
 
 const searchDeezerCandidates = vi.fn();
+
+vi.mock("./spotify-embed", () => ({
+  fetchSpotifyEmbedTrackMetadata: (...args: unknown[]) => fetchSpotifyEmbedTrackMetadata(...args),
+}));
 
 vi.mock("./deezer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./deezer")>();
@@ -133,6 +138,8 @@ beforeEach(async () => {
   db = await createIntegrationDb({ url: `file:${join(directory, "anchor.db")}` });
   lookupSpotifyIdsByMbid.mockReset();
   fetchTrackMetadata.mockReset();
+  fetchSpotifyEmbedTrackMetadata.mockReset();
+  fetchSpotifyEmbedTrackMetadata.mockResolvedValue(null);
   findSpotifyTrackByIsrc.mockReset();
   searchTrackCandidates.mockReset();
 
@@ -1278,5 +1285,77 @@ describe("anchorTrack — the admission rule is re-checked at the write boundary
     const state = await askState("mb_admitted_miss");
     expect(state.asked).toBeNull();
     expect(state.attempted).not.toBeNull();
+  });
+
+  it("anchors an exact-ISRC search hit in one Spotify call when search payload already carries title, durationMs, and isrc", async () => {
+    const { resolveAnchorFree } = await import("./anchor");
+    const { setAnchorSpotifySearchEnabled } = await import("./anchor-spotify-search");
+
+    await setAnchorSpotifySearchEnabled(true);
+    await seedCatalogue({
+      artists: ["Etherwood"],
+      durationMs: 261_901,
+      isrc: "ROWISRC0001",
+      title: "Weightless",
+      trackId: "mb_isrc_single_call",
+    });
+    findSpotifyTrackByIsrc.mockResolvedValue({
+      match: {
+        albumImageUrl: "https://i.scdn.co/image/cover",
+        artists: [{ id: "sp-etherwood", name: "Etherwood" }],
+        durationMs: 261_800,
+        isrc: "ROWISRC0001",
+        spotifyUri: "spotify:track:spISRC",
+        spotifyUrl: "https://open.spotify.com/track/spISRC",
+        title: "Weightless",
+        trackId: "spISRC",
+      },
+      rateLimited: false,
+    });
+
+    const result = await resolveAnchorFree("mb_isrc_single_call", NON_FRIDAY);
+
+    expect(result.anchored).toBe(true);
+    expect(result.source).toBe("spotify-isrc");
+    expect(result.verifiedBy).toBe("isrc");
+    expect(fetchTrackMetadata).not.toHaveBeenCalled();
+    expect(searchTrackCandidates).not.toHaveBeenCalled();
+  });
+
+  it("resolves a ListenBrainz hit via public Spotify embed when the anchor daily budget is exhausted", async () => {
+    const { resolveAnchorFree } = await import("./anchor");
+    const { setSpotifyConsumerDailyBudget } = await import("./spotify-budget");
+
+    await setSpotifyConsumerDailyBudget("anchor", 0);
+    await seedCatalogue({
+      artists: ["Etherwood"],
+      durationMs: 261_901,
+      isrc: "ROWISRC0001",
+      mbid: "mbid-embed",
+      title: "Weightless",
+      trackId: "mb_lb_embed",
+    });
+    lookupSpotifyIdsByMbid.mockResolvedValue({
+      artistName: "Etherwood",
+      recordingMbid: "mbid-embed",
+      spotifyTrackIds: ["7gSQv1OHpkIoAdUiRLdmI6"],
+      trackName: "Weightless",
+    });
+    fetchSpotifyEmbedTrackMetadata.mockResolvedValue({
+      albumImageUrl: "https://image-cdn-ak.spotifycdn.com/image/large",
+      artists: [{ id: "sp-etherwood", name: "Etherwood" }],
+      durationMs: 261_800,
+      spotifyTrackId: "7gSQv1OHpkIoAdUiRLdmI6",
+      title: "Weightless",
+    });
+
+    const result = await resolveAnchorFree("mb_lb_embed", NON_FRIDAY);
+
+    expect(result.anchored).toBe(true);
+    expect(result.source).toBe("listenbrainz");
+    expect(result.verifiedBy).toBe("search");
+    expect(result.listenbrainzOutcome).toBe("anchored");
+    expect(fetchSpotifyEmbedTrackMetadata).toHaveBeenCalledWith("7gSQv1OHpkIoAdUiRLdmI6");
+    expect(fetchTrackMetadata).not.toHaveBeenCalled();
   });
 });

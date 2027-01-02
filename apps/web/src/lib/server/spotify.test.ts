@@ -488,3 +488,58 @@ describe("the publish grant's authorize URL — the scope pin", () => {
     expect(scopes).toEqual(["user-read-email"]);
   });
 });
+
+describe("findSpotifyTrackByIsrc", () => {
+  it("returns title, durationMs, and isrc from the search track payload so callers need no second metadata fetch", async () => {
+    selectQueue = [{ access_token: "isrc-token", expires_at: future(), refresh_token: "refresh" }];
+    spotifyBudget.hold.mockResolvedValue(null);
+    spotifyBudget.charge.mockResolvedValue(true);
+    spotifyBudget.isAvailable.mockResolvedValue(true);
+    spotifyBudget.record.mockResolvedValue(true);
+    spotifyBudget.recordDaily.mockResolvedValue(undefined);
+    const { findSpotifyTrackByIsrc } = await import("./spotify");
+
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.startsWith(SEARCH_PREFIX)) {
+        return new Response(
+          JSON.stringify({
+            tracks: {
+              items: [
+                {
+                  album: {
+                    images: [{ height: 640, url: "https://i.scdn.co/image/cover", width: 640 }],
+                  },
+                  artists: [{ id: "sp-etherwood", name: "Etherwood" }],
+                  duration_ms: 261_800,
+                  external_ids: { isrc: "GBCJY1300173" },
+                  external_urls: { spotify: "https://open.spotify.com/track/spISRC" },
+                  id: "spISRC",
+                  name: "Weightless",
+                  uri: "spotify:track:spISRC",
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    const result = await findSpotifyTrackByIsrc("GBCJY1300173");
+
+    expect(result).toEqual({
+      match: {
+        albumImageUrl: "https://i.scdn.co/image/cover",
+        artists: [{ id: "sp-etherwood", name: "Etherwood" }],
+        durationMs: 261_800,
+        isrc: "GBCJY1300173",
+        spotifyUri: "spotify:track:spISRC",
+        spotifyUrl: "https://open.spotify.com/track/spISRC",
+        title: "Weightless",
+        trackId: "spISRC",
+      },
+      rateLimited: false,
+    });
+  });
+});

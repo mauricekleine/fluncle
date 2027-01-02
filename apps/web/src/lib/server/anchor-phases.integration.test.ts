@@ -13,6 +13,7 @@ let directory: string;
 
 const lookupSpotifyIdsByMbid = vi.fn();
 const fetchTrackMetadata = vi.fn();
+const fetchSpotifyEmbedTrackMetadata = vi.fn();
 const findSpotifyTrackByIsrc = vi.fn();
 const searchTrackCandidates = vi.fn();
 
@@ -35,6 +36,10 @@ vi.mock("./spotify", async (importOriginal) => {
     searchTrackCandidates: (...args: unknown[]) => searchTrackCandidates(...args),
   };
 });
+
+vi.mock("./spotify-embed", () => ({
+  fetchSpotifyEmbedTrackMetadata: (...args: unknown[]) => fetchSpotifyEmbedTrackMetadata(...args),
+}));
 
 async function seedTrack(trackId: string, isrc: null | string, mbid = "mbid"): Promise<void> {
   await writeTrackFixture(db, {
@@ -86,6 +91,7 @@ beforeEach(async () => {
   });
   lookupSpotifyIdsByMbid.mockReset().mockResolvedValue({ outcome: "no-map" });
   fetchTrackMetadata.mockReset().mockResolvedValue(metadata);
+  fetchSpotifyEmbedTrackMetadata.mockReset().mockResolvedValue(null);
   findSpotifyTrackByIsrc.mockReset().mockResolvedValue({ rateLimited: false });
   searchTrackCandidates.mockReset().mockResolvedValue([]);
 });
@@ -1457,5 +1463,61 @@ describe("anchor phases", () => {
     expect(verdict.apifyEligible).toBe(false);
     expect(verdict.apifyIneligibleReason).toBe("awaiting_free_ask");
     expect(verdict.spotifySearchDone).toBe(false);
+  });
+
+  it("anchors phased exact-ISRC hits in one Spotify call without calling fetchTrackMetadata", async () => {
+    const { setAnchorSpotifySearchEnabled } = await import("./anchor-spotify-search");
+    await setAnchorSpotifySearchEnabled(true);
+    await seedTrack("phased-isrc-single", "ROWISRC0001");
+    findSpotifyTrackByIsrc.mockResolvedValue({
+      match: {
+        albumImageUrl: null,
+        artists: [{ id: "artist-1", name: "Etherwood" }],
+        durationMs: 261_800,
+        isrc: "ROWISRC0001",
+        spotifyUri: "spotify:track:spotify-1",
+        spotifyUrl: "https://open.spotify.com/track/spotify-1",
+        title: "Weightless",
+        trackId: "spotify-1",
+      },
+      rateLimited: false,
+    });
+
+    const verdict = await phasedResolve("phased-isrc-single");
+
+    expect(verdict.anchored).toBe(true);
+    expect(verdict.source).toBe("spotify-isrc");
+    expect(verdict.verifiedBy).toBe("isrc");
+    expect(fetchTrackMetadata).not.toHaveBeenCalled();
+  });
+
+  it("anchors phased ListenBrainz hits via public Spotify embed when the daily anchor budget is spent", async () => {
+    const { setSpotifyConsumerDailyBudget } = await import("./spotify-budget");
+    await setSpotifyConsumerDailyBudget("anchor", 0);
+    await seedTrack("phased-lb-embed", "ROWISRC0001", "mbid-phased-embed");
+    lookupSpotifyIdsByMbid.mockResolvedValue({
+      match: {
+        artistName: "Etherwood",
+        recordingMbid: "mbid-phased-embed",
+        spotifyTrackIds: ["7gSQv1OHpkIoAdUiRLdmI6"],
+        trackName: "Weightless",
+      },
+      outcome: "match",
+    });
+    fetchSpotifyEmbedTrackMetadata.mockResolvedValue({
+      albumImageUrl: null,
+      artists: [{ id: "artist-1", name: "Etherwood" }],
+      durationMs: 261_800,
+      spotifyTrackId: "7gSQv1OHpkIoAdUiRLdmI6",
+      title: "Weightless",
+    });
+
+    const verdict = await phasedResolve("phased-lb-embed");
+
+    expect(verdict.anchored).toBe(true);
+    expect(verdict.source).toBe("listenbrainz");
+    expect(verdict.listenbrainzOutcome).toBe("anchored");
+    expect(fetchSpotifyEmbedTrackMetadata).toHaveBeenCalledWith("7gSQv1OHpkIoAdUiRLdmI6");
+    expect(fetchTrackMetadata).not.toHaveBeenCalled();
   });
 });
