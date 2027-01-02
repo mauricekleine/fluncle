@@ -122,10 +122,10 @@ post_health() {
 			return 0
 			;;
 		esac
-		if printf '%s' "$response_body" | grep -Eq '"outcome"[[:space:]]*:[[:space:]]*"committed"'; then
+		if grep -Eq '"outcome"[[:space:]]*:[[:space:]]*"committed"' <<<"$response_body"; then
 			return 0
 		fi
-		if printf '%s' "$response_body" | grep -Eq '"outcome"[[:space:]]*:[[:space:]]*"safely-retryable"' && [ "$attempt" -lt 2 ]; then
+		if grep -Eq '"outcome"[[:space:]]*:[[:space:]]*"safely-retryable"' <<<"$response_body" && [ "$attempt" -lt 2 ]; then
 			continue
 		fi
 		log "record_health reconciliation did not authorize replay"
@@ -234,7 +234,7 @@ GO
 		fi
 	fi
 	NEW_SHA="$("$REF_PARSER_BIN" "$REF_JSON" 2>/dev/null || true)"
-	if ! printf '%s' "$NEW_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+	if ! [[ "$NEW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
 		rm -rf "$ARCHIVE_WORK"
 		die "the public main ref did not resolve to a commit SHA"
 	fi
@@ -278,7 +278,7 @@ GO
 	SYNC_KIND="archive"
 fi
 
-printf '%s' "$NEW_SHA" | grep -Eq '^[0-9a-f]{40}$' || die "synced source has no full commit SHA"
+[[ "$NEW_SHA" =~ ^[0-9a-f]{40}$ ]] || die "synced source has no full commit SHA"
 OLD_SHA="$(cat "$SHA_FILE" 2>/dev/null || true)"
 
 compiled_manifest() {
@@ -345,20 +345,25 @@ fi
 BUILD_OUT="$(mktemp -d "${TMPDIR:-/tmp}/ssh-freshen.XXXXXX")"
 trap 'rm -rf "$BUILD_OUT"' EXIT
 NEW_BIN="$BUILD_OUT/fluncle-ssh"
+SSH_SMOKE="$BUILD_OUT/ssh-smoke"
 
 mkdir -p "$GO_CACHE_ROOT/path" "$GO_CACHE_ROOT/build"
 log "building $NEW_BIN from $SOURCE_DIR/$APP_SRC (commit ${NEW_SHA:0:12})"
-if ! (cd "$SOURCE_DIR/$APP_SRC" &&
-	CGO_ENABLED=0 GOPATH="$GO_CACHE_ROOT/path" GOCACHE="$GO_CACHE_ROOT/build" \
-		go build -o "$NEW_BIN" .); then
-	alert "🛰️ ssh-freshen: BUILD FAILED for ${NEW_SHA:0:12} on rave-01 — box untouched, staying on the current SSH binary"
+if ! (
+	export CGO_ENABLED=0 GOPATH="$GO_CACHE_ROOT/path" GOCACHE="$GO_CACHE_ROOT/build"
+	cd "$SOURCE_DIR/$APP_SRC" &&
+		go build -o "$NEW_BIN" . &&
+		go build -o "$SSH_SMOKE" ./deploy/ssh-smoke
+); then
+	alert "🛰️ ssh-freshen: BUILD FAILED for ${NEW_SHA:0:12}. Keeping the current SSH binary."
 	post_health degraded "an SSH terminal update failed to build; staying on the current binary"
 	die "go build failed"
 fi
 [ -x "$NEW_BIN" ] || die "build produced no executable at $NEW_BIN"
+[ -x "$SSH_SMOKE" ] || die "build produced no SSH smoke check"
 
 presmoke_fail() {
-	alert "🛰️ ssh-freshen: PRE-SMOKE FAILED ($1) for ${NEW_SHA:0:12} on rave-01 — box untouched, staying on the current SSH binary"
+	alert "🛰️ ssh-freshen: PRE-SMOKE FAILED ($1) for ${NEW_SHA:0:12}. Keeping the current SSH binary."
 	post_health degraded "an SSH terminal update failed validation; box untouched on the current binary"
 	die "pre-smoke failed: $1"
 }
@@ -400,12 +405,8 @@ for _ in $(seq 1 50); do
 done
 [ "$booted" = "1" ] || presmoke_fail "new binary did not open $SMOKE_PORT within ~10s"
 
-if command -v ssh-keyscan >/dev/null 2>&1; then
-	if ! ssh-keyscan -T 8 -p "$SMOKE_PORT" 127.0.0.1 2>/dev/null | grep -q .; then
-		presmoke_fail "new binary did not complete an SSH key exchange on $SMOKE_PORT"
-	fi
-elif ! grep -q 'listening on' "$SMOKE_LOG"; then
-	presmoke_fail "new binary did not report listening (ssh-keyscan unavailable for a full handshake smoke)"
+if ! "$SSH_SMOKE" "$SMOKE_PORT" "$SMOKE_DATA/ssh_host_ed25519_key.pub"; then
+	presmoke_fail "new binary failed the pinned hybrid SSH handshake"
 fi
 cleanup_smoke
 trap 'rm -rf "$BUILD_OUT"' EXIT
@@ -419,49 +420,58 @@ fi
 command -v systemctl >/dev/null || die "systemctl not found — cannot manage $SERVICE"
 mkdir -p "$STATE_DIR"
 
-LIVE_PORT="$(sed -n 's/^FLUNCLE_SSH_PORT=//p' "$SERVICE_ENV" 2>/dev/null | head -1)"
-LIVE_PORT="${LIVE_PORT:-22}"
+LIVE_PORT="$(sed -n 's/^FLUNCLE_SSH_PORT=//p' "$SERVICE_ENV")" || presmoke_fail "cannot read service environment"
+LIVE_PORT="${LIVE_PORT:-2222}"
+LIVE_DATA="$(sed -n 's/^FLUNCLE_SSH_DATA_DIR=//p' "$SERVICE_ENV")" || presmoke_fail "cannot read service environment"
+[[ "$LIVE_DATA" = /* && -d "$LIVE_DATA" ]] || presmoke_fail "missing live SSH data directory"
+HOST_KEY="$LIVE_DATA/ssh_host_ed25519_key"
+[[ -f "$HOST_KEY" && -s "$HOST_KEY" && ! -L "$HOST_KEY" ]] || presmoke_fail "missing live host key for restart"
+LIVE_KEY="$HOST_KEY.pub"
+LIVE_PIN="$BUILD_OUT/live.pub"
+[[ -f "$LIVE_KEY" && ! -L "$LIVE_KEY" ]] || presmoke_fail "missing live host public key"
+cp -P "$LIVE_KEY" "$LIVE_PIN" || presmoke_fail "cannot snapshot live host public key"
+"$SSH_SMOKE" "$LIVE_PORT" "$LIVE_PIN" || presmoke_fail "current service failed the pinned hybrid SSH handshake"
 
-if [ -f "$APP_BIN" ]; then
-	cp -f "$APP_BIN" "$PREV_BIN" || die "could not snapshot the current binary to $PREV_BIN"
-fi
+[[ -f "$APP_BIN" && -x "$APP_BIN" && ! -L "$APP_BIN" ]] || presmoke_fail "missing executable rollback binary"
+[[ ! -e "$PREV_BIN" && ! -L "$PREV_BIN" ]] || presmoke_fail "unresolved rollback copy, inspect before retrying"
+install -m 0755 "$APP_BIN" "$PREV_BIN" || presmoke_fail "cannot snapshot the current binary"
 install -m 0755 "$NEW_BIN" "$APP_BIN.new"
-mv -f "$APP_BIN.new" "$APP_BIN"
 
-log "swapping $SERVICE to ${NEW_SHA:0:12} and restarting"
 service_healthy() {
 	systemctl restart "$SERVICE" || return 1
 	sleep 3
 	systemctl is-active --quiet "$SERVICE" || return 1
 
-	if command -v ssh-keyscan >/dev/null 2>&1; then
-		ssh-keyscan -T 8 -p "$LIVE_PORT" 127.0.0.1 2>/dev/null | grep -q .
-	else
-		systemctl is-active --quiet "$SERVICE"
-	fi
+	[[ -f "$LIVE_KEY" && ! -L "$LIVE_KEY" ]] && cmp -s "$LIVE_PIN" "$LIVE_KEY" || return 1
+	"$SSH_SMOKE" "$LIVE_PORT" "$LIVE_PIN"
 }
 
-if service_healthy; then
-	log "post-swap smoke passed — deployed ${NEW_SHA:0:12}"
-	printf '%s\n' "$NEW_SHA" >"$SHA_FILE"
-	printf '%s\n' "$NEW_MANIFEST" >"$SOURCE_MANIFEST_FILE"
-	rm -f "$PREV_BIN"
-	alert "🚀 ssh-freshen: deployed ${NEW_SHA:0:12} to fluncle-ssh on rave-01 (apps/ssh rebuilt + swapped)"
-	post_health ok "rebuilt the SSH terminal from the latest apps/ssh"
-	exit 0
-fi
-
-log "new binary did not come up healthy — rolling back"
-if [ -f "$PREV_BIN" ]; then
-	install -m 0755 "$PREV_BIN" "$APP_BIN.rb"
-	mv -f "$APP_BIN.rb" "$APP_BIN"
-	if service_healthy; then
+rollback() {
+	trap '' HUP INT TERM
+	log "swap interrupted or unhealthy, rolling back"
+	if install -m 0755 "$PREV_BIN" "$APP_BIN.rb" &&
+		mv -f "$APP_BIN.rb" "$APP_BIN" &&
+		service_healthy; then
 		rm -f "$PREV_BIN"
-		alert "↩️ ssh-freshen: ${NEW_SHA:0:12} failed smoke on rave-01 — ROLLED BACK to the previous SSH binary (running). A human should look."
+		alert "↩️ ssh-freshen: ${NEW_SHA:0:12} ROLLED BACK to the previous SSH binary (running). A human should look."
 		post_health degraded "rolled back a failed SSH terminal update; healthy on the previous binary"
 		die "rolled back after a failed deploy"
 	fi
-fi
-alert "🔴 ssh-freshen: ROLLBACK ALSO FAILED on rave-01 — the SSH terminal is DOWN. Operator needed NOW."
-post_health down "SSH terminal down after a failed update — operator needed"
-die "rollback failed — the SSH terminal is down"
+	alert "🔴 ssh-freshen: ROLLBACK FAILED, SSH terminal health unconfirmed. Operator needed NOW."
+	post_health down "SSH terminal health unconfirmed after a failed update"
+	die "rollback failed, SSH terminal health unconfirmed"
+}
+
+log "swapping $SERVICE to ${NEW_SHA:0:12} and restarting"
+trap rollback HUP INT TERM
+mv -f "$APP_BIN.new" "$APP_BIN"
+service_healthy || rollback
+trap - HUP INT TERM
+
+log "post-swap smoke passed — deployed ${NEW_SHA:0:12}"
+printf '%s\n' "$NEW_SHA" >"$SHA_FILE"
+printf '%s\n' "$NEW_MANIFEST" >"$SOURCE_MANIFEST_FILE"
+rm -f "$PREV_BIN"
+alert "🚀 ssh-freshen: deployed ${NEW_SHA:0:12} to fluncle-ssh (apps/ssh rebuilt + swapped)"
+post_health ok "rebuilt the SSH terminal from the latest apps/ssh"
+exit 0
