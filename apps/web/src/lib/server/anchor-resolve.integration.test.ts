@@ -12,6 +12,7 @@ let directory: string;
 
 const lookupSpotifyIdsByMbid = vi.fn();
 const fetchTrackMetadata = vi.fn();
+const fetchSpotifyEmbedTrackMetadata = vi.fn();
 const searchDeezerCandidates = vi.fn();
 
 vi.mock("./db", async (importOriginal) => {
@@ -42,6 +43,10 @@ vi.mock("./spotify", async (importOriginal) => {
 
   return { ...actual, fetchTrackMetadata: (...args: unknown[]) => fetchTrackMetadata(...args) };
 });
+
+vi.mock("./spotify-embed", () => ({
+  fetchSpotifyEmbedTrackMetadata: (...args: unknown[]) => fetchSpotifyEmbedTrackMetadata(...args),
+}));
 
 vi.mock("./deezer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./deezer")>();
@@ -135,6 +140,8 @@ beforeEach(async () => {
   db = await createIntegrationDb({ url: `file:${join(directory, "anchor.db")}` });
   lookupSpotifyIdsByMbid.mockReset();
   fetchTrackMetadata.mockReset();
+  fetchSpotifyEmbedTrackMetadata.mockReset();
+  fetchSpotifyEmbedTrackMetadata.mockResolvedValue(null);
 
   searchDeezerCandidates.mockReset();
   searchDeezerCandidates.mockResolvedValue([]);

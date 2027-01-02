@@ -139,7 +139,9 @@ export async function anchorSpotifySearchAllowed(now: Date): Promise<boolean> {
   return (await anchorSpotifySearchGate(now)).reason === "open";
 }
 
-export async function anchorSpotifyBreakerAllows(now: Date): Promise<boolean> {
+export type AnchorSpotifyBreakerStatus = "budget_exhausted" | "open" | "throttled";
+
+export async function anchorSpotifyBreakerStatus(now: Date): Promise<AnchorSpotifyBreakerStatus> {
   try {
     const values = await getSettings([
       ...SPOTIFY_ANCHOR_BREAKER_KEYS,
@@ -153,13 +155,18 @@ export async function anchorSpotifyBreakerAllows(now: Date): Promise<boolean> {
       readSpotifyConsumerDailyBudget("anchor", values),
       isSpotifyCallBudgetAvailable(now.getTime()),
     ]);
-    return (
-      (!breaker.tripped || breaker.reason === SPOTIFY_ANCHOR_BREAKER_REASON_QUOTA) &&
-      !holdUntil &&
-      spent < budget &&
-      meterAvailable
-    );
+    if (breaker.tripped && breaker.reason !== SPOTIFY_ANCHOR_BREAKER_REASON_QUOTA) {
+      return "throttled";
+    }
+    if (holdUntil || spent >= budget || !meterAvailable) {
+      return "budget_exhausted";
+    }
+    return "open";
   } catch {
-    return false;
+    return "throttled";
   }
+}
+
+export async function anchorSpotifyBreakerAllows(now: Date): Promise<boolean> {
+  return (await anchorSpotifyBreakerStatus(now)) === "open";
 }

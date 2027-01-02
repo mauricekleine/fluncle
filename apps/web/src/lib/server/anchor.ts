@@ -14,7 +14,7 @@ import {
 } from "./anchor-apify";
 import {
   ANCHOR_QUOTA_EXCEPTION_START_HOUR_UTC,
-  anchorSpotifyBreakerAllows,
+  anchorSpotifyBreakerStatus,
   anchorSpotifySearchAllowed,
   anchorSpotifySearchGate,
   type AnchorSpotifyGateReason,
@@ -47,8 +47,10 @@ import {
   findSpotifyTrackByIsrc,
   searchTrackCandidates,
   type SpotifyAlbumTrack,
+  type SpotifyIsrcMatch,
   type TrackSearchResult,
 } from "./spotify";
+import { fetchSpotifyEmbedTrackMetadata } from "./spotify-embed";
 import { anchorSearchQuery, matchKey, normalizeArtists, splitTitle } from "./track-match";
 
 export const ANCHOR_DURATION_TOLERANCE_MS = 3000;
@@ -807,6 +809,73 @@ async function metadataCandidate(
   }
 }
 
+function isrcMatchCandidate(match: SpotifyIsrcMatch): AnchorCandidate | null {
+  const title = match.title?.trim();
+  const isrc = match.isrc?.trim();
+  if (
+    !title ||
+    !isrc ||
+    typeof match.durationMs !== "number" ||
+    !Number.isFinite(match.durationMs)
+  ) {
+    return null;
+  }
+  return {
+    albumImageUrl: match.albumImageUrl ?? null,
+    artists: match.artists.map((artist) => ({ id: artist.id ?? null, name: artist.name })),
+    durationMs: match.durationMs,
+    isrc,
+    spotifyTrackId: match.trackId,
+    title,
+  };
+}
+
+async function resolveIsrcMatchCandidate(
+  match: SpotifyIsrcMatch,
+): Promise<{ candidate: AnchorCandidate | undefined; throttled: boolean }> {
+  const direct = isrcMatchCandidate(match);
+  if (direct) {
+    return { candidate: direct, throttled: false };
+  }
+  return metadataCandidate(match.trackId);
+}
+
+async function readListenBrainzMetadata(
+  spotifyTrackId: string,
+  now: Date,
+): Promise<
+  | { candidate: AnchorCandidate; kind: "ok" }
+  | { kind: "failed"; throttled: boolean }
+  | { kind: "yielded" }
+> {
+  const status = await anchorSpotifyBreakerStatus(now);
+  if (status === "throttled") {
+    return { kind: "yielded" };
+  }
+  if (status === "budget_exhausted") {
+    const embed = await fetchSpotifyEmbedTrackMetadata(spotifyTrackId);
+    if (!embed) {
+      return { kind: "yielded" };
+    }
+    return {
+      candidate: {
+        albumImageUrl: embed.albumImageUrl,
+        artists: embed.artists,
+        durationMs: embed.durationMs,
+        isrc: null,
+        spotifyTrackId: embed.spotifyTrackId,
+        title: embed.title,
+      },
+      kind: "ok",
+    };
+  }
+  const read = await metadataCandidate(spotifyTrackId);
+  if (!read.candidate) {
+    return { kind: "failed", throttled: read.throttled };
+  }
+  return { candidate: read.candidate, kind: "ok" };
+}
+
 type ListenBrainzResolveResult = {
   durationMsOmitted?: number;
   source?: "listenbrainz" | "listenbrainz-metadata";
@@ -861,13 +930,13 @@ async function resolveViaListenBrainz(
     return { outcome: "empty-ids" };
   }
 
-  if (!(await anchorSpotifyBreakerAllows(now))) {
+  const read = await readListenBrainzMetadata(spotifyTrackId, now);
+
+  if (read.kind === "yielded") {
     return { outcome: "yielded-on-breaker" };
   }
 
-  const read = await metadataCandidate(spotifyTrackId);
-
-  if (!read.candidate) {
+  if (read.kind === "failed") {
     return { outcome: "metadata-failed", throttled: read.throttled };
   }
 
@@ -932,7 +1001,7 @@ async function resolveViaSpotifySearch(
     }
 
     if (lookup.match) {
-      const read = await metadataCandidate(lookup.match.trackId);
+      const read = await resolveIsrcMatchCandidate(lookup.match);
 
       if (read.throttled) {
         return {
@@ -2165,7 +2234,8 @@ async function probeListenBrainzPhase(
       throttled: false,
     };
   }
-  if (!(await anchorSpotifyBreakerAllows(now))) {
+  const read = await readListenBrainzMetadata(spotifyTrackId, now);
+  if (read.kind === "yielded") {
     return {
       candidate: null,
       candidates: [],
@@ -2175,8 +2245,7 @@ async function probeListenBrainzPhase(
       throttled: false,
     };
   }
-  const read = await metadataCandidate(spotifyTrackId);
-  if (!read.candidate) {
+  if (read.kind === "failed") {
     return {
       candidate: null,
       candidates: [],
@@ -2235,7 +2304,7 @@ async function probeSpotifyIsrcPhase(plan: AnchorPreparedPhase): Promise<AnchorS
       throttled: lookup.rateLimited,
     };
   }
-  const read = lookup.match ? await metadataCandidate(lookup.match.trackId) : null;
+  const read = lookup.match ? await resolveIsrcMatchCandidate(lookup.match) : null;
   const accepted = read?.candidate
     ? verifiedAnchorPhaseCandidate(plan.row, isrc, read.candidate)
     : false;

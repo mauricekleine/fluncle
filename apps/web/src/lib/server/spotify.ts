@@ -329,12 +329,15 @@ export async function searchTrackCandidates(
   }));
 }
 
-type SpotifyIsrcMatch = {
+export type SpotifyIsrcMatch = {
   albumImageUrl?: string;
 
   artists: Array<{ id: string; name: string }>;
+  durationMs?: number;
+  isrc?: string;
   spotifyUri: string;
   spotifyUrl: string;
+  title?: string;
   trackId: string;
 };
 
@@ -377,8 +380,11 @@ export async function findSpotifyTrackByIsrc(
       match: {
         albumImageUrl: selectAlbumImageUrl(track.album?.images),
         artists: track.artists.map((artist) => ({ id: artist.id, name: artist.name })),
+        durationMs: track.duration_ms,
+        isrc: track.external_ids?.isrc,
         spotifyUri: `spotify:track:${track.id}`,
         spotifyUrl: track.external_urls?.spotify ?? `https://open.spotify.com/track/${track.id}`,
+        title: track.name,
         trackId: track.id,
       },
       rateLimited: false,
